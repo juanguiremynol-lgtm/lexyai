@@ -3,7 +3,7 @@ export interface PublicReadSignals {
   ok?: unknown; result_code?: unknown; code?: unknown; run_status?: unknown;
   outcome?: unknown; error?: unknown; status?: unknown; cpnu_buscar_deferred?: unknown;
   scraping_initiated?: unknown; consulta_completa?: unknown; snapshot_stale?: unknown; stale?: unknown;
-  error_code?: unknown; errors?: unknown; source_complete?: unknown;
+  error_code?: unknown; errors?: unknown; source_complete?: unknown; partial?: unknown;
 }
 export function publicReadVerdict<T extends PublicReadSignals>(httpOK: boolean, result: T, httpStatus = 200) {
   const firstError = Array.isArray(result.errors) && result.errors.length ? result.errors[0] : null;
@@ -17,7 +17,7 @@ export function publicReadVerdict<T extends PublicReadSignals>(httpOK: boolean, 
   const authoritativeEmpty = String(result.result_code ?? '').toUpperCase() === 'SUCCESS_EMPTY';
   const pendingSignals = authoritativeEmpty ? signals.replace(/(^|\|)NO_DATA(?=\||$)/g, '$1') : signals;
   const pending = result.cpnu_buscar_deferred === true || result.scraping_initiated === true ||
-    result.consulta_completa === false || result.source_complete === false || result.snapshot_stale === true || result.stale === true ||
+    result.partial === true || result.consulta_completa === false || result.source_complete === false || result.snapshot_stale === true || result.stale === true ||
     /PENDING|DEFERRED|STALE|NO_DATA|SCRAPING_INITIATED|PROCESSING|PARTIAL|PARCIAL|INDETERMINADO|TIMEOUT|CONTRACT_MISMATCH/.test(pendingSignals);
   const skipped = /SKIP|NOT_APPLICABLE|NO_APLICA/.test(signals);
   const failedState = /(^|\|)(ERROR|FAILED|FAILURE|REJECTED|UNAUTHORIZED|FORBIDDEN)(\||$)/.test(signals);
@@ -25,6 +25,7 @@ export function publicReadVerdict<T extends PublicReadSignals>(httpOK: boolean, 
   const failedSignal = states.find((v) => /ERROR|FAIL|REJECT|UNAUTHORIZED|FORBIDDEN|PENDING|DEFERRED|STALE|SCRAPING_INITIATED|PROCESSING|PARTIAL|PARCIAL|INDETERMINADO|TIMEOUT|CONTRACT_MISMATCH|SKIP|NOT_APPLICABLE|NO_APLICA/.test(v)
     || (v === 'NO_DATA' && !authoritativeEmpty));
   const evidenceProblem = result.source_complete === false || result.consulta_completa === false ? 'SOURCE_INCOMPLETE'
+    : result.partial === true ? 'PARTIAL_SOURCE'
     : result.snapshot_stale === true || result.stale === true ? 'STALE_SNAPSHOT'
     : result.cpnu_buscar_deferred === true ? 'DEFERRED' : result.scraping_initiated === true ? 'SCRAPING_INITIATED' : null;
   const code = String(cause ?? failedSignal ?? evidenceProblem ?? (!httpOK ? `HTTP_${httpStatus}` : null)

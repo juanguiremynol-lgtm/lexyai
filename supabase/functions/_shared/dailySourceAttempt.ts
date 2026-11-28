@@ -63,6 +63,16 @@ export function dailyIngestionVerdict(response: any, failed = false) {
   const accounted = Number.isInteger(response?.inserted_count) && response.inserted_count >= 0
     && Number.isInteger(response?.skipped_count) && response.skipped_count >= 0;
   const empty = response?.result_code === 'SUCCESS_EMPTY';
+  // The callee has already certified ingestion and isolated the only remaining
+  // effect as a human hearing review. Keep the review visible as an incomplete
+  // overall outcome; another extraction cannot resolve its legal ambiguity.
+  if (!failed && response?.code === 'POST_INGEST_EFFECTS_PENDING' && response?.source_complete === true
+    && response?.snapshot_stale !== true && response?.stale !== true && response?.consulta_completa !== false
+    && response?.hearing_document_review?.only_unresolved_effect === true
+    && Number.isInteger(response?.hearing_document_review?.count) && response.hearing_document_review.count > 0
+    && accounted && !uncertain) {
+    return { success: false, retryable: false, code: 'POST_INGEST_EFFECTS_PENDING' };
+  }
   if (base.success && (errors || uncertain || (!accounted && !empty))) {
     return { success: false, retryable: true, code: 'INGESTION_NOT_CONFIRMED' };
   }

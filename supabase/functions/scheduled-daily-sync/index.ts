@@ -31,7 +31,7 @@ import {
 import { bulkSetLifecycle } from "../_shared/lifecycle.ts";
 import { requirePrivilegedCaller } from "../_shared/privilegedCaller.ts";
 import { bogotaDay, dailyWindowDue, dailyCompletion } from "../_shared/dailyCompletion.ts";
-import { classifyDailyInvocationError, DailySourceIncomplete, runDailySourceAttempt } from "../_shared/dailySourceAttempt.ts";
+import { classifyDailyInvocationError, runDailySourceAttempt } from "../_shared/dailySourceAttempt.ts";
 import { monitoredOrganizations, summarizeDryRun } from "./inventory.ts";
 
 const corsHeaders = {
@@ -1295,36 +1295,16 @@ async function invokeSingleItem(
   
   if (syncError) throw await classifyDailyInvocationError(syncError);
 
-  const syncOk = shouldCountAsSuccess(syncResult);
-
   // JC1(b) — CALLEE OWNS THE STAMP. `sync-by-work-item` writes last_synced_at /
   // last_attempted_sync_at inside `sealReadOutcome`, next to the provider
   // verdict it just recorded. Writing them again from here is how an aborted
   // wait erased a read that had actually succeeded.
 
 
-  // IQ2(a)(f): ESTADOS SEPARATION — this function reads ACTUACIONES only.
-  // The estados channels (Publicaciones Procesales / SAMAI Estados) run on
-  // their own cron (scheduled-daily-estados) with their own run rows and
-  // verdicts. No channel's result may gate another channel's execution.
-  const hasSamaiEstados = (SAMAI_ESTADOS_ONLY_WORKFLOWS as readonly string[]).includes(item.workflow_type);
-
-  // If sync wasn't successful and wasn't scraping_pending, this is a soft failure.
-  // For SAMAI_ESTADOS-only workflows, do not throw after the estados branch ran:
-  // actuaciones can be empty while estados are still the actionable feed.
-  if (!syncOk && !isScrapingPending(syncResult) && !hasSamaiEstados) {
-    if (syncResult?.ok === false) {
-      throw new DailySourceIncomplete(syncResult?.code ?? syncResult?.error_code,
-        syncResult?.message || syncResult?.code || "sync returned ok=false");
-    }
-  }
-
-  if (!syncOk) {
-    throw new DailySourceIncomplete(syncResult?.code ?? syncResult?.error_code,
-      `PUBLIC_READ_INCOMPLETE: ${syncResult?.code ?? "pending or stale source read"}`);
-  }
-
-  // Return CPNU buscar metadata for caller to track budget
+  // runDailySourceAttempt owns the fenced semantic verdict. Preserve a real
+  // response, including partial/persistence/review evidence, so its ledger
+  // records the result rather than replacing it with a transport-shaped error.
+  // Estados remain owned by their independent monitors.
   return {
     ...syncResult,
     cpnu_buscar_used: syncResult?.cpnu_buscar_used ?? false,

@@ -35,6 +35,14 @@ Deno.test("completed empty read and pending attachments are independent", () => 
   assert(publicReadVerdict(true,{ok:true,result_code:"SUCCESS_EMPTY"}).success);
   assert(publicReadVerdict(true,{ok:true,result_code:"SUCCESS_WITH_DATA",documentos_pendientes:6}).success);
 });
+Deno.test("explicit partial flag overrides successful HTTP and row accounting", () => {
+  const partial = publicReadVerdict(true, {ok: true, partial: true, source_complete: true,
+    result_code: 'SUCCESS_WITH_DATA'});
+  assertEquals(partial.success, false);
+  assertEquals(partial.retryable, true);
+  assertEquals(partial.code, 'PARTIAL_SOURCE');
+  assertEquals(publicReadVerdict(true, {ok: true, partial: false, result_code: 'SUCCESS_EMPTY'}).success, true);
+});
 Deno.test("SAMAI SUCCESS_EMPTY with legacy NO_DATA is a completed read", () => {
   const real = { ok: true, result_code: "SUCCESS_EMPTY", status: "NO_DATA", errors: [],
     samai_estados_summary: { called: true, http_status: 200, status: "EMPTY", raw_count: 0 } };

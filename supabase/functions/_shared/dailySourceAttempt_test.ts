@@ -18,6 +18,44 @@ Deno.test('successful source is reused; late fenced completion is never success'
   await assertRejects(() => runDailySourceAttempt(fenced, { id: 'item', workflow_type: 'CGP' }, async () => result), Error, 'DAILY_ATTEMPT_FENCED');
 });
 
+Deno.test('a partially ingested multi-provider read cannot seal the daily attempt as success', async () => {
+  const writes: Record<string, unknown>[] = [];
+  const db = { rpc: (name: string, args: Record<string, unknown>) => {
+    if (name === 'claim_daily_source_attempt') return Promise.resolve({ data: {
+      acquired: true, run_date: '2026-11-20', lease_token: 'fenced-attempt',
+    } });
+    writes.push(args);
+    return Promise.resolve({ data: true });
+  } };
+  const partial = { ok: true, partial: true, source_complete: true,
+    inserted_count: 0, skipped_count: 10, errors: [],
+    provider_attempts: [{provider: 'cpnu', status: 'success'}, {provider: 'samai', status: 'timeout'}],
+  };
+  await assertRejects(() => runDailySourceAttempt(db, {id: 'synthetic-item', workflow_type: 'TUTELA'}, async () => partial));
+  assertEquals(writes.length, 1);
+  assertEquals(writes[0]._success, false);
+  assertEquals(writes[0]._retryable, true);
+  assertEquals(writes[0]._error_code, 'PARTIAL_SOURCE');
+});
+
+Deno.test('certified ingestion awaiting only human hearing review does not request another source read', async () => {
+  const response = {ok: false, partial: true, code: 'POST_INGEST_EFFECTS_PENDING', source_complete: true,
+    inserted_count: 0, skipped_count: 25, hearing_document_review: {count: 1, only_unresolved_effect: true}};
+  assertEquals(dailyIngestionVerdict(response), {success: false, retryable: false, code: 'POST_INGEST_EFFECTS_PENDING'});
+  assertEquals(dailyIngestionVerdict({...response, source_complete: false}).retryable, true);
+  assertEquals(dailyIngestionVerdict({...response, snapshot_stale: true}).retryable, true);
+  assertEquals(dailyIngestionVerdict({...response, persistence_unknown: ['synthetic']}).retryable, true);
+  assertEquals(dailyIngestionVerdict({...response, hearing_document_review: {count: 0, only_unresolved_effect: true}}).retryable, true);
+  const finishes: Record<string, unknown>[] = [];
+  const db = {rpc: (name: string, args: Record<string, unknown>) => Promise.resolve({data:
+    name === 'claim_daily_source_attempt' ? {acquired: true, run_date: '2026-11-20', lease_token: 'new-lease'}
+    : (finishes.push(args), true)})};
+  await assertRejects(() => runDailySourceAttempt(db, {id: 'synthetic-item', workflow_type: 'CGP'}, async () => response));
+  assertEquals(finishes[0]._success, false);
+  assertEquals(finishes[0]._retryable, false);
+  assertEquals(finishes[0]._result, response);
+});
+
 Deno.test('a logical incomplete source preserves its cause and retry policy, not NETWORK_ERROR', async () => {
   const finishes: Record<string, unknown>[] = [];
   const db = { rpc: (name: string, args: Record<string, unknown>) => {
