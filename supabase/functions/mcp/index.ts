@@ -498,6 +498,13 @@ function hasRequiredDailyPlan(providers, metadata) {
   const window = metadata?.pp_window;
   return !!window && typeof window === "object" && !Array.isArray(window) && window.daily_plan_complete === true;
 }
+function hasCurrentSourceObservation(providers, observation, now = /* @__PURE__ */ new Date()) {
+  if (typeof observation !== "string" || !/(?:Z|[+-]\d{2}:\d{2})$/.test(observation)) return false;
+  const observed = Date.parse(observation);
+  if (!Number.isFinite(observed) || observed > now.getTime() + 6e4) return false;
+  const day = (value) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(value);
+  return day(new Date(observed)) === day(now) && (!providers.includes("samai_estados") || now.getTime() - observed <= 20 * 36e5);
+}
 
 // src/lib/mcp/sync-check-state.ts
 function attributed(row) {
@@ -530,7 +537,7 @@ function sourceEvidence(row) {
 }
 function isVerifiedSuccess(row) {
   const evidence = sourceEvidence(row);
-  return ["success", "empty"].includes((row.status ?? "").toLowerCase()) && attributed(row) && evidence.consulta_completa && evidence.fuente_observada_en !== null && evidence.observacion_de_hoy && hasRequiredDailyPlan(canonicalizeProvider(row.provider).providers, row.metadata);
+  return ["success", "empty"].includes((row.status ?? "").toLowerCase()) && attributed(row) && evidence.consulta_completa && hasCurrentSourceObservation(canonicalizeProvider(row.provider).providers, evidence.fuente_observada_en) && hasRequiredDailyPlan(canonicalizeProvider(row.provider).providers, row.metadata);
 }
 function publicCheckStatus(row) {
   return ["success", "empty"].includes((row.status ?? "").toLowerCase()) && !isVerifiedSuccess(row) ? "unverified" : row.status ?? null;
@@ -4206,7 +4213,7 @@ var projectRef = "qvuukbqcvlnvmcvcruji";
 var mcp_default = defineMcp({
   name: "andromeda-mcp",
   title: "Andromeda Legal",
-  version: "0.8.4",
+  version: "0.8.5",
   instructions: [
     "Herramientas de Andromeda para abogados litigantes en Colombia. Todo el acceso est\xE1 restringido por RLS al usuario autenticado.",
     "Empieza por `get_user_context` para saber con qui\xE9n hablas y el tama\xF1o de su cartera.",
@@ -4237,7 +4244,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-4"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-5"
   }),
   tools: [
     get_user_context_default,

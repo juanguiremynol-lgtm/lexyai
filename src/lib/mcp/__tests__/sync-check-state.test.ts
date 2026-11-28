@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { COVERAGE_UNVERIFIED_LABEL, DEDUP_LABEL, EMPTY_UNVERIFIED_LABEL, isVerifiedSuccess, PROVIDER_UNRESOLVED_LABEL, publicCheckStatus, sourceEvidence, syncCheckState, UNVERIFIED_LABEL } from "../sync-check-state";
 
 const RAD = "05001400300120250000100"; // synthetic 23-digit radicado
@@ -127,5 +127,29 @@ describe("get_work_item verified-success contract", () => {
 describe("SQL IS NULL parity", () => {
   it("empty-string error code is not a verified success", () => {
     expect(isVerifiedSuccess({ provider: "publicaciones", status: "success", error_code: "" })).toBe(false);
+  });
+});
+
+describe("SAMAI states source freshness",()=>{
+  it("retains the twenty-hour and same-Bogotá-day bounds, separately from the other sources",()=>{
+    const cases=[
+      ["2026-01-08T03:00:00Z","2026-01-07T06:00:00Z",false],
+      ["2026-01-08T03:00:00Z","2026-01-07T07:00:00Z",true],
+      ["2026-01-08T06:00:00Z","2026-01-08T04:00:00Z",false],
+    ] as const;
+    vi.useFakeTimers();
+    try {
+      for(const [now,observed,expected] of cases){
+        vi.setSystemTime(new Date(now));
+        const row={provider:"samai_estados",status:"success",error_code:null,
+          metadata:{source_complete:true,source_observed_at:observed}};
+        expect(isVerifiedSuccess(row)).toBe(expected);
+        expect(publicCheckStatus(row)).toBe(expected?"success":"unverified");
+        for(const provider of ["cpnu","samai","publicaciones"]){
+          expect(isVerifiedSuccess({provider,status:"success",error_code:null,metadata:{source_complete:true,
+            source_observed_at:now,...(provider==="publicaciones"?{pp_window:{daily_plan_complete:true}}:{})}})).toBe(true);
+        }
+      }
+    } finally { vi.useRealTimers(); }
   });
 });

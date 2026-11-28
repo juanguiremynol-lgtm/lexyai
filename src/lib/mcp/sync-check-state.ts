@@ -1,6 +1,6 @@
 import { hasUsableRadicado, judicialQueryState, JUDICIAL_QUERY_LABELS, type JudicialQueryState } from "../monitoring-reason";
 import { canonicalizeProvider, isProviderAttributable } from "../syncVocabulary";
-import { hasRequiredDailyPlan } from "../monitoring-daily-plan";
+import { hasCurrentSourceObservation, hasRequiredDailyPlan } from "../monitoring-daily-plan";
 
 export interface SyncCheckRow {
   provider?: string | null;
@@ -43,7 +43,7 @@ export function sourceEvidence(row: SyncCheckRow) {
 export function isVerifiedSuccess(row: SyncCheckRow): boolean {
   const evidence = sourceEvidence(row);
   return ["success", "empty"].includes((row.status ?? "").toLowerCase()) && attributed(row)
-    && evidence.consulta_completa && evidence.fuente_observada_en !== null && evidence.observacion_de_hoy
+    && evidence.consulta_completa && hasCurrentSourceObservation(canonicalizeProvider(row.provider).providers, evidence.fuente_observada_en)
     && hasRequiredDailyPlan(canonicalizeProvider(row.provider).providers, row.metadata as Record<string, unknown> | null);
 }
 

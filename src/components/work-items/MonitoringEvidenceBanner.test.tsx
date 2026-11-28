@@ -44,4 +44,15 @@ describe("visible source warning",()=>{
       expect(unverifiedSources("CGP",[cpnu,pp],now)).toEqual(["Publicaciones Procesales (estados)"]);
     }
   });
+  it("requires SAMAI states within twenty hours and the same Bogotá day without changing the other sources",()=>{
+    const check=(at:string,observed:string)=>unverifiedSources("TUTELA",[
+      success("cpnu","acts",at),success("samai","acts",at),
+      success("publicaciones","publicaciones",at),success("samai_estados","publicaciones",observed),
+    ],new Date(at));
+    // At 22:00 Bogotá, both observations are from today's civil date.
+    expect(check("2026-01-08T03:00:00Z","2026-01-07T06:00:00Z")).toEqual(["SAMAI (estados)"]);
+    expect(check("2026-01-08T03:00:00Z","2026-01-07T07:00:00Z")).toEqual([]);
+    // Only two hours old, but from the preceding Bogotá day.
+    expect(check("2026-01-08T06:00:00Z","2026-01-08T04:00:00Z")).toEqual(["SAMAI (estados)"]);
+  });
 });

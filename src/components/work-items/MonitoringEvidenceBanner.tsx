@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { canonicalizeProvider, isProviderAttributable } from "@/lib/syncVocabulary";
-import { hasRequiredDailyPlan } from "@/lib/monitoring-daily-plan";
+import { hasCurrentSourceObservation, hasRequiredDailyPlan } from "@/lib/monitoring-daily-plan";
 
 type TimelineEvidence = { provider: string | null; providers?: string[] | null; operation: string;
   status: string; error_code: string | null; metadata: Record<string, unknown> | null };
@@ -33,7 +33,6 @@ function sourcesFor(workflow: string): Source[] {
 /** Rows are newest first. No-query deduplication cannot erase an earlier read;
  * an explicitly incomplete stored read is itself evidence of a current gap. */
 export function unverifiedSources(workflow: string, rows: TimelineEvidence[], now = new Date()): string[] {
-  const day = new Intl.DateTimeFormat("en-CA", {timeZone:"America/Bogota"}).format(now);
   return sourcesFor(workflow).filter((source) => {
     const row = rows.find((r) => {
       const providers = canonicalizeProvider(r.providers?.length ? r.providers.join("+") : r.provider).providers;
@@ -43,11 +42,9 @@ export function unverifiedSources(workflow: string, rows: TimelineEvidence[], no
       return true;
     });
     const observed = row?.metadata?.source_observed_at;
-    const time = typeof observed === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(observed) ? Date.parse(observed) : NaN;
     return !row || !["success","empty"].includes(row.status) || row.error_code !== null ||
-      row.metadata?.source_complete !== true || !Number.isFinite(time) || time > now.getTime() + 60_000 ||
-      !hasRequiredDailyPlan([source.key], row.metadata) ||
-      new Intl.DateTimeFormat("en-CA", {timeZone:"America/Bogota"}).format(new Date(time)) !== day;
+      row.metadata?.source_complete !== true || !hasCurrentSourceObservation([source.key], observed, now) ||
+      !hasRequiredDailyPlan([source.key], row.metadata);
   }).map((source) => source.label);
 }
 
