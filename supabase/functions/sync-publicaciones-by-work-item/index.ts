@@ -90,6 +90,7 @@ type SyncRequest = {
   _scheduled?: boolean;
   _historical_pp_replay?: unknown;
   _samai_stored_only?: boolean;
+  _monitor_channel?: unknown;
   _pp_stored_receipt_id?: unknown;
 };
 
@@ -134,6 +135,9 @@ type SyncResult = {
   daily_trace_id?: string;
   source_observed_at?: string;
   source_complete?: boolean;
+  persistencia_completa?: boolean;
+  source_only?: 'samai_estados';
+  aggregate_scope_complete?: false;
   pp_window?: {
     outcome: 'SUCCESS_EMPTY' | 'SUCCESS_WITH_DATA';
     from: string;
@@ -394,6 +398,7 @@ type RescrapeDecision = {
     | 'trigger_error'
     | 'not_evaluated'
     | 'routing_skip_non_pp_category'
+    | 'stored_channel_only'
     | 'follow_admitted_run'
     | 'read_native_daily_plan'
     | 'consume_certified_stored_read' | 'consume_persisted_partial_read';
@@ -522,9 +527,11 @@ async function writePublicacionesAttemptRow(
 ): Promise<void> {
   try {
     const invokedBy = (scheduled || isServiceRole) ? 'CRON' : 'MANUAL';
+    const ppAttempted = result?.source_only !== 'samai_estados' && resolveProviders(workItem?.workflow_type).estados.includes('PP');
     const status =
       outcome === 'error' ? 'FAILED'
       : outcome === 'pending_upstream' ? 'PENDING_UPSTREAM'
+      : result?.source_only === 'samai_estados' ? 'PARTIAL'
       : outcome === 'empty' ? 'SUCCESS'
       : 'SUCCESS';
     await supabase.from('external_sync_runs').insert({
@@ -548,22 +555,22 @@ async function writePublicacionesAttemptRow(
           // BB2 — PP is NOT in the CPACA estados chain. Recording a
           // 'publicaciones' attempt as success/empty for CPACA mislabels the
           // provenance of a read that never happened; declare the skip.
-          status: resolveProviders(workItem?.workflow_type).estados.includes('PP')
+          status: ppAttempted
             ? outcome
             : 'skipped',
           // A routing skip is NOT a failed read.
-          outcome: resolveProviders(workItem?.workflow_type).estados.includes('PP')
+          outcome: ppAttempted
             ? persistedProviderOutcome({ status: outcome, resultCode: result?.result_code, insertedCount: result?.inserted_count })
-            : 'ROUTING_SKIP_PP_NOT_IN_CHAIN',
+            : (result?.source_only === 'samai_estados' ? 'SKIPPED_CHANNEL_NOT_REQUESTED' : 'ROUTING_SKIP_PP_NOT_IN_CHAIN'),
 
-          result_code: resolveProviders(workItem?.workflow_type).estados.includes('PP')
+          result_code: ppAttempted
             ? result?.result_code
-            : 'ROUTING_SKIP_PP_NOT_IN_CHAIN',
-          latency_ms: result?.provider_latency_ms || 0,
-          inserted_count: result?.inserted_count || 0,
-          skipped_count: result?.skipped_count || 0,
-          backend_trace: result?.backend_trace ?? null,
-          pp_window: result?.pp_window ?? null,
+            : (result?.source_only === 'samai_estados' ? 'SKIPPED_CHANNEL_NOT_REQUESTED' : 'ROUTING_SKIP_PP_NOT_IN_CHAIN'),
+          latency_ms: ppAttempted ? (result?.provider_latency_ms || 0) : 0,
+          inserted_count: ppAttempted ? (result?.inserted_count || 0) : 0,
+          skipped_count: ppAttempted ? (result?.skipped_count || 0) : 0,
+          backend_trace: ppAttempted ? (result?.backend_trace ?? null) : null,
+          pp_window: ppAttempted ? (result?.pp_window ?? null) : null,
         },
 
         // TUTELA UNION / CPACA: include SAMAI_ESTADOS attempt when present so
@@ -592,7 +599,8 @@ async function writePublicacionesAttemptRow(
       total_skipped_pubs: result?.skipped_count || 0,
       error_message: result?.errors?.length ? result.errors.join('; ').slice(0, 500) : null,
       details: result?.samai_estados_summary
-        ? { samai_estados: result.samai_estados_summary, daily_trace_id: result.daily_trace_id }
+        ? { samai_estados: result.samai_estados_summary, daily_trace_id: result.daily_trace_id,
+            ...(result.source_only ? {source_only:result.source_only, aggregate_scope_complete:false} : {}) }
         : {},
     });
   } catch (_e) { /* best-effort */ }
@@ -1712,7 +1720,15 @@ Deno.serve(withSyncTimeline(async (req) => {
     }
 
     const { work_item_id, _scheduled } = payload;
-    const samaiStoredOnly = payload._samai_stored_only === true;
+    const samaiMonitorRequested = Object.prototype.hasOwnProperty.call(payload, '_monitor_channel');
+    const samaiMonitorChannel = payload._monitor_channel === 'samai_estados';
+    if (samaiMonitorRequested && (!isServiceRole || _scheduled !== true)) {
+      return errorResponse('MONITOR_CHANNEL_FORBIDDEN', 'El canal de monitoreo requiere una llamada interna autorizada.', 403);
+    }
+    if (samaiMonitorRequested && !samaiMonitorChannel) {
+      return errorResponse('MONITOR_CHANNEL_INVALID', 'El canal de monitoreo no es válido.', 400);
+    }
+    let samaiStoredOnly = payload._samai_stored_only === true;
     const ppReceiptRequested = Object.prototype.hasOwnProperty.call(payload, '_pp_stored_receipt_id');
     const ppReceiptId = typeof payload._pp_stored_receipt_id === 'string' &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload._pp_stored_receipt_id)
@@ -1727,8 +1743,8 @@ Deno.serve(withSyncTimeline(async (req) => {
       return errorResponse('INVALID_HISTORICAL_WINDOW', 'El identificador del recibo no es válido.', 400);
     }
     const historicalRequested = Object.prototype.hasOwnProperty.call(payload, '_historical_pp_replay');
-    const storedOnly = samaiStoredOnly || ppReceiptId !== null;
-    if ((storedOnly && historicalRequested) || (samaiStoredOnly && ppReceiptId)) {
+    let storedOnly = samaiStoredOnly || ppReceiptId !== null;
+    if ((storedOnly && historicalRequested) || (samaiStoredOnly && ppReceiptId) || (samaiMonitorChannel && (historicalRequested || ppReceiptRequested))) {
       return errorResponse('INCOMPATIBLE_MODES', 'Los modos de lectura no se pueden combinar.', 400);
     }
     if (historicalRequested && (!isServiceRole || _scheduled !== true)) {
@@ -1798,7 +1814,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     // Fetch work item
     const { data: workItem, error: workItemError } = await supabase
       .from('work_items')
-      .select('id, owner_id, organization_id, workflow_type, radicado, last_synced_at, monitoring_enabled, deleted_at, demandantes, demandados, authority_name')
+      .select('id, owner_id, organization_id, workflow_type, radicado, last_synced_at, monitoring_enabled, scraping_enabled, lifecycle_state, deleted_at, demandantes, demandados, authority_name')
       .eq('id', work_item_id)
       .maybeSingle();
 
@@ -1806,8 +1822,22 @@ Deno.serve(withSyncTimeline(async (req) => {
       console.log(`[sync-pub] Work item not found: ${work_item_id}`);
       return errorResponse('WORK_ITEM_NOT_FOUND', 'Work item not found or access denied', 404, { stage: 'load_work_item', pg_message: workItemError?.message ?? null });
     }
-    if (samaiStoredOnly && workItem.workflow_type !== 'CPACA') {
-      return errorResponse('SAMAI_STORED_ONLY_NOT_APPLICABLE', 'La reconciliación almacenada solo admite expedientes CPACA.', 400);
+    if (samaiMonitorChannel && !['CPACA', 'TUTELA'].includes(workItem.workflow_type)) {
+      return errorResponse('SAMAI_STORED_ONLY_NOT_APPLICABLE', 'El canal solicitado no está habilitado para este tipo de asunto.', 400);
+    }
+    // A SAMAI monitor follows only its own stored source for a tutela. CPACA
+    // retains its existing exclusive-source admission and processing path.
+    if (samaiMonitorChannel && workItem.workflow_type === 'TUTELA') {
+      samaiStoredOnly = true;
+      storedOnly = true;
+    }
+    if (samaiStoredOnly && !['CPACA', 'TUTELA'].includes(workItem.workflow_type)) {
+      return errorResponse('SAMAI_STORED_ONLY_NOT_APPLICABLE', 'La reconciliación almacenada solo admite fuentes SAMAI Estados inscritas en CPACA o TUTELA.', 400);
+    }
+
+    if (samaiStoredOnly && workItem.workflow_type === 'TUTELA' &&
+        (workItem.lifecycle_state !== 'ACTIVE' || workItem.monitoring_enabled !== true || workItem.scraping_enabled !== true)) {
+      return errorResponse('SAMAI_STORED_ONLY_NOT_ELIGIBLE', 'La vigilancia de esta fuente no está habilitada para el asunto.', 409);
     }
 
     // ============= BUG 2 fix — PAUSE GATE (monitoring_enabled) =============
@@ -1904,7 +1934,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     // This endpoint is invoked by both the monitor and users. For CPACA its
     // only publication source is SAMAI Estados; never bypass a disabled or
     // missing per-matter enrolment through a direct invocation.
-    if (workItem.workflow_type === 'CPACA') {
+    if (workItem.workflow_type === 'CPACA' || samaiStoredOnly) {
       const { data: enrollment, error: enrollmentError } = await supabase.from('work_item_provider_enrollment')
         .select('enabled').eq('work_item_id', work_item_id).eq('provider_key', 'samai_estados').eq('scope', 'PUBS').maybeSingle();
       const decision = samaiEnrollmentDecision(enrollmentError, enrollment);
@@ -1931,7 +1961,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     const routing = resolveProviders(workItem.workflow_type);
     // PP is invoked whenever it appears in the estados cascade (PRIMARY for
     // CGP/LABORAL/PENAL_906, PRIMARY for TUTELA, absent for CPACA).
-    const shouldFetchPP = routing.estados.includes("PP");
+    const shouldFetchPP = !samaiStoredOnly && routing.estados.includes("PP");
     if ((historical || ppReceiptId) && !shouldFetchPP) {
       return errorResponse('HISTORICAL_PP_NOT_IN_ROUTE', 'Publicaciones Procesales no está habilitado para este tipo de asunto.', 409);
     }
@@ -1942,10 +1972,10 @@ Deno.serve(withSyncTimeline(async (req) => {
     }
 
     // ============= CHECK API CONFIGURATION =============
-    const baseUrl = Deno.env.get('PUBLICACIONES_BASE_URL');
-    const apiKey = Deno.env.get('PUBLICACIONES_X_API_KEY') || Deno.env.get('EXTERNAL_X_API_KEY');
+    const baseUrl = Deno.env.get('PUBLICACIONES_BASE_URL') || '';
+    const apiKey = Deno.env.get('PUBLICACIONES_X_API_KEY') || Deno.env.get('EXTERNAL_X_API_KEY') || '';
 
-    if (!baseUrl) {
+    if (shouldFetchPP && !baseUrl) {
       // Never surface 500 for config problems — degrade cleanly.
       return jsonResponse({
         ok: false,
@@ -1956,7 +1986,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       }, 200);
     }
 
-    if (!apiKey) {
+    if (shouldFetchPP && !apiKey) {
       return jsonResponse({
         ok: false,
         status: 'auth_error',
@@ -1980,6 +2010,10 @@ Deno.serve(withSyncTimeline(async (req) => {
       warnings: [],
       errors: [],
       inserted: [],
+      ...(samaiStoredOnly && workItem.workflow_type === 'TUTELA' ? {
+        source_only:'samai_estados' as const, aggregate_scope_complete:false as const,
+        source_query_attempted:false, source_complete:false, persistencia_completa:false,
+      } : {}),
     };
 
     // ── Iteration 13.1: per-row persistence ledger (publicaciones path) ──
@@ -2152,7 +2186,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           result.daily_trace_id = String(dailyAdmission.existing?.trace_id ?? dailyTraceId);
           rescrapeDecision = { triggered: false, reason: certificate ? 'consume_certified_stored_read' : 'consume_persisted_partial_read',
             backendRunId: certificate ? String(certificate.backend_run_id) : stored.runStatusRead?.run_id };
-        } else if (mayReadStoredSamai(dailyAdmission, workItem.workflow_type)) {
+        } else if (mayReadStoredSamai(dailyAdmission, workItem.workflow_type, samaiStoredOnly)) {
           // The monitoring adapter is GET /persistido only. No provider session,
           // new daily admission or freshness stamp is created by this recovery.
           result.daily_trace_id = String(dailyAdmission.existing?.trace_id ?? dailyTraceId);
@@ -2177,7 +2211,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       // logic runs unchanged. For CPACA the SAMAI Estados block below fills
       // in the real estados data; for other non-PP categories nothing is
       // fetched and the run ends as SUCCESS_EMPTY.
-      rescrapeDecision = { triggered: false, reason: 'routing_skip_non_pp_category' };
+      rescrapeDecision = { triggered: false, reason: samaiStoredOnly ? 'stored_channel_only' : 'routing_skip_non_pp_category' };
       fetchResult = {
         ok: true,
         publicaciones: [],
@@ -2325,7 +2359,7 @@ Deno.serve(withSyncTimeline(async (req) => {
         console.warn('[sync-pub] follow-up ledger update failed', e instanceof Error ? e.message : 'unknown');
       }
     }
-    if (!historical && !ppReceiptId) try {
+    if (!historical && !ppReceiptId && !samaiStoredOnly) try {
       await supabase.from('provider_sync_traces' as any).insert({
         work_item_id,
         organization_id: workItem.organization_id,
@@ -2377,7 +2411,8 @@ Deno.serve(withSyncTimeline(async (req) => {
     // If PP errors and SAMAI succeeds with data, we continue and report PARTIAL
     // (never SUCCESS while a provider errored — see error-return branch below).
     const isCpaca = workItem.workflow_type === 'CPACA';
-    if (isCpaca) result.source_query_attempted = false;
+    const isSamaiOnly = isCpaca || samaiStoredOnly;
+    if (isSamaiOnly) result.source_query_attempted = false;
     const isTutelaUnion = workItem.workflow_type === 'TUTELA';
     let nativeSamaiStoredReadBaseUrl: string | null = null;
     let tutelaSamaiEnabled = false;
@@ -2403,7 +2438,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     if (!historical && !activeRunId && (isCpaca || (isTutelaUnion && tutelaSamaiEnabled))) {
       if (isTutelaUnion) {
         console.log(
-          `[sync-pub][samai_estados] TUTELA union: querying SAMAI_ESTADOS alongside PP for wi=${work_item_id} ` +
+          `[sync-pub][samai_estados] ${samaiStoredOnly ? 'TUTELA stored channel only' : 'TUTELA union: SAMAI_ESTADOS alongside PP'} wi=${work_item_id} ` +
           `(pp_ok=${fetchResult.ok}, pp_count=${fetchResult.publicaciones?.length ?? 0})`
         );
       }
@@ -2433,9 +2468,9 @@ Deno.serve(withSyncTimeline(async (req) => {
         );
 
         try {
-          // CPACA has one native estados source. TUTELA's multi-source
-          // completion and fallback policy is outside this recovery path.
-          nativeSamaiStoredReadBaseUrl = isCpaca ? samaiEstadosBaseUrl : null;
+          // This path consumes only the stored SAMAI source. It does not
+          // certify a tutela's independent PP source or aggregate scope.
+          nativeSamaiStoredReadBaseUrl = isSamaiOnly ? samaiEstadosBaseUrl : null;
           const samaiRes = await fetchFromSamaiEstados({
             radicado: normalizedRadicado,
             mode: 'monitoring',
@@ -2475,7 +2510,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           samaiSummary.status = samaiRes.status;
           samaiSummary.source_observed_at = samaiRes.sourceObservedAt;
           samaiSummary.source_query_complete = samaiRes.sourceReadComplete === true;
-          if (isCpaca) result.reused_completed_read = samaiRes.sourceReadComplete === true;
+          if (isSamaiOnly) result.reused_completed_read = samaiRes.sourceReadComplete === true;
           result.source_observed_at = samaiRes.sourceObservedAt;
           samaiSummary.http_status = samaiRes.httpStatus;
           samaiSummary.duration_ms = samaiRes.durationMs;
@@ -2657,10 +2692,10 @@ Deno.serve(withSyncTimeline(async (req) => {
         return jsonResponse(result, 200);
       } else if (fetchResult.resultCode === 'NO_DATA' && !(!shouldFetchPP && samaiAnswered)) {
         result.result_code = 'PENDING_UPSTREAM';
-        if (isCpaca) result.error_code = 'SAMAI_INVENTORY_INCOMPLETE';
+        if (isSamaiOnly) result.error_code = 'SAMAI_INVENTORY_INCOMPLETE';
       } else {
         result.result_code = 'SUCCESS_EMPTY';
-        if (isCpaca && samaiAnswered) result.source_complete = true;
+        if (isSamaiOnly && samaiAnswered) { result.source_complete = true; result.persistencia_completa = true; }
       }
       result.warnings.push(`No publications found (result_code=${result.result_code})`);
       console.log(
@@ -2688,7 +2723,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       // SAMAI is the only CPACA publication source. A certified empty answer
       // must not create a PP coverage gap or schedule a PP retry; an identity
       // or contract mismatch must remain a failure instead of an empty success.
-      if (isCpaca) {
+      if (isSamaiOnly) {
         if (result.result_code === 'SUCCESS_EMPTY' && samaiAnswered) {
           await writePublicacionesAttemptRow(supabase, workItem, work_item_id, result, _scheduled, isServiceRole, 'empty');
           return jsonResponse(result, 200);
@@ -3376,7 +3411,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     }
 
     // An incomplete batch or failed verification must not advance the baseline.
-    if (!ppReceiptId && result.inserted_count > 0 && result.errors.length === 0 && !fetchResult.readIncomplete && newestInsertedFingerprint) {
+    if (!ppReceiptId && result.source_only !== 'samai_estados' && result.inserted_count > 0 && result.errors.length === 0 && !fetchResult.readIncomplete && newestInsertedFingerprint) {
       const { error: baselineError } = await supabase.from('work_items').update({
         latest_estado_fingerprint:newestInsertedFingerprint, latest_estado_at:new Date().toISOString(),
       }).eq('id',work_item_id);
@@ -3437,16 +3472,17 @@ Deno.serve(withSyncTimeline(async (req) => {
     }
 
     { const attributed = attributeAttemptedProviders(providerAttempts); if (attributed) result.provider_used = attributed; }
-    if (workItem.workflow_type === 'CPACA') {
+    if (isSamaiOnly) {
       result.source_complete = result.ok && result.samai_estados_summary?.source_query_complete === true
         && samaiAccountingComplete(result.samai_estados_summary);
+      result.persistencia_completa = result.source_complete;
       if (!result.source_complete && result.ok) {
         result.ok = false;
         result.result_code = 'PENDING_UPSTREAM';
       }
     }
     // Set initial sync completion marker only on a completed read.
-    if (result.ok && !ppReceiptId) try {
+    if (result.ok && !ppReceiptId && result.source_only !== 'samai_estados') try {
       await supabase
         .from('work_items')
         .update({ pubs_initial_sync_completed_at: new Date().toISOString() } as any)
@@ -3595,7 +3631,7 @@ Deno.serve(withSyncTimeline(async (req) => {
         started_at: new Date(Date.now() - (result.provider_latency_ms || 0)).toISOString(),
         finished_at: new Date().toISOString(),
         duration_ms: result.provider_latency_ms || 0,
-        status: result.ok ? 'SUCCESS' : (result.errors.length > 0 ? 'FAILED' : 'PARTIAL'),
+        status: result.ok ? (result.source_only === 'samai_estados' ? 'PARTIAL' : 'SUCCESS') : (result.errors.length > 0 ? 'FAILED' : 'PARTIAL'),
         // chk_failed_run_declares_reason — never write a FAILED row without a code.
         error_code: !result.ok
           ? (result.result_code || 'UNSPECIFIED_ERROR')
@@ -3612,13 +3648,13 @@ Deno.serve(withSyncTimeline(async (req) => {
             outcome: shouldFetchPP
               ? persistedProviderOutcome({ status: ppStatus, resultCode: ppCode,
                 insertedCount: result.pp_window ? 0 : result.inserted_count })
-              : 'ROUTING_SKIP_PP_NOT_IN_CHAIN',
+              : (result.source_only === 'samai_estados' ? 'SKIPPED_CHANNEL_NOT_REQUESTED' : 'ROUTING_SKIP_PP_NOT_IN_CHAIN'),
 
-            result_code: shouldFetchPP ? ppCode : 'ROUTING_SKIP_PP_NOT_IN_CHAIN',
+            result_code: shouldFetchPP ? ppCode : (result.source_only === 'samai_estados' ? 'SKIPPED_CHANNEL_NOT_REQUESTED' : 'ROUTING_SKIP_PP_NOT_IN_CHAIN'),
             ...(shouldFetchPP ? { pp_window: result.pp_window ?? null, backend_trace: (result as any).backend_trace ?? null } : {}),
-            latency_ms: result.provider_latency_ms || 0,
-            inserted_count: result.inserted_count,
-            skipped_count: result.skipped_count,
+            latency_ms: shouldFetchPP ? (result.provider_latency_ms || 0) : 0,
+            inserted_count: shouldFetchPP ? result.inserted_count : 0,
+            skipped_count: shouldFetchPP ? result.skipped_count : 0,
           },
 
           ...(result.samai_estados_summary
@@ -3648,7 +3684,8 @@ Deno.serve(withSyncTimeline(async (req) => {
               ? `CONTRACT_MISMATCH: SAMAI Estados EMPTY with recent Fijación actuaciones (${result.samai_estados_summary.raw_count ?? 0} raw)`
               : null),
         details: result.samai_estados_summary
-          ? { samai_estados: result.samai_estados_summary, daily_trace_id: result.daily_trace_id }
+          ? { samai_estados: result.samai_estados_summary, daily_trace_id: result.daily_trace_id,
+            ...(result.source_only ? {source_only:result.source_only, aggregate_scope_complete:false} : {}) }
           : {},
       }).select('id').single();
 
@@ -3732,7 +3769,7 @@ Deno.serve(withSyncTimeline(async (req) => {
             work_item_id,
             organization_id: workItem.organization_id,
             sync_run_id: runRow?.id ?? null,
-            provider: 'publicaciones',
+            provider: result.source_only ?? 'publicaciones',
             data_kind: 'PUBLICACIONES',
             parsed_count: pubLedger.parsed,
             inserted_count: pubLedger.inserted,
@@ -3748,7 +3785,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           });
         } catch { /* ledger is best-effort */ }
 
-        await reconcileSyncRunPersistence(supabase, runRow?.id ?? null, {
+        if (result.source_only !== 'samai_estados') await reconcileSyncRunPersistence(supabase, runRow?.id ?? null, {
           parsed: pubLedger.parsed,
           inserted: pubLedger.inserted,
           updated: pubLedger.updated,

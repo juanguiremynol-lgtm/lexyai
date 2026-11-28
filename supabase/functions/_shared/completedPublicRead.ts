@@ -3,8 +3,8 @@ import { samaiAccountingComplete } from './samaiPublicationAccounting.ts';
 
 /** A terminal daily admission bars a new extraction, not a read of a certified
  * later backend snapshot. An active extraction is never displaced. */
-export function mayReadStoredSamai(admission: DailyAdmission, workflow: string) {
-  return workflow === 'CPACA' && admission.reason === 'DAILY_UPDATE_ALREADY_STARTED'
+export function mayReadStoredSamai(admission: DailyAdmission, workflow: string, explicitStoredChannel = false) {
+  return (workflow === 'CPACA' || (workflow === 'TUTELA' && explicitStoredChannel)) && admission.reason === 'DAILY_UPDATE_ALREADY_STARTED'
     && ['DONE', 'PARTIAL', 'FAILED', 'PENDING_UPSTREAM'].includes(String(admission.existing?.status));
 }
 

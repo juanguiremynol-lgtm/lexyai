@@ -262,6 +262,8 @@ export function withSyncTimeline(
         commit_uncertain: parsed?.commit_uncertain === true,
         source_query_attempted: typeof parsed?.source_query_attempted === "boolean" ? parsed.source_query_attempted : null,
         reused_completed_read: parsed?.reused_completed_read === true,
+        source_only: parsed?.source_only === 'samai_estados' ? 'samai_estados' : undefined,
+        aggregate_scope_complete: parsed?.aggregate_scope_complete === false ? false : undefined,
         stored_result_read: parsed?.stored_result_read ?? undefined,
         invoker_function: req.headers.get("x-invoker-function"),
         retry_task_id: req.headers.get("x-retry-task-id"),

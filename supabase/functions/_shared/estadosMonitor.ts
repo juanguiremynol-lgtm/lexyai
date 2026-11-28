@@ -46,7 +46,7 @@ function ppLabelFromResult(success: boolean, errorCode: string | null, result: R
 
 // A tutela response may combine PP and SAMAI. Only an independently
 // certified empty PP window can survive an incomplete SAMAI inventory.
-function channelVerdict(channel: Channel, result: Record<string, unknown>, common: ReturnType<typeof publicReadVerdict>, transportOK: boolean) {
+export function channelVerdict(channel: Channel, result: Record<string, unknown>, common: ReturnType<typeof publicReadVerdict>, transportOK: boolean) {
   const used = result.provider_used;
   const exclusive = used === channel;
   const mixed = used === "publicaciones+samai_estados";
@@ -147,7 +147,8 @@ export async function runEstadosMonitor(req: Request, channel: Channel): Promise
       // Per-item timeout so one hanging read cannot push the hop past the edge wall-clock.
       const sync = await fetch(`${url}/functions/v1/sync-publicaciones-by-work-item`, {
         method: "POST", headers: { "Content-Type": "application/json", [CRON_HEADER]: cronKey },
-        body: JSON.stringify({ work_item_id: item.work_item_id, _scheduled: true }),
+        body: JSON.stringify({ work_item_id: item.work_item_id, _scheduled: true,
+          ...(channel === 'samai_estados' ? { _monitor_channel: 'samai_estados' } : {}) }),
         signal: AbortSignal.timeout(ITEM_TIMEOUT_MS),
       });
       transportOK = sync.ok;
@@ -205,7 +206,7 @@ export async function runEstadosMonitor(req: Request, channel: Channel): Promise
     // actuaciones synced fine that morning show up red because Publicaciones
     // or SAMAI answered empty. This monitor only reports on its own channel.
 
-    if (channel === "publicaciones") {
+    if (channel === "publicaciones" && result.source_only !== "samai_estados") {
       patch.pp_estado = label;
       // A skip is not a read: it may relabel, but it must not move the clock.
       if (success && scoped.clockEligible && result.reused_completed_read !== true && result.source_query_attempted !== false) patch.pp_ultima_sync = stampedAt;
