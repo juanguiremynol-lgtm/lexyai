@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 BEFORE = ROOT / "supabase/tests/fixtures/mcp_freshness_before_20261128.sql.b64"
 PATCH = ROOT / "supabase/release/mcp_freshness_plan_install_20261128.sql"
 ROLLBACK = ROOT / "supabase/release/mcp_freshness_plan_rollback_20261128.sql"
+OBSERVATION_PATCH = ROOT / "supabase/release/mcp_freshness_source_observation_install_20261128.sql"
+OBSERVATION_ROLLBACK = ROOT / "supabase/release/mcp_freshness_source_observation_rollback_20261128.sql"
 SIGNATURE = "public.mcp_list_freshness_issues(uuid,integer,uuid)"
 READER = "mcp_plan_fixture_reader"
 WI = "00000000-0000-4000-8000-000000000001"
@@ -132,6 +134,23 @@ def main():
                 except psycopg2.Error as e: assert e.pgcode == "42501"
                 else: raise AssertionError("unauthenticated caller accepted")
             finally: c.execute("RESET ROLE")
+
+            c.execute("UPDATE work_item_sync_timeline SET status='success',metadata=jsonb_set(jsonb_set(metadata,'{source_complete}','true'),'{pp_window,daily_plan_complete}','true') WHERE provider='publicaciones'")
+            c.execute(OBSERVATION_PATCH.read_text())
+            assert properties()==before_props
+            c.execute("SELECT md5(pg_get_functiondef(%s::regprocedure))", (SIGNATURE,))
+            observation_hash=c.fetchone()[0]
+            for value in ["2026-11-24T08:10:37Z",None,"2026-02-31T00:00:00Z","2099-01-01T00:00:00Z","not a date"]:
+                c.execute("UPDATE work_item_sync_timeline SET metadata=jsonb_set(metadata,'{source_observed_at}',%s::jsonb) WHERE provider='publicaciones'", ('null' if value is None else '"'+value+'"',))
+                last=output()["last_success_at"]
+                if value=="2026-11-24T08:10:37Z": assert last.startswith("2026-11-24T08:10:37"),last
+                else: assert last is None,(value,last)
+            c.execute(OBSERVATION_PATCH.read_text())
+            c.execute(OBSERVATION_ROLLBACK.read_text())
+            assert properties()==before_props
+            c.execute("SELECT md5(pg_get_functiondef(%s::regprocedure))", (SIGNATURE,))
+            assert c.fetchone()[0]==after_hash
+            print("source_observation_target_md5="+observation_hash)
 
             c.execute(ROLLBACK.read_bytes().decode())
             assert properties() == before_props
