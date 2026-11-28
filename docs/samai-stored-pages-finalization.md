@@ -66,6 +66,9 @@ dates remain intact, so attachment observations cannot replay raw-data legal
 effects. A required annotation expansion instead returns
 `SAMAI_STORED_SEMANTIC_ENRICHMENT_REQUIRED` for separate handling. A version
 conflict rereads the compact projection; there is no giant-row fallback.
+The post-upsert/structural-conflict read-back follows this same bounded path,
+so a row absent from the initial native-identity lookup cannot reintroduce a
+full historical inventory read after persistence.
 The response contains every current descriptor, with historical variants kept
 in the database, and is bounded to 4 MiB. This preserves source links/proofs for
 the existing downstream effect checks without transferring accumulated blobs.

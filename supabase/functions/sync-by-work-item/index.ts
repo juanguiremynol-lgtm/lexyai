@@ -3689,7 +3689,10 @@ Deno.serve(withSyncTimeline(async (req) => {
         const rowFailed = !confirmedWrite && ((counts.error_count || 0) > 0 || (counts.rejected_count || 0) > 0);
         if (confirmedWrite || claimsDuplicate) {
           try {
-            const persisted = await resolvePersistedAct(supabase, work_item_id, structuralTwinFp ?? fingerprint);
+            const boundedReadBack = batchClaim && (act as any).raw_data?.raw_inventory_ref
+              ? { ...act,anexos:act.anexos,indice:act.indice,fecha:actDate,anotacion:act.anotacion??null,
+                  documentos:normalizeActDocumentos((act as any).documentos) } : undefined;
+            const persisted = await resolvePersistedAct(supabase, work_item_id, structuralTwinFp ?? fingerprint,boundedReadBack);
             if (persisted) {
               persistedAct = persisted;
               knownActRows.push(toActIdentityCandidate(compactActIdentityRow(persisted), semanticKey));

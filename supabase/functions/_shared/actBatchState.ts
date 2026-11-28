@@ -110,13 +110,14 @@ export async function resolvePersistedAct(
   client: Client,
   workItemId: string,
   fingerprint: string,
+  storedSamai?: IncomingAct & { [key: string]: unknown },
 ): Promise<PersistedAct | null> {
   const { data, error } = await client
-    .from("work_item_acts")
+    .from(storedSamai ? "sync_act_identity_candidates_20261108" : "work_item_acts")
     // source + hash_fingerprint are identity inputs: without them the intra-batch
     // candidate is invisible to provider-scoped resolution and a second native
     // origin sharing date/title collapses onto the first row's fingerprint.
-    .select("id, source, hash_fingerprint, act_date, fecha_registro_source, recurso_consecutivo, description, raw_data, documentos, documentos_observados_en")
+    .select(storedSamai ? ACT_IDENTITY_SELECT_COLUMNS : "id, source, hash_fingerprint, act_date, fecha_registro_source, recurso_consecutivo, description, raw_data, documentos, documentos_observados_en")
     .eq("work_item_id", workItemId)
     .eq("hash_fingerprint", fingerprint)
     .eq("is_archived", false)
@@ -124,6 +125,15 @@ export async function resolvePersistedAct(
     .maybeSingle();
   if (error) throw new ActLoadError(`persisted act read-back failed: ${error.message}`, true, error.code);
   if (!data || typeof data.id !== "string") return null;
+  if (storedSamai) {
+    try {
+      return await enrichStoredSamaiDocuments(client, workItemId, data.id,
+        { ...storedSamai, _stored_fingerprint: fingerprint }) as PersistedAct;
+    } catch (failure) {
+      if (failure instanceof StoredSamaiEnrichmentError) throw new ActLoadError(failure.message, failure.uncertain, failure.sqlState);
+      throw failure;
+    }
+  }
   return data as PersistedAct;
 }
 

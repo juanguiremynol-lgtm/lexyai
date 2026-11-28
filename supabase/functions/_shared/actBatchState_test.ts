@@ -88,6 +88,27 @@ Deno.test("read-back: returns real UUID; null when absent; throws on error", asy
   await assertRejects(() => resolvePersistedAct(bad.client, WI, "fp1"), ActLoadError);
 });
 
+Deno.test('stored SAMAI insert/structural read-back never fetches giant histories', async () => {
+  const row = { id:'synthetic-act',source:'samai',hash_fingerprint:'synthetic-fp',description:'Auto - Índice: 1',
+    raw_data:{indice:'1',origen_indice:'1',anotacion:'Índice: 1'},documentos:[] };
+  let reads=0, merges=0;
+  const client={from(name:string){
+    assertEquals(name,'sync_act_identity_candidates_20261108');
+    const q={select(columns:string){assertEquals(columns.split(',').map(c=>c.trim()).includes('documentos'),false);return q;},
+      eq(){return q;},limit(){return q;},maybeSingle(){return Promise.resolve({data:{id:row.id}});}};
+    return q;
+  },rpc(name:string){
+    if(name==='read_samai_stored_act_documents'){reads++;return Promise.resolve({data:{row,version:'123'}});}
+    assertEquals(name,'merge_samai_stored_act_documents');merges++;return Promise.resolve({data:row});
+  }};
+  const result=await resolvePersistedAct(client,'synthetic-wi','synthetic-fp',{
+    actuacion:'Auto',anotacion:'Índice: 1',indice:'1',fecha:'2026-01-01',anexos:0,documentos:[],
+    documentos_observados_en:'2026-01-02T12:00:00Z',raw_data:{source_act_id:'samai_actuaciones:1',
+      source_row_version:'1',raw_inventory_ref:{stored_read_only:true}},
+  });
+  assertEquals(result?.id,row.id);assertEquals(reads,1);assertEquals(merges,1);
+});
+
 // ── Batch persistence flow: mirrors sync-by-work-item's insert/match branch
 //    with the production helpers. The DB is a fake; see limits in the report.
 async function runBatch(client: any, rows: Row[], acts: Array<{ fp: string; docs: unknown }>) {
