@@ -27,6 +27,7 @@ DECLARE
   summary jsonb;
   timeline_id uuid := gen_random_uuid();
   lock_key text;
+  legacy_fenced boolean := false;
 BEGIN
   -- SQL executor privilege is restricted below. Never trust a request body or
   -- the definer's current_user as evidence of caller authority.
@@ -76,10 +77,29 @@ BEGIN
 
   SELECT * INTO c FROM public.daily_update_cycles
     WHERE run_date=observation_day AND work_item_id=w.id FOR UPDATE;
-  IF NOT FOUND OR _cycle_token IS NULL OR c.organization_id IS DISTINCT FROM w.organization_id
+  IF NOT FOUND OR c.organization_id IS DISTINCT FROM w.organization_id
      OR c.owner_id IS DISTINCT FROM w.owner_id
-     OR c.channels->'acts'->>'token' IS DISTINCT FROM _cycle_token::text
      OR coalesce(c.channels->'acts'->>'status','') NOT IN ('DONE','FAILED','PARTIAL','PENDING_UPSTREAM') THEN
+    RAISE EXCEPTION 'SAMAI_RECOVERY_FENCED';
+  END IF;
+  IF nullif(c.channels->'acts'->>'token','') IS NULL THEN
+    -- _admit_daily_update_at invalidates a stale STARTED admission by
+    -- REMOVING its token. That already fences finish_daily_update. Accept
+    -- only this precise canonical invalidation, not a missing arbitrary
+    -- token, a trace ID pretending to be one, or an active admission.
+    legacy_fenced := _cycle_token IS NULL
+      AND nullif(manifest.value->>'cycle_token','') IS NULL
+      AND c.channels->'acts'->>'status'='FAILED'
+      AND c.channels->'acts'->>'error_code'='DAILY_ADMISSION_STALE_RECOVERED'
+      AND jsonb_typeof(c.channels->'acts'->'stale_recovery')='object'
+      AND nullif(c.channels->'acts'->>'trace_id','') IS NOT NULL
+      AND nullif(c.channels->'acts'->'stale_recovery'->>'trace_id','') IS NOT NULL
+      AND c.channels->'acts'->'stale_recovery'->>'previous_trace_id'=c.channels->'acts'->>'trace_id'
+      AND (c.channels->'acts'->'stale_recovery'->>'at')::timestamptz=(c.channels->'acts'->>'finished_at')::timestamptz
+      AND (c.channels->'acts'->'stale_recovery'->>'at')::timestamptz<=now()
+      AND (c.channels->'acts'->'stale_recovery'->>'at')::timestamptz>(c.channels->'acts'->>'started_at')::timestamptz+interval '15 minutes';
+    IF legacy_fenced IS NOT TRUE THEN RAISE EXCEPTION 'SAMAI_RECOVERY_FENCED'; END IF;
+  ELSIF _cycle_token IS NULL OR c.channels->'acts'->>'token' IS DISTINCT FROM _cycle_token::text THEN
     RAISE EXCEPTION 'SAMAI_RECOVERY_FENCED';
   END IF;
   IF manifest.value ? 'cycle_token'
@@ -187,10 +207,11 @@ BEGIN
     WHERE run_date=observation_day AND work_item_id=w.id AND source='samai';
   UPDATE public.daily_update_cycles SET channels=jsonb_set(channels,'{acts}',
     (channels->'acts') || jsonb_build_object('status',CASE WHEN jsonb_array_length(reviews)>0 THEN 'PARTIAL' ELSE 'DONE' END,
-      'error_code',CASE WHEN jsonb_array_length(reviews)>0 THEN 'POST_INGEST_EFFECTS_PENDING' ELSE NULL END,'token',gen_random_uuid(),
+      'error_code',CASE WHEN jsonb_array_length(reviews)>0 THEN 'POST_INGEST_EFFECTS_PENDING' ELSE NULL END,
       'finished_at',now(),'source_observed_at',observation,'recovery_run_id',_run,
       'source_complete',true,'persistencia_completa',true,'effects_status',summary->>'effects_status',
-      'hearing_review_count',jsonb_array_length(reviews))),updated_at=now()
+      'hearing_review_count',jsonb_array_length(reviews))
+      || CASE WHEN legacy_fenced THEN '{}'::jsonb ELSE jsonb_build_object('token',gen_random_uuid()) END),updated_at=now()
     WHERE run_date=observation_day AND work_item_id=w.id;
   UPDATE public.work_items SET last_successful_sync_at=greatest(last_successful_sync_at,observation),
     last_synced_at=greatest(last_synced_at,observation),updated_at=now() WHERE id=w.id;

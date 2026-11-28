@@ -209,6 +209,33 @@ class Finalizer(unittest.TestCase):
         self.assertEqual(sql(f"select channels#>>'{{acts,token}}'<>'{TOKEN}' from daily_update_cycles").stdout.strip(),'t')
         self.assertEqual(sql(f"with late as (update daily_update_cycles set channels=jsonb_set(channels,'{{acts,status}}','\"FAILED\"') where channels#>>'{{acts,token}}'='{TOKEN}' returning 1) select count(*) from late").stdout.strip(),'0')
 
+    def test_canonical_stale_recovery_without_token_finalizes_original_day(self):
+        sql("""update daily_update_cycles set channels=jsonb_set(channels,'{acts}',
+          (channels->'acts')-'token'||jsonb_build_object('error_code','DAILY_ADMISSION_STALE_RECOVERED',
+          'trace_id','synthetic-original-trace','started_at',run_date::timestamptz+interval '12 hours',
+          'finished_at',run_date::timestamptz+interval '13 hours','stale_recovery',jsonb_build_object(
+          'at',run_date::timestamptz+interval '13 hours','trace_id','synthetic-recovery-trace',
+          'previous_trace_id','synthetic-original-trace')))""")
+        no_token_call=CALL.replace("'"+TOKEN+"'",'NULL')
+        result=json.loads(sql(no_token_call).stdout)
+        self.assertEqual(result['verified_count'],64)
+        self.assertEqual(sql("select channels->'acts'?'token' from daily_update_cycles").stdout.strip(),'f')
+        self.assertEqual(sql("select channels#>>'{acts,status}' from daily_update_cycles").stdout.strip(),'DONE')
+        self.assertTrue(json.loads(sql(no_token_call).stdout)['cached'])
+        self.assertEqual(sql("select count(*) from work_item_sync_timeline").stdout.strip(),'1')
+
+    def test_missing_token_without_canonical_invalidation_proof_refuses(self):
+        sql("update daily_update_cycles set channels=jsonb_set(channels,'{acts}',(channels->'acts')-'token')")
+        result=sql(CALL.replace("'"+TOKEN+"'",'NULL'),False)
+        self.assertIn('SAMAI_RECOVERY_FENCED',result.stderr)
+        self.assertEqual(sql("select status from daily_source_attempts").stdout.strip(),'PENDING')
+
+    def test_missing_token_with_incomplete_stale_proof_refuses(self):
+        sql("update daily_update_cycles set channels=jsonb_set(channels,'{acts}',(channels->'acts')-'token'||'{\"error_code\":\"DAILY_ADMISSION_STALE_RECOVERED\",\"stale_recovery\":{}}'::jsonb)")
+        result=sql(CALL.replace("'"+TOKEN+"'",'NULL'),False)
+        self.assertIn('SAMAI_RECOVERY_FENCED',result.stderr)
+        self.assertEqual(sql("select count(*) from work_item_sync_timeline").stdout.strip(),'0')
+
     def test_authenticated_caller_has_no_execute_privilege(self):
         result=sql('set role authenticated; '+CALL,False)
         self.assertIn('permission denied',result.stderr)

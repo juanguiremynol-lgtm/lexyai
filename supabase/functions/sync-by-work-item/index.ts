@@ -1770,7 +1770,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       const prefix = samaiBatchPrefix(work_item_id, samaiBatch.run);
       if (samaiBatch.mode === 'finalize') {
         const { data: finalized, error: finalError } = await supabase.rpc('finalize_samai_stored_recovery', {
-          _work_item_id: work_item_id, _run: samaiBatch.run, _cycle_token: gate?.token,
+          _work_item_id: work_item_id, _run: samaiBatch.run, _cycle_token: gate?.token??null,
         });
         if (finalError || !finalized) return errorResponse('SAMAI_RECOVERY_NOT_FINALIZED',
           'La recuperación no pudo acreditar todos los recibos y referencias.', 409, traceId);
@@ -1802,7 +1802,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           'La página contiene registros ajenos al canal de actuaciones.',409,traceId);
         const attached = { run:samaiBatch.run,observed:first.source_observed_at,expected:first.total_found,
           pages:Math.ceil(first.total_found/SAMAI_BATCH_SIZE),radicado:normalizeRadicado(workItem.radicado),organization:workItem.organization_id,
-          snapshot_id:first.snapshot_id,source_run_id:first.source_run_id,source_complete:true,cycle_token:gate?.token,
+          snapshot_id:first.snapshot_id,source_run_id:first.source_run_id,source_complete:true,cycle_token:gate?.token??null,
           prepared_at:new Date().toISOString() };
         await logTrace(supabase, { trace_id: traceId, work_item_id, step:'PROVIDER_RESPONSE_RECEIVED',
           provider:'samai', success:true, meta:{ actuaciones_count:first.total_found,source_observed_at:first.source_observed_at,
@@ -3867,7 +3867,7 @@ Deno.serve(withSyncTimeline(async (req) => {
         .update({ value: checkpoint, updated_at: new Date().toISOString() })
         .eq('key', batchClaim.key).eq('value->>lease', batchClaim.lease).select('key').maybeSingle();
       if (finishError || !finished) return errorResponse('PERSISTENCE_UNKNOWN', 'El recibo del lote no quedó confirmado.', 503, traceId);
-      if (ok && Number(batchClaim.value.page)===Number(batchClaim.value.pages)-1 && batchClaim.value.cycle_token) {
+      if (ok && Number(batchClaim.value.page)===Number(batchClaim.value.pages)-1 && Object.prototype.hasOwnProperty.call(batchClaim.value,'cycle_token')) {
         const {data:finalized,error:finalError}=await supabase.rpc('finalize_samai_stored_recovery',{
           _work_item_id:work_item_id,_run:batchClaim.value.run,_cycle_token:batchClaim.value.cycle_token,
         });
