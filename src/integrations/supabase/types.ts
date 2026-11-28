@@ -27714,6 +27714,11 @@ export type Database = {
         }
         Returns: undefined
       }
+      _samai_project_document_history: {
+        Args: { _docs: Json; _prefix: string }
+        Returns: Json
+      }
+      _samai_strip_document_handles: { Args: { _value: Json }; Returns: Json }
       _save_work_item_intake_preview: {
         Args: {
           p_item: Database["public"]["Tables"]["work_items"]["Row"]
@@ -28541,6 +28546,21 @@ export type Database = {
         }
         Returns: Json
       }
+      confirm_samai_stored_act: {
+        Args: {
+          _act_date: string
+          _act_id: string
+          _description: string
+          _documentos: Json
+          _fingerprint: string
+          _indice: string
+          _inventory_ref: Json
+          _row_version: string
+          _source_act_id: string
+          _work_item_id: string
+        }
+        Returns: Json
+      }
       contribute_court_email: {
         Args: {
           p_court_city?: string
@@ -28866,6 +28886,10 @@ export type Database = {
         }[]
       }
       f_unaccent: { Args: { "": string }; Returns: string }
+      finalize_samai_stored_recovery: {
+        Args: { _cycle_token: string; _run: string; _work_item_id: string }
+        Returns: Json
+      }
       find_auto_rechazo_act: {
         Args: { p_from: string; p_work_item_id: string }
         Returns: string
@@ -28984,6 +29008,10 @@ export type Database = {
         Returns: boolean
       }
       freshness_tier_priority: { Args: { tier: string }; Returns: number }
+      gcp_provider_eligibility_snapshot: {
+        Args: { p_radicado: string }
+        Returns: Json
+      }
       get_active_terms: {
         Args: never
         Returns: {
@@ -29528,6 +29556,22 @@ export type Database = {
         Returns: Json
       }
       mcp_write_allowed: { Args: never; Returns: boolean }
+      merge_samai_stored_act_documents: {
+        Args: {
+          _act_date: string
+          _act_id: string
+          _documentos: Json
+          _expected_version: string
+          _fingerprint: string
+          _indice: string
+          _inventory_ref: Json
+          _observed_at: string
+          _row_version: string
+          _source_act_id: string
+          _work_item_id: string
+        }
+        Returns: Json
+      }
       normalize_alert_source: { Args: { raw: string }; Returns: string }
       normalize_party_name: { Args: { p: string }; Returns: string }
       normalize_source_health_streak: {
@@ -29725,6 +29769,19 @@ export type Database = {
       radicado_consecutivo: { Args: { p_rad: string }; Returns: string }
       radicado_instance: { Args: { p_radicado: string }; Returns: string }
       radicado_instancia_grado: { Args: { p_rad: string }; Returns: string }
+      read_samai_stored_act_documents: {
+        Args: {
+          _act_date: string
+          _act_id: string
+          _fingerprint: string
+          _indice: string
+          _inventory_ref: Json
+          _row_version: string
+          _source_act_id: string
+          _work_item_id: string
+        }
+        Returns: Json
+      }
       recompute_manual_review_deadlines: {
         Args: never
         Returns: {
@@ -29737,6 +29794,15 @@ export type Database = {
         Returns: number
       }
       reconcile_monitoring_invariant: { Args: never; Returns: Json }
+      reconcile_pp_daily_plan_negative: {
+        Args: {
+          _lease_token: string
+          _result: Json
+          _run_id: string
+          _work_item_id: string
+        }
+        Returns: boolean
+      }
       reconcile_sync_failure_evidence_20261108: {
         Args: { _dry_run?: boolean; _limit?: number }
         Returns: Json
@@ -30168,6 +30234,10 @@ export type Database = {
           p_original_due_date: string
           p_original_term_days: number
         }
+        Returns: Json
+      }
+      vigilance_certification_snapshot_20261128: {
+        Args: { _organization_id: string }
         Returns: Json
       }
       work_item_appellate_blindspot: {
