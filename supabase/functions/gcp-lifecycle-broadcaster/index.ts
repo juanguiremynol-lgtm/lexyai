@@ -23,6 +23,7 @@
  */
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { globalProviderEligibility, providerEligibilityReceiptMatches } from "../_shared/globalProviderEligibility.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -174,6 +175,9 @@ Deno.serve(async (req) => {
     };
 
     try {
+      // Evaluate the current global key, rather than a possibly stale outbox
+      // row or only this organization. Failure retains the outbox for retry.
+      const provider_eligibility = await globalProviderEligibility(supabase, key);
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
       };
@@ -183,7 +187,7 @@ Deno.serve(async (req) => {
       const resp = await fetch(webhookUrl, {
         method: "POST",
         headers,
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, provider_eligibility }),
       });
 
       if (!resp.ok) {
@@ -191,6 +195,10 @@ Deno.serve(async (req) => {
         throw new Error(`HTTP ${resp.status}: ${text.slice(0, 200)}`);
       }
 
+      const receipt = await resp.json().catch(() => null);
+      if (!providerEligibilityReceiptMatches(receipt, provider_eligibility)) {
+        throw new Error("PROVIDER_ELIGIBILITY_NOT_ACKNOWLEDGED");
+      }
       await supabase
         .from("gcp_lifecycle_outbox")
         .update({
@@ -215,7 +223,7 @@ Deno.serve(async (req) => {
 
   return new Response(
     JSON.stringify({
-      ok: true,
+      ok: failed === 0 && refused_malformed === 0,
       picked: total,
       delivered,
       failed,

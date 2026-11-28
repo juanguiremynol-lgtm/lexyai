@@ -1,19 +1,20 @@
 /**
  * reconcile-upstream-lifecycle — ITERATION 46 (E1/E2).
  *
- * `radicados.activo` upstream and `work_items.lifecycle_state` here are two
- * copies of the same fact, and copies drift silently. A matter we believe is
- * ACTIVE but which upstream has deactivated simply stops receiving data, with
+ * Native source subscriptions are a projection of app eligibility; lifecycle
+ * alone does not express a user suspension. A matter we believe is
+ * eligible but which upstream has deactivated simply stops receiving data, with
  * no error anywhere — the worst possible failure mode.
  *
- * This runner compares the two and RECORDS every divergence. It repairs only in
- * the one direction that cannot lose data: re-enrolling upstream a matter we
- * hold as active. Deactivating locally because upstream says so is never
- * automatic — that would let an upstream bug archive a live matter.
+ * This runner records divergences and reconciles native source flags from the
+ * canonical global app eligibility snapshot. It never changes app lifecycle or
+ * data, and another eligible organization preserves the shared source route.
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { upstreamBaseUrl, upstreamHeaders } from "../_shared/upstreamEndpoints.ts";
+import { globalProviderEligibility, anyEligibleProvider, providerEligibilityReceiptMatches } from "../_shared/globalProviderEligibility.ts";
+import { requirePrivilegedCaller } from "../_shared/privilegedCaller.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -22,7 +23,7 @@ function json(body: unknown, status = 200) {
   });
 }
 
-/** Local lifecycle states that SHOULD be enrolled upstream. */
+/** Legacy lifecycle-only helper, retained for callers; native repair uses the global RPC. */
 const EXPECT_ACTIVE = new Set(["ACTIVE"]);
 
 export function expectedActivo(lifecycleState: string | null | undefined): boolean {
@@ -40,6 +41,10 @@ Deno.serve(async (req) => {
   let body: { repair?: boolean; inspeccionar?: string[]; solo_radicados?: string[] } = {};
   try { body = await req.json(); } catch { /* report-only */ }
   const repair = body.repair === true;
+  if (repair) {
+    const caller = await requirePrivilegedCaller(req, corsHeaders);
+    if (!caller.ok) return caller.response!;
+  }
   // Read-only inspection list: echoes the upstream flag for named radicados so
   // GCP's current state can be reported per matter without writing anywhere.
   const inspect = (body.inspeccionar ?? []).map((r) => String(r).replace(/\D/g, ""));
@@ -75,10 +80,11 @@ Deno.serve(async (req) => {
 
   const { data: items } = await supabase
     .from("work_items")
-    .select("id, radicado, lifecycle_state, workflow_type")
+    .select("id, radicado, lifecycle_state, workflow_type,monitoring_enabled,scraping_enabled")
     .is("deleted_at", null)
     .not("radicado", "is", null);
 
+  const seenRadicados = new Set<string>();
   const divergences: Array<Record<string, unknown>> = [];
   let repaired = 0;
 
@@ -86,6 +92,8 @@ Deno.serve(async (req) => {
     const rad = String(wi.radicado ?? "").replace(/\D/g, "");
     // KK1 — only a canonical 23-digit radicado addresses anything upstream.
     if (!/^\d{23}$/.test(rad)) continue;
+    if (seenRadicados.has(rad)) continue;
+    seenRadicados.add(rad);
     const upstreamFlag = upstreamByRadicado.get(rad);
     // IU1 — the original blind spot. `/radicados` enumerates ENROLLED matters
     // only: a matter GCP has deactivated simply DISAPPEARS from the inventory.
@@ -97,13 +105,24 @@ Deno.serve(async (req) => {
     const ausenteDelInventario = upstreamFlag === undefined;
     const upstreamActivo = ausenteDelInventario ? false : upstreamFlag;
 
-    const expected = expectedActivo(wi.lifecycle_state);
-    if (expected === upstreamActivo) continue;
+    let eligibility;
+    try { eligibility = await globalProviderEligibility(supabase, rad); }
+    catch {
+      divergences.push({ work_item_id: wi.id, radicado: rad, resolution: "ELIGIBILITY_READ_FAILED" });
+      continue; // No enable/disable assertion from an incomplete aggregate.
+    }
+    const expected = anyEligibleProvider(eligibility);
+    const native = inventory.find((row) => String(row.numero_radicacion ?? row.radicado ?? "").replace(/\D/g, "") === rad);
+    const nativeSources = { cpnu: native?.en_cpnu, publicaciones: native?.en_pp,
+      samai: native?.en_samai, samai_estados: native?.en_samai_estados };
+    const sourceFlagsMatch = Object.entries(eligibility.providers).every(([key, flag]) =>
+      nativeSources[key as keyof typeof nativeSources] === flag || (!native && flag === false));
+    if (expected === upstreamActivo && sourceFlagsMatch) continue;
 
     let resolution = ausenteDelInventario ? "AUSENTE_DEL_INVENTARIO_UPSTREAM" : "PENDIENTE";
     const repairAllowed = repair && (soloRadicados.size === 0 || soloRadicados.has(rad));
-    if (repairAllowed && expected && !upstreamActivo) {
-      // Safe direction only: re-enrol a matter we hold as active.
+    if (repairAllowed) {
+      // Native sources follow the trusted global eligibility snapshot only.
       try {
         const res = await fetch(`${base}/lifecycle`, {
           method: "POST",
@@ -115,16 +134,24 @@ Deno.serve(async (req) => {
           body: JSON.stringify({
             work_item_id: wi.id,
             radicado: rad,
-            new_state: "ACTIVE",
+            // Preserve the real lifecycle. Explicit eligibility controls
+            // native sources; ACTIVE + scraping=false never becomes ARCHIVED.
+            new_state: String(wi.lifecycle_state ?? "ACTIVE"),
+            provider_eligibility: eligibility,
+            actor: "SYSTEM",
+            reason: "GLOBAL_PROVIDER_ELIGIBILITY_RECONCILIATION",
             workflow_type: String(wi.workflow_type ?? "").trim() || "INDETERMINADO",
             occurred_at: new Date().toISOString(),
           }),
         });
-        if (res.ok) { resolution = "REENROLADO_UPSTREAM"; repaired++; }
+        const receipt = await res.json().catch(() => null);
+        if (res.ok && providerEligibilityReceiptMatches(receipt, eligibility)) {
+          resolution = expected ? "REENROLADO_UPSTREAM" : "FUENTES_DESHABILITADAS_UPSTREAM"; repaired++;
+        } else if (res.ok) resolution = "PROVIDER_ELIGIBILITY_NOT_ACKNOWLEDGED";
         else resolution = `REENROLE_FALLIDO_${res.status}`;
       } catch { resolution = "REENROLE_INALCANZABLE"; }
     } else if (!expected && upstreamActivo) {
-      // Never auto-deactivate locally on an upstream claim.
+      // Report only; native flags are changed solely in explicit repair mode.
       resolution = "REVISION_MANUAL_UPSTREAM_ACTIVO";
     }
 
@@ -138,9 +165,10 @@ Deno.serve(async (req) => {
       upstream_activo: upstreamActivo,
       resolution,
       detected_at: new Date().toISOString(),
-      resolved_at: resolution === "REENROLADO_UPSTREAM" ? new Date().toISOString() : null,
+      resolved_at: ["REENROLADO_UPSTREAM", "FUENTES_DESHABILITADAS_UPSTREAM"].includes(resolution) ? new Date().toISOString() : null,
     };
-    divergences.push({ ...row, ausente_del_inventario: ausenteDelInventario });
+    divergences.push({ ...row, ausente_del_inventario: ausenteDelInventario,
+      expected_provider_eligibility: eligibility.providers, upstream_provider_eligibility: nativeSources });
 
     // One OPEN divergence per matter: clear then record (the partial unique
     // index makes ON CONFLICT unusable here).
@@ -159,7 +187,7 @@ Deno.serve(async (req) => {
   }));
 
   return json({
-    ok: true,
+    ok: !divergences.some((row) => ["ELIGIBILITY_READ_FAILED", "PROVIDER_ELIGIBILITY_NOT_ACKNOWLEDGED", "REENROLE_INALCANZABLE"].includes(String(row.resolution)) || String(row.resolution).startsWith("REENROLE_FALLIDO_")),
     inspeccion,
     inventario_upstream: upstreamByRadicado.size,
     inventario_sin_bandera: inventory.length - upstreamByRadicado.size,
