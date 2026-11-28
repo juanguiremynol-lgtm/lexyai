@@ -21,6 +21,8 @@ MIGRATION = Path(os.environ.get('PP_PLAN_MIGRATION',
     ROOT / 'supabase/migrations/20261128210000_pp_monitor_daily_plan_reconciliation.sql'))
 BASELINE = Path(os.environ.get('PP_PLAN_BASELINE',
     ROOT / 'supabase/tests/fixtures/pp_monitor_finish_baseline.sql'))
+ROLLBACK = Path(os.environ.get('PP_PLAN_ROLLBACK',
+    ROOT / 'supabase/rollbacks/20261128210000_pp_monitor_daily_plan_reconciliation.sql'))
 WI = '10000000-0000-4000-8000-000000000001'
 ORG = '20000000-0000-4000-8000-000000000001'
 OWNER = '30000000-0000-4000-8000-000000000001'
@@ -85,6 +87,7 @@ class PpPlanReconciliation(unittest.TestCase):
         baseline_hash = sql("SELECT md5(pg_get_functiondef('public.finish_public_monitor_item(uuid,uuid,uuid,boolean,boolean,text,jsonb)'::regprocedure))").stdout.strip()
         if baseline_hash != '7effcf920323c950190ffffc4857b068':
             raise AssertionError('The synthetic harness must install the exact observed baseline function')
+        cls.original_monitor_acl = sql("SELECT proacl::text FROM pg_proc WHERE oid='public.finish_public_monitor_item(uuid,uuid,uuid,boolean,boolean,text,jsonb)'::regprocedure").stdout
         cls.original_finish = sql("SELECT pg_get_functiondef('public.finish_daily_update(date,uuid,text,uuid,text,text)'::regprocedure)").stdout
         sql(MIGRATION.read_text())
 
@@ -261,6 +264,9 @@ class PpPlanReconciliation(unittest.TestCase):
         before = self.cycle()
         self.assertEqual(self.call(result=other).stdout.strip(), 'f')
         self.assertEqual(self.cycle(), before)
+        sql("UPDATE estados_monitor_run_items SET result='\"serialized-receipt-is-not-evidence\"'::jsonb")
+        self.assertEqual(self.call().stdout.strip(), 'f')
+        self.assertEqual(self.cycle(), before)
 
     def test_monitor_lease_and_terminal_receipt_are_fenced(self):
         wrong = '70000000-0000-4000-8000-000000000002'
@@ -272,6 +278,18 @@ class PpPlanReconciliation(unittest.TestCase):
         self.assertEqual(self.call().stdout.strip(), 't')
         before = sql('SELECT row_to_json(c)::text FROM daily_update_cycles c').stdout
         self.assertEqual(self.call().stdout.strip(), 't')
+        self.assertEqual(sql('SELECT row_to_json(c)::text FROM daily_update_cycles c').stdout, before)
+
+    def test_replay_with_changed_cycle_token_or_monitor_lease_is_fenced(self):
+        self.assertEqual(self.call().stdout.strip(), 't')
+        other_token = '50000000-0000-4000-8000-000000000002'
+        sql(f"UPDATE daily_update_cycles SET channels=jsonb_set(channels,'{{pubs,token}}','\"{other_token}\"')")
+        self.unchanged_on_refusal()
+        sql(f"UPDATE daily_update_cycles SET channels=jsonb_set(channels,'{{pubs,token}}','\"{TOKEN}\"')")
+        other_lease = '70000000-0000-4000-8000-000000000002'
+        sql(f"UPDATE estados_monitor_run_items SET lease_token='{other_lease}'")
+        before = sql('SELECT row_to_json(c)::text FROM daily_update_cycles c').stdout
+        self.assertEqual(self.call(lease=other_lease).stdout.strip(), 'f')
         self.assertEqual(sql('SELECT row_to_json(c)::text FROM daily_update_cycles c').stdout, before)
 
     def test_helper_execute_is_service_only(self):
@@ -303,6 +321,56 @@ class PpPlanReconciliation(unittest.TestCase):
                               "'backoff_ok',next_attempt_at>now()+interval '69 minutes') FROM estados_monitor_run_items").stdout)
         self.assertEqual(item, {'status': 'PENDING', 'attempts': 2, 'backoff_ok': True})
         self.assertEqual(self.cycle()['pubs']['status'], 'PARTIAL')
+
+    def test_pending_receipt_cannot_downgrade_a_later_done_with_same_trace_and_token(self):
+        sql("UPDATE estados_monitor_run_items SET status='CLAIMED',finished_at=NULL,attempts=2")
+        self.assertEqual(self.hook(retryable=True).stdout.strip(), 't')
+        self.assertEqual(self.cycle()['pubs']['status'], 'PARTIAL')
+        sql("UPDATE daily_update_cycles SET channels=jsonb_set(jsonb_set(channels,"
+            "'{pubs,status}','\"DONE\"'),'{pubs,finished_at}',to_jsonb(now()))")
+        # The monitor's acceptance predates this newer completion even though
+        # its original claim remains younger than three minutes. Re-reading
+        # the receipt must not move its acceptance timestamp forward.
+        sql('SELECT pg_sleep(0.05)')
+        self.unchanged_on_refusal()
+
+    def test_hook_rebuilds_caller_reserved_receipt_and_preserves_the_original_result(self):
+        forged = {'accepted_at': '2099-01-01T12:00:00Z', 'result_hash': 'forged',
+                  'lease_hash': 'forged', 'caller_field': 'must-not-be-trusted'}
+        self.result['_pp_daily_plan_receipt'] = forged
+        sql("UPDATE estados_monitor_run_items SET status='CLAIMED',finished_at=NULL,attempts=2")
+        self.assertEqual(self.hook(retryable=True).stdout.strip(), 't')
+        stored = json.loads(sql('SELECT result FROM estados_monitor_run_items').stdout)
+        operational = stored.pop('_pp_daily_plan_receipt')
+        self.assertEqual(stored, {k: v for k, v in self.result.items() if k != '_pp_daily_plan_receipt'})
+        self.assertNotEqual(operational['accepted_at'], forged['accepted_at'])
+        self.assertNotIn('caller_field', operational)
+        proof = json.loads(sql("SELECT jsonb_build_object('result_hash_ok',"
+            "result#>>'{_pp_daily_plan_receipt,result_hash}'=md5((result-'_pp_daily_plan_receipt')::text),"
+            "'lease_hash_ok',result#>>'{_pp_daily_plan_receipt,lease_hash}'=md5(lease_token::text),"
+            "'time_bound',(result#>>'{_pp_daily_plan_receipt,accepted_at}')::timestamptz"
+            " BETWEEN claimed_at AND claimed_at+interval '3 minutes') FROM estados_monitor_run_items").stdout)
+        self.assertEqual(proof, {'result_hash_ok': True, 'lease_hash_ok': True, 'time_bound': True})
+        self.assertEqual(self.cycle()['pubs']['status'], 'PARTIAL')
+
+    def test_pending_receipt_tampered_hash_or_acceptance_is_refused(self):
+        sql("UPDATE estados_monitor_run_items SET status='CLAIMED',finished_at=NULL,attempts=2")
+        self.assertEqual(self.hook(retryable=True).stdout.strip(), 't')
+        original = json.loads(sql("SELECT result->'_pp_daily_plan_receipt' FROM estados_monitor_run_items").stdout)
+        sql("UPDATE daily_update_cycles SET channels=jsonb_set(channels,'{pubs,status}','\"DONE\"')")
+        # Keep the synthetic DONE's finish earlier than the receipt so the
+        # forged operational proof, rather than the later-completion fence,
+        # is the reason for refusal.
+        sql("UPDATE daily_update_cycles SET channels=jsonb_set(channels,'{pubs,finished_at}',"
+            "(channels#>'{pubs,pp_daily_plan_reconciliation,previous_finished_at}'))")
+        for key, value in [('result_hash', 'not-the-persisted-result'),
+                           ('lease_hash', 'not-the-accepted-lease'),
+                           ('accepted_at', '2099-01-01T12:00:00Z')]:
+            with self.subTest(field=key):
+                invalid = {**original, key: value}
+                sql(f"UPDATE estados_monitor_run_items SET result=jsonb_set(result,"
+                    f"'{{_pp_daily_plan_receipt}}',{literal(invalid)})")
+                self.unchanged_on_refusal()
 
     def test_expired_claim_hook_cannot_reconcile(self):
         sql("UPDATE estados_monitor_run_items SET status='CLAIMED',finished_at=NULL,claimed_at=now()-interval '4 minutes'")
@@ -360,6 +428,16 @@ class PpPlanReconciliation(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn('PP_MONITOR_FINISH_BASELINE_CHANGED', proc.stderr)
         self.assertEqual(sql(f"SELECT pg_get_functiondef('{signature}'::regprocedure)").stdout, before)
+        cycle = sql('SELECT row_to_json(c)::text FROM daily_update_cycles c').stdout
+        sql(ROLLBACK.read_text())
+        self.assertEqual(sql(f"SELECT md5(pg_get_functiondef('{signature}'::regprocedure))").stdout.strip(),
+                         '7effcf920323c950190ffffc4857b068')
+        sql(ROLLBACK.read_text())
+        sql(MIGRATION.read_text())
+        self.assertEqual(sql(f"SELECT pg_get_functiondef('{signature}'::regprocedure)").stdout, before)
+        self.assertEqual(sql(f"SELECT proacl::text FROM pg_proc WHERE oid='{signature}'::regprocedure").stdout,
+                         self.original_monitor_acl)
+        self.assertEqual(sql('SELECT row_to_json(c)::text FROM daily_update_cycles c').stdout, cycle)
 
 
 if __name__ == '__main__':
