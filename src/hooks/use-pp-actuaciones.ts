@@ -101,8 +101,8 @@ export async function resyncPpActuaciones(workItemId: string): Promise<PpSynchro
   });
   if (error) throw new Error("No se pudo confirmar la solicitud de sincronización de publicaciones.");
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("La sincronización no devolvió un resultado verificable.");
-  const code = typeof data.error_code === "string" ? data.error_code
-    : typeof data.code === "string" ? data.code : null;
+  const rawCode = typeof data.error_code === "string" ? data.error_code : data.code;
+  const code = typeof rawCode === "string" && /^[A-Z][A-Z0-9_]{0,99}$/.test(rawCode) ? rawCode : null;
   if (data.status === "DAILY_LIMIT" && data.deduplicated === true) return { state: "deduplicated", code };
   if (data.pending_upstream === true || data.result_code === "PENDING_UPSTREAM") return { state: "pending", code };
   if (data.ok !== true) throw new Error(code ? `Sincronización no completada: ${code}` : "La sincronización no se completó.");

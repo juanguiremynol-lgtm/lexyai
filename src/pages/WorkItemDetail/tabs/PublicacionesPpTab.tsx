@@ -211,6 +211,7 @@ export function PublicacionesPpTab({ workItem }: Props) {
       queryClient.invalidateQueries({ queryKey: ["radicado-actuaciones", "PP", radicado] });
       queryClient.invalidateQueries({ queryKey: ["work-item-publicaciones-local", "pp", workItem.id] });
       queryClient.invalidateQueries({ queryKey: ["sync-timeline", workItem.id] });
+      queryClient.invalidateQueries({ queryKey: ["monitoring-evidence-banner", workItem.id] });
     },
     onError: (err) => {
       toast.error("Error al resincronizar PP", {
