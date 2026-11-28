@@ -68,7 +68,8 @@ export async function recordSyncTimelineEvent(
     const canon = canonicalizeProvider(event.provider);
     // Never persist success/empty without a fully attributable provider and a
     // null error code; evidence is kept, the row is marked non-success.
-    const verdict = enforceVerifiedOutcome({ status: event.status, providers: canon.providers, error_code: event.error_code });
+    const verdict = enforceVerifiedOutcome({ status: event.status, providers: canon.providers, error_code: event.error_code,
+      metadata: event.metadata });
     const metadata = verdict.downgraded_from
       ? { ...(event.metadata ?? {}), unverified_outcome: { original_status: verdict.downgraded_from, original_error_code: event.error_code ?? null } }
       : (event.metadata ?? {});
@@ -216,6 +217,7 @@ export function withSyncTimeline(
       : status === "pending_upstream" ? (errorCode ?? "PENDING_UPSTREAM") : errorCode;
     const verifiedOutcome = enforceVerifiedOutcome({
       status, providers: canonicalizeProvider(provider).providers, error_code: eventErrorCode,
+      metadata: { source_complete: parsed?.source_complete, pp_window: parsed?.pp_window },
     });
 
     // Complete the evidence write before returning; edge runtimes do not

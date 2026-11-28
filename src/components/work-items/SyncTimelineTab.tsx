@@ -44,7 +44,7 @@ interface TimelineRow {
 
 const STATUS_META: Record<TimelinePresentation, { label: string; variant: "default" | "destructive" | "secondary" | "outline"; Icon: typeof CheckCircle2 }> = {
   success: { label: "Consulta con resultados", variant: "default", Icon: CheckCircle2 },
-  window_verified: { label: "Ventana verificada · resultado sin desglosar", variant: "outline", Icon: Clock },
+  window_verified: { label: "Ventana verificada · plan diario sin acreditar", variant: "outline", Icon: Clock },
   error: { label: "Error", variant: "destructive", Icon: XCircle },
   empty: { label: "Sin resultados", variant: "secondary", Icon: MinusCircle },
   skipped: { label: "Consulta no realizada", variant: "outline", Icon: Clock },

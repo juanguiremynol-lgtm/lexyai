@@ -31,6 +31,9 @@ export interface EstadoRow {
   despacho?: string | null;
   tipo_documento?: string | null;
   fecha?: string | null;
+  /** Explicit legal roles; unknown values stay unknown rather than borrowing
+   * the ruling date or detection time for fixation/publication. */
+  fechas?: Array<{ label: string; value: string | null }>;
   /** Provider text provenance — 'ocr' when the body was recovered from an image. */
   origen_texto?: string | null;
   /** Cause text when the document does not accredit this process. */
@@ -110,7 +113,7 @@ export function EstadosTable({ rows }: { rows: EstadoRow[] }) {
               <TableHead className="h-9 px-3 min-w-[200px]">Despacho</TableHead>
               <TableHead className="h-9 px-3 min-w-[180px]">Tipo de documento</TableHead>
               <TableHead className="h-9 px-3 whitespace-nowrap w-[130px]">
-                Encontrado el
+                Fechas
               </TableHead>
               <TableHead className="h-9 px-3 whitespace-nowrap w-[140px]">
                 Documento
@@ -198,7 +201,11 @@ export function EstadosTable({ rows }: { rows: EstadoRow[] }) {
                     )}
                   </TableCell>
                   <TableCell className="p-3 whitespace-nowrap text-xs text-foreground/80 font-mono">
-                    {r.fecha ? (
+                    {r.fechas ? <div className="flex flex-col gap-1">
+                      {r.fechas.map(date => <span key={date.label} className="font-sans">
+                        <span className="font-medium">{date.label}:</span>{" "}{formatCivilDate(date.value)}
+                      </span>)}
+                    </div> : r.fecha ? (
                       <div className="flex flex-col gap-0.5">
                         <span>{fmt(r.fecha)}</span>
                         {programadoLabel(r.fecha) && (

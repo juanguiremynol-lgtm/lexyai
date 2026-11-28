@@ -6,6 +6,7 @@ Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "stub-key");
 const { withSyncTimeline, recordSyncTimelineEvent } = await import("./syncTimeline.ts");
 
 const WI = "00000000-0000-4000-8000-000000000001";
+const completePP = { source_complete: true, pp_window: { daily_plan_complete: true } };
 type Row = Record<string, any>;
 
 async function capture(fn: () => Promise<unknown>): Promise<Row[]> {
@@ -78,12 +79,12 @@ Deno.test("wrapper: unknown provider with rows is never success; response unchan
 });
 
 Deno.test("wrapper: named PP producer success is verified success", async () => {
-  const { rows } = await run({ ok: true, provider_used: "publicaciones", inserted_count: 1, skipped_count: 2, result_code: "SUCCESS_WITH_DATA" });
+  const { rows } = await run({ ok: true, provider_used: "publicaciones", inserted_count: 1, skipped_count: 2, result_code: "SUCCESS_WITH_DATA", ...completePP });
   assertEquals([rows[0].status, rows[0].error_code, rows[0].provider], ["success", null, "publicaciones"]);
 });
 
 Deno.test("wrapper: combined PP+SAMAI producer keeps both sources", async () => {
-  const { rows } = await run({ ok: true, provider_used: "publicaciones+samai_estados", inserted_count: 0, skipped_count: 3 });
+  const { rows } = await run({ ok: true, provider_used: "publicaciones+samai_estados", inserted_count: 0, skipped_count: 3, ...completePP });
   assertEquals(rows[0].status, "success");
   assertEquals(rows[0].providers, ["publicaciones", "samai_estados"]);
 });
@@ -184,7 +185,7 @@ Deno.test("actual wrapper: EMPTY producer names only real PP/SAMAI attempts and 
     [{}, undefined],
   ] as const) {
     const body = { ok: true, status: "EMPTY", inserted_count: 0, skipped_count: 0,
-      result_code: "SUCCESS_EMPTY", provider_used: attributeAttemptedProviders(attempts) };
+      result_code: "SUCCESS_EMPTY", provider_used: attributeAttemptedProviders(attempts), ...completePP };
     const { rows, text, original } = await run(body);
     assertEquals(text, original);
     assertEquals(rows[0].provider, provider ?? "unknown");
@@ -195,6 +196,48 @@ Deno.test("actual wrapper: EMPTY producer names only real PP/SAMAI attempts and 
       assertEquals([failed.rows[0].status, failed.rows[0].error_code], ["partial", "SOURCE_CERTIFICATE_FAILED"]);
     }
   }
+});
+
+Deno.test("actual wrapper: PP window and daily plan share the same terminal verdict in timeline and fenced gate", async () => {
+  const { rememberAdmission } = await import("./dailyUpdateGate.ts");
+  const real = globalThis.fetch;
+  const rows: Row[] = [], seals: Row[] = [];
+  globalThis.fetch = (async (input: Request | URL | string, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const raw = String(init?.body ?? (input instanceof Request ? await input.text() : "null"));
+    if (url.includes("/rest/v1/work_item_sync_timeline")) rows.push(JSON.parse(raw));
+    if (url.includes("/rpc/finish_daily_update")) seals.push(JSON.parse(raw));
+    return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    for (const [sourceComplete, plan, expected, code] of [
+      [true, false, "PARTIAL", "PP_DAILY_PLAN_UNVERIFIED"],
+      [true, undefined, "PARTIAL", "PP_DAILY_PLAN_UNVERIFIED"],
+      [false, true, "PARTIAL", "PP_DAILY_WINDOW_UNVERIFIED"],
+      [true, true, "DONE", null],
+    ] as const) {
+      const body = { ok: true, provider_used: "publicaciones", source_complete: sourceComplete,
+        source_observed_at: "2026-11-10T12:00:00Z", source_query_attempted: false,
+        pp_window: { outcome: "SUCCESS_EMPTY", from: "2026-10-28", to: "2026-11-10", daily_plan_complete: plan,
+          daily_plan_reason: plan === true ? null : "HISTORICO_PREVIO_SIN_ALCANCE" } };
+      const h = withSyncTimeline(req => {
+        rememberAdmission(req, { admitted: true, mode: "new", token: "synthetic-fence", run_date: "2026-11-10", channel: "pubs" });
+        return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+      }, { function_name: "sync-publicaciones-by-work-item", default_operation: "publicaciones" });
+      const response = await h(new Request("http://x/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ work_item_id: WI }) }));
+      assertEquals(await response.json(), JSON.parse(JSON.stringify(body)));
+      const row = rows.at(-1)!;
+      const seal = seals.at(-1)!;
+      assertEquals(row.status, expected === "DONE" ? "empty" : "partial");
+      assertEquals(row.error_code, code);
+      assertEquals(row.metadata.source_observed_at, body.source_observed_at);
+      assertEquals(row.metadata.pp_window.daily_plan_reason, body.pp_window.daily_plan_reason);
+      assertEquals(seal._status, expected);
+      assertEquals(seal._error_code, code);
+      assertEquals(seal._token, "synthetic-fence");
+    }
+    assertEquals([rows.length, seals.length], [4, 4]);
+  } finally { globalThis.fetch = real; }
 });
 
 Deno.test("actual wrapper: GET-only follow-up without origin token never seals a guessed daily cycle (repeat-safe)", async () => {

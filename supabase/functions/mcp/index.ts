@@ -443,11 +443,66 @@ var JUDICIAL_QUERY_LABELS = {
   RESTRINGIDA: "Fuente restringida o privada"
 };
 
+// src/lib/syncVocabulary.ts
+var DECLARED_PROVIDERS = [
+  "cpnu",
+  "samai",
+  "publicaciones",
+  "samai_estados",
+  /** No provider was contacted at all (caller-side rejection). */
+  "none",
+  /** Provider not recoverable — legacy rows only, never asserted upon. */
+  "unknown"
+];
+var ALIASES = {
+  pp: "publicaciones",
+  publicaciones_procesales: "publicaciones",
+  estados: "publicaciones",
+  cpnu_api: "cpnu",
+  samai_api: "samai",
+  samaiestados: "samai_estados",
+  // ITER48 — the tutelas provider never existed; that data came from CPNU.
+  tutelas: "cpnu",
+  tutelas_api: "cpnu",
+  "tutelas-api": "cpnu"
+};
+function canonProviderTokens(raw) {
+  if (!raw) return [];
+  const out = [];
+  for (const piece of String(raw).toLowerCase().trim().split(/[+,/|]/)) {
+    const tok = piece.trim();
+    if (!tok) continue;
+    const mapped = ALIASES[tok] ?? tok;
+    if (!out.includes(mapped)) out.push(mapped);
+  }
+  return out.sort();
+}
+function isDeclaredProvider(token) {
+  return DECLARED_PROVIDERS.includes(token);
+}
+function canonicalizeProvider(raw) {
+  const toks = canonProviderTokens(raw);
+  const undeclared = toks.filter((t) => !isDeclaredProvider(t));
+  const final = undeclared.length > 0 || toks.length === 0 ? ["unknown"] : toks;
+  return { provider: final.join("+"), providers: final, undeclared };
+}
+function isProviderAttributable(providers) {
+  const list = providers ?? [];
+  if (list.length === 0) return false;
+  return !list.includes("unknown") && !list.includes("none");
+}
+
+// src/lib/monitoring-daily-plan.ts
+function hasRequiredDailyPlan(providers, metadata) {
+  if (!providers.includes("publicaciones")) return true;
+  const window = metadata?.pp_window;
+  return !!window && typeof window === "object" && !Array.isArray(window) && window.daily_plan_complete === true;
+}
+
 // src/lib/mcp/sync-check-state.ts
 function attributed(row) {
   if (row.error_code != null) return false;
-  const tokens = String(row.provider ?? "").toLowerCase().split(/[+,/|]/).map((t) => t.trim());
-  return tokens.length > 0 && !tokens.some((t) => t === "" || t === "unknown" || t === "none");
+  return isProviderAttributable(canonicalizeProvider(row.provider).providers);
 }
 function sourceEvidence(row) {
   const m = row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata) ? row.metadata : {};
@@ -464,6 +519,7 @@ function sourceEvidence(row) {
       hasta: window.to,
       resultado: window.outcome,
       plan_diario_completo: typeof window.daily_plan_complete === "boolean" ? window.daily_plan_complete : null,
+      ...typeof window.daily_plan_reason === "string" && /^[A-Z][A-Z0-9_]{0,99}$/.test(window.daily_plan_reason) ? { causa_plan_diario: window.daily_plan_reason } : {},
       recuperacion_documental_completa: typeof window.documents_complete === "boolean" ? window.documents_complete : null
     } } : {},
     fuente_observada_en: validTime ? value : null,
@@ -474,7 +530,7 @@ function sourceEvidence(row) {
 }
 function isVerifiedSuccess(row) {
   const evidence = sourceEvidence(row);
-  return ["success", "empty"].includes((row.status ?? "").toLowerCase()) && attributed(row) && evidence.consulta_completa && evidence.fuente_observada_en !== null && evidence.observacion_de_hoy;
+  return ["success", "empty"].includes((row.status ?? "").toLowerCase()) && attributed(row) && evidence.consulta_completa && evidence.fuente_observada_en !== null && evidence.observacion_de_hoy && hasRequiredDailyPlan(canonicalizeProvider(row.provider).providers, row.metadata);
 }
 function publicCheckStatus(row) {
   return ["success", "empty"].includes((row.status ?? "").toLowerCase()) && !isVerifiedSuccess(row) ? "unverified" : row.status ?? null;
@@ -498,6 +554,12 @@ function syncCheckState(radicado, row) {
   if (compatible && successLike) {
     if (!attributed(row)) return { state: "PENDIENTE", label: UNVERIFIED_LABEL };
     const evidence = sourceEvidence(row);
+    if (canonicalizeProvider(row.provider).providers.includes("publicaciones") && evidence.consulta_completa && evidence.fuente_observada_en && evidence.observacion_de_hoy && evidence.ventana_publica && !hasRequiredDailyPlan(["publicaciones"], row.metadata)) {
+      const window = evidence.ventana_publica;
+      const result = window.resultado === "SUCCESS_EMPTY" ? "sin resultados" : "con resultados";
+      const plan = window.plan_diario_completo === false ? "parcial" : "sin verificar";
+      return { state: "PENDIENTE", label: `Ventana p\xFAblica del ${window.desde} al ${window.hasta} ${result}. Plan diario ${plan}; la vigilancia diaria no est\xE1 acreditada.${evidence.lectura_almacenada ? " Lectura almacenada." : ""}` };
+    }
     if (!isVerifiedSuccess(row)) return { state: "PENDIENTE", label: evidence.consulta_completa && evidence.fuente_observada_en && !evidence.observacion_de_hoy ? `La fuente se observ\xF3 el ${evidence.fuente_observada_en}; la vigilancia de hoy no est\xE1 acreditada.` : status !== "success" ? EMPTY_UNVERIFIED_LABEL : COVERAGE_UNVERIFIED_LABEL };
     if (row.provider === "publicaciones" && evidence.ventana_publica) {
       const window = evidence.ventana_publica;
@@ -596,7 +658,7 @@ function publicationPageSummary(rows) {
 var get_work_item_default = defineTool2({
   name: "get_work_item",
   title: "Detalle de asunto",
-  description: "Fetches one legal matter with recent actuaciones and estados. Per-source verified_success requires a complete scope observed today in Bogot\xE1; evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
+  description: "Fetches one legal matter with recent actuaciones and estados. Per-source verified_success requires a complete scope observed today in Bogot\xE1 and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
   inputSchema: {
     id: z3.string().uuid().optional().describe("work_item UUID."),
     radicado: z3.string().trim().optional().describe(
@@ -637,7 +699,7 @@ var get_work_item_default = defineTool2({
     });
     const [actsResult, estadosResult, deadlinesResult, hearingsResult] = await Promise.all([
       sb.from("work_item_acts").select("id, act_date, act_type, description, despacho, source, detected_at").eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("act_date", { ascending: false }).limit(20),
-      sb.from("work_item_publicaciones").select(`id, fecha_fijacion, fecha_desfijacion, tipo_publicacion, title, annotation, despacho, source, pdf_available, detected_at, ${PUBLICATION_ASSOCIATION_SELECT}`).eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("fecha_fijacion", { ascending: false }).order("id", { ascending: false }).limit(20),
+      sb.from("work_item_publicaciones").select(`id, fecha_fijacion, fecha_desfijacion, fecha_providencia, tipo_publicacion, title, annotation, despacho, source, pdf_available, detected_at, ${PUBLICATION_ASSOCIATION_SELECT}`).eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("fecha_fijacion", { ascending: false }).order("id", { ascending: false }).limit(20),
       sb.from("work_item_deadlines").select("id, deadline_type, label, trigger_date, deadline_date, business_days_count, status").eq("work_item_id", item.id).eq("status", "PENDING").order("deadline_date", { ascending: true }).limit(20),
       sb.from("work_item_hearings").select("id, custom_name, status, scheduled_at, modality, location").eq("work_item_id", item.id).order("scheduled_at", { ascending: true }).limit(10)
     ]);
@@ -4144,7 +4206,7 @@ var projectRef = "qvuukbqcvlnvmcvcruji";
 var mcp_default = defineMcp({
   name: "andromeda-mcp",
   title: "Andromeda Legal",
-  version: "0.8.3",
+  version: "0.8.4",
   instructions: [
     "Herramientas de Andromeda para abogados litigantes en Colombia. Todo el acceso est\xE1 restringido por RLS al usuario autenticado.",
     "Empieza por `get_user_context` para saber con qui\xE9n hablas y el tama\xF1o de su cartera.",
@@ -4175,7 +4237,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-3"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-4"
   }),
   tools: [
     get_user_context_default,

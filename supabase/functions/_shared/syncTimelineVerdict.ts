@@ -26,7 +26,7 @@ export function responseCause(parsed: Record<string, unknown> | null | undefined
     str(parsed.reason) ?? str(parsed.failure_reason) ?? firstError;
 }
 
-export interface VerdictInput { status: Status; providers: string[]; error_code: string | null | undefined }
+export interface VerdictInput { status: Status; providers: string[]; error_code: string | null | undefined; metadata?: Record<string, unknown> | null }
 export interface VerdictOutput { status: Status; error_code: string | null; downgraded_from: Status | null }
 
 /** Invariant: success/empty ⇒ fully attributable provider AND null error_code. */
@@ -36,6 +36,16 @@ export function enforceVerifiedOutcome(input: VerdictInput): VerdictOutput {
   if (input.status === "success" || input.status === "empty") {
     if (!attributable) return { status: "skipped", error_code: code ?? "PROVIDER_UNRESOLVED", downgraded_from: input.status };
     if (code !== null) return { status: "partial", error_code: code, downgraded_from: input.status };
+    if (input.providers.includes("publicaciones")) {
+      if (input.metadata?.source_complete !== true) return {
+        status: "partial", error_code: "PP_DAILY_WINDOW_UNVERIFIED", downgraded_from: input.status,
+      };
+      const window = input.metadata?.pp_window;
+      if (!window || typeof window !== "object" || Array.isArray(window)
+          || (window as Record<string, unknown>).daily_plan_complete !== true) return {
+        status: "partial", error_code: "PP_DAILY_PLAN_UNVERIFIED", downgraded_from: input.status,
+      };
+    }
     return { status: input.status, error_code: null, downgraded_from: null };
   }
   return {

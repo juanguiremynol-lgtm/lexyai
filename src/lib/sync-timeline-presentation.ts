@@ -1,4 +1,5 @@
 import { canonicalizeProvider, isProviderAttributable } from "./syncVocabulary";
+import { hasRequiredDailyPlan } from "./monitoring-daily-plan";
 
 export type TimelinePresentation = "success" | "error" | "empty" | "skipped" | "partial" |
   "pending_upstream" | "rejected" | "deduplicated" | "unverified" | "window_verified";
@@ -14,9 +15,11 @@ export function timelinePresentation(row: {
     if (row.metadata?.source_complete === false) return "unverified";
     if (tokens.length === 1 && tokens[0] === "publicaciones") {
       if (row.metadata?.source_complete !== true) return "unverified";
+      if (!hasRequiredDailyPlan(tokens, row.metadata)) return "window_verified";
       // Older rows carried a scope certificate but counted retained inventory as results.
       if (row.status === "success" && !row.metadata.pp_window && row.records_inserted === 0 && (row.records_skipped ?? 0) > 0) return "window_verified";
     }
+    if (!hasRequiredDailyPlan(tokens, row.metadata)) return "window_verified";
     if (row.status === "empty" && row.metadata?.source_complete !== true) return "unverified";
     return row.status;
   }
@@ -32,10 +35,13 @@ export function publicWindowDetail(metadata?: Record<string, unknown> | null): s
       typeof window.from !== "string" || typeof window.to !== "string") return null;
   const plan = "daily_plan_complete" in window ? window.daily_plan_complete : null;
   const documents = "documents_complete" in window ? window.documents_complete : null;
+  const reason = "daily_plan_reason" in window && typeof window.daily_plan_reason === "string" && /^[A-Z][A-Z0-9_]{0,99}$/.test(window.daily_plan_reason)
+    ? window.daily_plan_reason : null;
   return [
     `Ventana pública verificada del ${window.from} al ${window.to}.`,
     plan === true ? "Plan diario completo." : plan === false ? "Plan diario parcial." : "Plan diario sin verificar.",
     documents === true ? "Documentos recuperados." : documents === false ? "Documentos pendientes." : "Recuperación documental sin evaluar.",
+    ...(plan !== true && reason ? [`Causa del plan: ${reason}.`] : []),
   ].join(" ");
 }
 

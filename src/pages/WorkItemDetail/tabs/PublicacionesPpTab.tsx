@@ -21,6 +21,7 @@ import { civilDate } from "@/lib/civil-date";
 import { PRINTED_DATE_SELECT } from "@/lib/printed-date-evidence";
 import { PrintedDateNotes } from "./PrintedDateNotes";
 import { publicationTitleDateNotice } from "@/lib/publication-title-date";
+import { ppPublicationDates } from "@/lib/pp-publication-dates";
 import { useState } from "react";
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -75,11 +76,10 @@ interface LocalPub {
 
 function mapLocalPubToAct(p: LocalPub): WorkItemAct {
   const raw = (p.raw_data || {}) as Record<string, unknown>;
-  // First VALID civil date only; detection time is never a legal date. The
-  // original provider text is kept in act_date_raw for traceability.
-  const candidates = [p.fecha_fijacion, p.fecha_providencia, raw.fecha_publicacion, raw.fecha];
-  const fecha = candidates.map(civilDate).find(Boolean) ?? null;
-  const fechaOriginal = candidates.find(v => typeof v === "string" && v) as string | undefined;
+  // Order publications by explicit fixation/publication roles. A ruling date
+  // stays separately labelled and never substitutes for an unknown fixation.
+  const dates = ppPublicationDates(p);
+  const fecha = dates.fijacion ?? dates.publicacion;
 
   return {
     id: `local-pub-${p.id}`,
@@ -88,7 +88,7 @@ function mapLocalPubToAct(p: LocalPub): WorkItemAct {
     description: p.title || "Sin descripción",
     event_summary: null,
     act_date: dateKey(fecha),
-    act_date_raw: fecha ?? fechaOriginal ?? null,
+    act_date_raw: fecha,
     event_date: null,
     act_type: null,
     source: "pp",
@@ -289,6 +289,7 @@ export function PublicacionesPpTab({ workItem }: Props) {
       null;
     const isLocal = act.id.startsWith("local-pub-");
     const pub = isLocal ? localPubs?.find(p => p.id === act.id.slice("local-pub-".length)) : undefined;
+    const dates = ppPublicationDates(pub ?? { raw_data: raw });
     const unaccredited = (pub?.raw_data as Record<string, any> | null | undefined)?.asociacion_no_acreditada;
     const header = pub ? publicationHeaderDocument(pub, recoveryDocuments) : null;
     const copy = header?.copy;
@@ -310,6 +311,11 @@ export function PublicacionesPpTab({ workItem }: Props) {
       despacho: act.despacho || workItem.authority_name || null,
       tipo_documento: rawTipo,
       fecha: act.act_date || act.act_date_raw || null,
+      fechas: isLocal || dates.fijacion || dates.providencia || dates.publicacion ? [
+        { label: "Fijación", value: dates.fijacion },
+        { label: "Providencia", value: dates.providencia },
+        { label: "Publicación", value: dates.publicacion },
+      ] : undefined,
       gcs_url_auto: (raw.gcs_url_auto as string | undefined) || null,
       gcs_url_tabla: (raw.gcs_url_tabla as string | undefined) || null,
       pdf_url: isDirectlyOpenable(sourceUrl) ? sourceUrl : null,

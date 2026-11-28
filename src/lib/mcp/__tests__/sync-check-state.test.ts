@@ -8,15 +8,21 @@ describe("get_work_item verified-success contract", () => {
     const row={provider:"publicaciones",status:"empty",error_code:null,records_skipped:6,metadata:{
       source_complete:true,source_observed_at:new Date().toISOString(),pp_window:{
         outcome:"SUCCESS_EMPTY",from:"2026-10-30",to:"2026-11-13",daily_plan_complete:false,documents_complete:false}}};
-    expect(syncCheckState(RAD,row).state).toBe("SIN_NOVEDADES");
+    expect(syncCheckState(RAD,row).state).toBe("PENDIENTE");
     expect(syncCheckState(RAD,row).label).toContain("Plan diario parcial");
     expect(sourceEvidence(row).ventana_publica?.recuperacion_documental_completa).toBe(false);
+    expect(isVerifiedSuccess(row)).toBe(false);
+    expect(publicCheckStatus(row)).toBe("unverified");
+    const full={...row,metadata:{...row.metadata,pp_window:{...row.metadata.pp_window,daily_plan_complete:true}}};
+    expect(isVerifiedSuccess(full)).toBe(true);
+    expect(syncCheckState(RAD,full).state).toBe("SIN_NOVEDADES");
   });
   it("old false-green rows are never 'Consulta exitosa'", () => {
     for (const row of [
       { provider: "unknown", status: "success", error_code: "PROVIDER_UNRESOLVED", records_skipped: 11 },
       { provider: "publicaciones", status: "success", error_code: "PROVIDER_UNRESOLVED", records_skipped: 3 },
       { provider: "none", status: "success", error_code: null, records_inserted: 1 },
+      { provider: "undeclared_source", status: "success", error_code: null, records_inserted: 1 },
       { provider: "publicaciones+unknown", status: "success", error_code: null, records_inserted: 1 },
     ]) {
       const s = syncCheckState(RAD, row);
@@ -30,14 +36,14 @@ describe("get_work_item verified-success contract", () => {
   it("keeps a legacy certificate without claiming an upstream result from skipped rows", () => {
     const row = {provider:"publicaciones",status:"success",error_code:null,records_inserted:0,records_skipped:6,
       metadata:{source_complete:true,source_observed_at:new Date().toISOString(),reused_completed_read:true}};
-    expect(isVerifiedSuccess(row)).toBe(true);
+    expect(isVerifiedSuccess(row)).toBe(false);
     expect(syncCheckState(RAD,row).state).toBe("PENDIENTE");
-    expect(syncCheckState(RAD,row).label).toContain("Ventana verificada");
+    expect(syncCheckState(RAD,row).label).toBe(COVERAGE_UNVERIFIED_LABEL);
   });
 
   it("verified success keeps its label", () => {
     const row = { provider: "publicaciones+samai_estados", status: "success", error_code: null, records_skipped: 2,
-      metadata:{source_complete:true,source_observed_at:new Date(Date.now()-60_000).toISOString()} };
+      metadata:{source_complete:true,source_observed_at:new Date(Date.now()-60_000).toISOString(),pp_window:{daily_plan_complete:true}} };
     expect(isVerifiedSuccess(row)).toBe(true);
     expect(publicCheckStatus(row)).toBe("success");
     expect(syncCheckState(RAD, row).label).toBe("Consulta exitosa con resultados");
@@ -71,6 +77,15 @@ describe("get_work_item verified-success contract", () => {
   it("daily dedup is not a new query", () => {
     expect(syncCheckState(RAD, { provider: "unknown", status: "deduplicated", error_code: "DAILY_UPDATE_ALREADY_STARTED" }))
       .toEqual({ state: "PENDIENTE", label: DEDUP_LABEL });
+  });
+
+  it("does not let a composite provider hide an incomplete PP plan", () => {
+    const row={provider:"publicaciones+samai_estados",status:"success",error_code:null,
+      metadata:{source_complete:true,source_observed_at:new Date().toISOString(),pp_window:{
+        outcome:"SUCCESS_WITH_DATA",from:"2026-11-01",to:"2026-11-14",daily_plan_complete:false}}};
+    expect(isVerifiedSuccess(row)).toBe(false);
+    expect(syncCheckState(RAD,row).state).toBe("PENDIENTE");
+    expect(sourceEvidence(row).consulta_completa).toBe(true);
   });
 
   it("errors stay failed", () => {

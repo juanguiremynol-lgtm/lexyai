@@ -45,7 +45,7 @@ export function sanitizeRunBody(body: unknown): Record<string, unknown> | null {
 import { samaiEnrollmentDecision } from "../_shared/retryEligibility.ts";
 import { completedSamaiRead, mayReadStoredSamai } from "../_shared/completedPublicRead.ts";
 import { redundantSamaiPublicationRoute } from "../_shared/storedSamaiRead.ts";
-import { certifiedStoredPPHistory, mayReadStoredPP, ppPlanCompletion, scopeStoredPPWindow, storedReadEvidence } from '../_shared/storedPublicationRead.ts';
+import { certifiedStoredPPHistory, mayReadStoredPP, ppPlanCompletion, ppPlanReason, scopeStoredPPWindow, storedReadEvidence } from '../_shared/storedPublicationRead.ts';
 import { certifiedHistoricalRows, parseHistoricalWindow, type HistoricalWindow } from '../_shared/ppHistoricalReplay.ts';
 import { emptySamaiBuckets, samaiAccountingComplete, type SamaiPersistBucket } from '../_shared/samaiPublicationAccounting.ts';
 import { withSyncTimeline } from "../_shared/syncTimeline.ts";
@@ -139,6 +139,7 @@ type SyncResult = {
     from: string;
     to: string;
     daily_plan_complete: boolean | null;
+    daily_plan_reason?: string | null;
     documents_complete: boolean | null;
   };
   error_code?: string;
@@ -2247,6 +2248,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           from: window.desde,
           to: window.hasta,
           daily_plan_complete: ppPlanCompletion(daily, bogotaDay),
+          daily_plan_reason: ppPlanReason(daily),
           documents_complete: typeof daily.recuperacion_documental_completa === 'boolean' ? daily.recuperacion_documental_completa : null,
         };
       }

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { canonicalizeProvider, isProviderAttributable } from "@/lib/syncVocabulary";
+import { hasRequiredDailyPlan } from "@/lib/monitoring-daily-plan";
 
 type TimelineEvidence = { provider: string | null; providers?: string[] | null; operation: string;
   status: string; error_code: string | null; metadata: Record<string, unknown> | null };
@@ -45,6 +46,7 @@ export function unverifiedSources(workflow: string, rows: TimelineEvidence[], no
     const time = typeof observed === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(observed) ? Date.parse(observed) : NaN;
     return !row || !["success","empty"].includes(row.status) || row.error_code !== null ||
       row.metadata?.source_complete !== true || !Number.isFinite(time) || time > now.getTime() + 60_000 ||
+      !hasRequiredDailyPlan([source.key], row.metadata) ||
       new Intl.DateTimeFormat("en-CA", {timeZone:"America/Bogota"}).format(new Date(time)) !== day;
   }).map((source) => source.label);
 }

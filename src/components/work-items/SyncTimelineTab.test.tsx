@@ -27,7 +27,8 @@ describe("work item timeline", () => {
       metadata:{source_complete:true,pp_window:{outcome:"SUCCESS_EMPTY",from:"2026-10-30",to:"2026-11-13",
         daily_plan_complete:false,documents_complete:null}}}];
     const html=renderToStaticMarkup(React.createElement(SyncTimelineTab,{workItemId:"synthetic"}));
-    expect(html).toContain("Sin resultados"); expect(html).toContain("Plan diario parcial.");
+    expect(html).toContain("Ventana verificada · plan diario sin acreditar"); expect(html).toContain("Plan diario parcial.");
+    expect(html).not.toContain("Consulta con resultados");
     expect(html).toContain("Recuperación documental sin evaluar."); expect(html).toContain("6 omitidas");
   });
   it("renders contradictory success and deferred partial reads without success or empty labels", () => {

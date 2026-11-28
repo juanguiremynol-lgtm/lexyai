@@ -39,6 +39,14 @@ export function ppPlanCompletion(history: Record<string, unknown>, day: string):
     plan.publica?.backend_run_id === history.backend_run_id && plan.publica?.radicado === history.radicado ? true : null;
 }
 
+/** Bounded machine-readable blocker, never a source body or arbitrary text. */
+export function ppPlanReason(history: Record<string, unknown>): string | null {
+  const plan = history.plan_diario;
+  const reason = plan && typeof plan === 'object' && !Array.isArray(plan)
+    ? (plan as Record<string, unknown>).motivo_parcial : null;
+  return typeof reason === 'string' && /^[A-Z][A-Z0-9_]{0,99}$/.test(reason) ? reason : null;
+}
+
 /** A terminal extraction admission can consume a later stored result. An
  * active extraction is never displaced and this path never authorizes POST. */
 export function mayReadStoredPP(admission: DailyAdmission, workflow: string): boolean {

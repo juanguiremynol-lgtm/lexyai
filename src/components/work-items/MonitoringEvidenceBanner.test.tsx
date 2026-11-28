@@ -8,7 +8,8 @@ import { MonitoringEvidenceBanner, sourceSummaryLabel, unverifiedSources } from 
 
 const now=new Date("2026-11-06T16:00:00Z");
 const success=(provider:string,operation:string,observed="2026-11-06T13:00:00Z") => ({provider,operation,status:"success",error_code:null,
-  metadata:{source_complete:true,source_observed_at:observed}});
+  metadata:{source_complete:true,source_observed_at:observed,
+    ...(provider === "publicaciones" ? { pp_window: { daily_plan_complete: true } } : {})}});
 describe("visible source warning",()=>{
   it("requires today's complete source evidence and does not treat partial or missing records as success",()=>{
     const cpnu={...success("cpnu","acts"),status:"error",error_code:"CPNU_SYNC_FAILED"};
@@ -34,5 +35,13 @@ describe("visible source warning",()=>{
       {workItemId:"synthetic",workflow:"CGP",enabled:true,radicado:"05001400300120250000100"}));
     expect(html).toContain("No se pudo consultar el historial de vigilancia");state.error=null;
     expect(sourceSummaryLabel("SUCCESS")).toBe("Resultado informado");
+  });
+  it("requires PP's daily plan independently from a complete recent window, including empty reads",()=>{
+    const cpnu=success("cpnu","acts");
+    for (const plan of [false, null, undefined]) {
+      const pp={...success("publicaciones","publicaciones"),status:"empty",
+        metadata:{source_complete:true,source_observed_at:now.toISOString(),pp_window:{daily_plan_complete:plan}}};
+      expect(unverifiedSources("CGP",[cpnu,pp],now)).toEqual(["Publicaciones Procesales (estados)"]);
+    }
   });
 });

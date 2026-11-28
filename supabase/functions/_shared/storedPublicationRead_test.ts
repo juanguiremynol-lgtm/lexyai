@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { certifiedStoredPPHistory, ppPlanCompletion, scopeStoredPPWindow, storedReadEvidence } from './storedPublicationRead.ts';
+import { certifiedStoredPPHistory, ppPlanCompletion, ppPlanReason, scopeStoredPPWindow, storedReadEvidence } from './storedPublicationRead.ts';
 
 Deno.test('only an identified, complete, persisted recent daily window certifies current PP coverage', () => {
   const radicado = '05001400300120250012300';
@@ -67,4 +67,12 @@ Deno.test('a complete PP plan has the same civil day, radicado and recent run as
   assert.equal(ppPlanCompletion({...h,backend_run_id:'different'},day),null);
   assert.equal(ppPlanCompletion({...h,radicado:'different'},day),null);
   assert.equal(ppPlanCompletion({...h,consulta_completa_plan_diario:false},day),false);
+});
+
+Deno.test('PP daily plan blocker is retained only as a bounded code', () => {
+  assert.equal(ppPlanReason({plan_diario:{motivo_parcial:'HISTORICO_PREVIO_SIN_ALCANCE'}}),'HISTORICO_PREVIO_SIN_ALCANCE');
+  for (const reason of ['https://private.invalid/token', 'contains source text', 'A'.repeat(101), {}, null]) {
+    assert.equal(ppPlanReason({plan_diario:{motivo_parcial:reason}}),null);
+  }
+  assert.equal(ppPlanReason({}),null);
 });

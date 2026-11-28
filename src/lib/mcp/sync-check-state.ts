@@ -1,4 +1,6 @@
 import { hasUsableRadicado, judicialQueryState, JUDICIAL_QUERY_LABELS, type JudicialQueryState } from "../monitoring-reason";
+import { canonicalizeProvider, isProviderAttributable } from "../syncVocabulary";
+import { hasRequiredDailyPlan } from "../monitoring-daily-plan";
 
 export interface SyncCheckRow {
   provider?: string | null;
@@ -11,8 +13,7 @@ export interface SyncCheckRow {
 
 function attributed(row: SyncCheckRow): boolean {
   if (row.error_code != null) return false;
-  const tokens = String(row.provider ?? "").toLowerCase().split(/[+,/|]/).map((t) => t.trim());
-  return tokens.length > 0 && !tokens.some((t) => t === "" || t === "unknown" || t === "none");
+  return isProviderAttributable(canonicalizeProvider(row.provider).providers);
 }
 
 export function sourceEvidence(row: SyncCheckRow) {
@@ -29,6 +30,8 @@ export function sourceEvidence(row: SyncCheckRow) {
   return {consulta_completa: m.source_complete === true,
     ...(certified ? {ventana_publica: {desde:window.from, hasta:window.to, resultado:window.outcome,
       plan_diario_completo: typeof window.daily_plan_complete === "boolean" ? window.daily_plan_complete : null,
+      ...(typeof window.daily_plan_reason === "string" && /^[A-Z][A-Z0-9_]{0,99}$/.test(window.daily_plan_reason)
+        ? {causa_plan_diario:window.daily_plan_reason} : {}),
       recuperacion_documental_completa: typeof window.documents_complete === "boolean" ? window.documents_complete : null}} : {}),
     fuente_observada_en: validTime ? value : null,
     observacion_de_hoy: validTime && day(new Date(time)) === day(new Date()),
@@ -40,7 +43,8 @@ export function sourceEvidence(row: SyncCheckRow) {
 export function isVerifiedSuccess(row: SyncCheckRow): boolean {
   const evidence = sourceEvidence(row);
   return ["success", "empty"].includes((row.status ?? "").toLowerCase()) && attributed(row)
-    && evidence.consulta_completa && evidence.fuente_observada_en !== null && evidence.observacion_de_hoy;
+    && evidence.consulta_completa && evidence.fuente_observada_en !== null && evidence.observacion_de_hoy
+    && hasRequiredDailyPlan(canonicalizeProvider(row.provider).providers, row.metadata as Record<string, unknown> | null);
 }
 
 /** Preserve the raw database history, but do not expose an unverified result
@@ -77,6 +81,14 @@ export function syncCheckState(radicado: string | null | undefined, row: SyncChe
   if (compatible && successLike) {
     if (!attributed(row)) return { state: "PENDIENTE", label: UNVERIFIED_LABEL };
     const evidence = sourceEvidence(row);
+    if (canonicalizeProvider(row.provider).providers.includes("publicaciones") && evidence.consulta_completa
+        && evidence.fuente_observada_en && evidence.observacion_de_hoy && evidence.ventana_publica
+        && !hasRequiredDailyPlan(["publicaciones"], row.metadata as Record<string, unknown> | null)) {
+      const window = evidence.ventana_publica;
+      const result = window.resultado === "SUCCESS_EMPTY" ? "sin resultados" : "con resultados";
+      const plan = window.plan_diario_completo === false ? "parcial" : "sin verificar";
+      return { state: "PENDIENTE", label: `Ventana pública del ${window.desde} al ${window.hasta} ${result}. Plan diario ${plan}; la vigilancia diaria no está acreditada.${evidence.lectura_almacenada ? " Lectura almacenada." : ""}` };
+    }
     if (!isVerifiedSuccess(row)) return { state: "PENDIENTE", label:
       evidence.consulta_completa && evidence.fuente_observada_en && !evidence.observacion_de_hoy
         ? `La fuente se observó el ${evidence.fuente_observada_en}; la vigilancia de hoy no está acreditada.`
