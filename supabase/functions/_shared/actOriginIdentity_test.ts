@@ -282,6 +282,16 @@ Deno.test("identity: differing solicitud still conflicts even with equal indice"
   assertEquals(compareOrigins(extractActOrigin({ indice: 5, anotacion: A }), extractActOrigin({ indice: 5, anotacion: B })), "conflict");
 });
 
+Deno.test("SAMAI stable request prefers its unique exact event date over an indexed copy on the registration day", () => {
+  const evidence = `${TITLE} - ${A}`;
+  const correct = { id: "dated", source: "samai", hash_fingerprint: "dated", semantic_key: "official", description: evidence, raw_data: {} };
+  const previous = { ...correct, id: "indexed", hash_fingerprint: "older", semantic_key: "registration", raw_data: { origen_indice: "42" } };
+  for (const rows of [[previous, correct], [correct, previous]]) {
+    const decision = resolveActIdentity({v1: "new", semanticKey: "official", provider: "samai", incoming: extractActOrigin({indice: "42", anotacion: A}), evidence, rows});
+    assertEquals(decision.kind === "match" && decision.row.id, "dated");
+  }
+});
+
 Deno.test("identity: exact source request survives a corrected event date without another insert", () => {
  const evidence = `${TITLE} - ${A}`;
  const row: CandidateRow = {id:'prior-request',source:'samai',hash_fingerprint:'old-date-fp',semantic_key:'old-date-key',description:evidence,raw_data:{}};

@@ -259,6 +259,13 @@ export function resolveActIdentity(input: {
       && origin(r).solicitud === incoming.solicitud
       && compareOrigins(origin(r), incoming) !== 'conflict'
       && sameStoredEvidence(r, input.evidence));
+    // Older imports could put the registration day in the event-date field.
+    // When both copies survived, use the unique row whose dates and instance
+    // match the current source as well as the same request and full filing text.
+    if (input.provider === 'samai' && stable.length > 1 && semanticKey) {
+      const sameEvent = stable.filter(row => row.semantic_key === semanticKey);
+      if (sameEvent.length === 1) return { kind: 'match', row: sameEvent[0], relation: 'equivalent', via: 'semantic' };
+    }
     const indexed = stable.filter(r => incoming.indice && origin(r).indice === incoming.indice);
     const candidate = indexed.length === 1 ? indexed[0] : stable.length === 1 ? stable[0] : null;
     if (candidate) return { kind: 'match', row: candidate, relation: 'equivalent', via: 'semantic' };

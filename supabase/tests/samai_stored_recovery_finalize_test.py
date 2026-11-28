@@ -42,7 +42,8 @@ CREATE TABLE daily_source_attempts(run_date date,work_item_id uuid,source text,o
  primary key(run_date,work_item_id,source));
 CREATE TABLE work_item_acts(id uuid primary key,work_item_id uuid,organization_id uuid,
  is_archived boolean,hash_fingerprint text,source text,sources text[],act_date date,
- description text,raw_data jsonb,documentos jsonb,documentos_observados_en timestamptz,updated_at timestamptz,last_seen_at timestamptz);
+ description text,raw_data jsonb,documentos jsonb,documentos_observados_en timestamptz,updated_at timestamptz,last_seen_at timestamptz,
+ fecha_registro_source date);
 CREATE TABLE work_item_sync_timeline(id uuid primary key,work_item_id uuid,organization_id uuid,
  sync_run_id uuid,provider text,providers text[],operation text,function_name text,
  adapter_version text,status text,error_code text,records_inserted int,records_skipped int,
@@ -89,6 +90,7 @@ class Finalizer(unittest.TestCase):
         sql((ROOT/'supabase/migrations/20261128183000_samai_stored_recovery_finalize.sql').read_text())
         sql((ROOT/'supabase/migrations/20261128183100_samai_stored_existing_confirmation.sql').read_text())
         sql((ROOT/'supabase/migrations/20261128183200_samai_stored_document_projection.sql').read_text())
+        sql((ROOT/'supabase/migrations/20261128220000_samai_stored_legacy_identity.sql').read_text())
 
     def setUp(self):
         sql('DROP TRIGGER IF EXISTS synthetic_no_raw_update ON work_item_acts')
@@ -99,7 +101,7 @@ class Finalizer(unittest.TestCase):
         sql(f"""UPDATE work_item_acts SET act_date='2026-01-01',description='Synthetic act',
          documentos=jsonb_build_array(jsonb_build_object('id','synthetic-document','url','https://example.invalid/a.pdf',
           'metadata_variants',jsonb_build_array(jsonb_build_object('legacy',repeat('x',4*1024*1024))))),
-         raw_data=jsonb_build_object('indice','1','origen_indice','1','actuacion','Synthetic act','anotacion','Índice: 1',
+         raw_data=jsonb_build_object('indice','00001','origen_indice','00001','actuacion','Synthetic act','anotacion','Índice: 1',
           'documentos',jsonb_build_array(jsonb_build_object('id','synthetic-document','url','https://example.invalid/a.pdf',
            'metadata_variants','[{{"legacy":true}},{{"legacy":true,"extra":"retain"}}]'::jsonb))),
          documentos_observados_en='2026-01-01T12:00:00Z' WHERE id='{act}';
