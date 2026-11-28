@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { evaluateAlerts, newResults, publicResults } from "../../supabase/functions/scheduled-alert-evaluator/evaluate.ts";
+import { canSkipEvaluation, evaluateAlerts, evaluationOutcome, newResults, publicResults } from "../../supabase/functions/scheduled-alert-evaluator/evaluate.ts";
 
 // Mock client: no network, records RPC calls. Nobody is notified.
 function mockClient(opts: { hearingsErr?: string; tasksErr?: string; tasks?: any[]; rpcErr?: string }) {
@@ -31,6 +31,7 @@ describe("scheduled-alert-evaluator counters", () => {
     expect(r.notification_requests_failed).toBe(0);
     expect(r.notification_rpc_errors).toHaveLength(0);
     expect(r.errors).toHaveLength(1); // legacy combined list kept
+    expect(evaluationOutcome(r)).toMatchObject({ ok: false, status: "PARTIAL" });
   });
   it("real RPC error counts as notification failure only", async () => {
     const c = mockClient({ tasks: [task], rpcErr: "cannot delete from scalar" });
@@ -39,6 +40,7 @@ describe("scheduled-alert-evaluator counters", () => {
     expect(r.notification_requests_failed).toBe(1);
     expect(r.read_errors).toHaveLength(0);
     expect(r.task_alerts_created).toBe(0);
+    expect(evaluationOutcome(r)).toMatchObject({ ok: false, status: "PARTIAL" });
   });
   it("accepted RPC counts as accepted request, labelled not-proven insert", async () => {
     const c = mockClient({ tasks: [task] });
@@ -46,5 +48,17 @@ describe("scheduled-alert-evaluator counters", () => {
     expect(r.notification_requests_accepted).toBe(1);
     expect(r.task_alerts_created).toBe(1);
     expect(r.alerts_created_semantics).toBe("accepted_requests_not_proven_inserts");
+    expect(evaluationOutcome(r)).toMatchObject({ ok: true, status: "COMPLETE" });
+  });
+  it("only successful explicit zero counts skip evaluation; a resolved database error cannot become a no-op", () => {
+    const zero = { count: 0, error: null };
+    expect(canSkipEvaluation([zero, zero])).toBe(true);
+    for (const bad of [{ count: null, error: { message: "database unavailable" } },
+      { count: null, error: null }, { count: 0, error: { message: "permission denied" } },
+      { count: 1, error: null }]) {
+      expect(canSkipEvaluation([bad, zero])).toBe(false);
+      expect(canSkipEvaluation([zero, bad])).toBe(false);
+    }
+    expect(canSkipEvaluation([])).toBe(false);
   });
 });

@@ -17,7 +17,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { createTraceContext, writeTraceRecord } from "../_shared/traceContext.ts";
 import { buildEmailStats } from "./payloads.ts";
-import { evaluateAlerts, newResults, publicResults } from "./evaluate.ts";
+import { canSkipEvaluation, evaluateAlerts, evaluationOutcome, newResults } from "./evaluate.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -49,7 +49,7 @@ Deno.serve(async (req) => {
   // Two head counts. With no upcoming hearing and no overdue task there is
   // nothing to evaluate: exit before writing any trace record.
   try {
-    const [{ count: hearingCount }, { count: taskCount }] = await Promise.all([
+    const counts = await Promise.all([
       supabase
         .from("work_item_hearings")
         .select("id", { count: "exact", head: true })
@@ -62,9 +62,9 @@ Deno.serve(async (req) => {
         .lt("due_date", new Date().toISOString().split("T")[0])
         .neq("status", "COMPLETADA"),
     ]);
-    if ((hearingCount ?? 0) === 0 && (taskCount ?? 0) === 0) {
+    if (canSkipEvaluation(counts)) {
       return new Response(
-        JSON.stringify({ ok: true, no_op: true, ...publicResults(results) }),
+        JSON.stringify({ ...evaluationOutcome(results), no_op: true }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
@@ -96,7 +96,9 @@ Deno.serve(async (req) => {
       task_alerts_created: results.task_alerts_created,
     }, startedAt);
 
-    return new Response(JSON.stringify({ ok: true, results: publicResults(results), cron_run_id: trace.cron_run_id }), {
+    const outcome = evaluationOutcome(results);
+    return new Response(JSON.stringify({ ...outcome, cron_run_id: trace.cron_run_id }), {
+      status: outcome.ok ? 200 : 207,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (err) {

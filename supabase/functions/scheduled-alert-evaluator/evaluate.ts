@@ -31,6 +31,17 @@ export function publicResults(r: EvalResults) {
   return { ...r, alerts_created_semantics: "accepted_requests_not_proven_inserts" };
 }
 
+/** PostgREST query failures resolve with {error,count:null}; they do not throw.
+ * Only two explicit, successful zero counts permit skipping the evaluation. */
+export function canSkipEvaluation(reads: Array<{ count: number | null; error: unknown }>): boolean {
+  return reads.length === 2 && reads.every((r) => r.error == null && r.count === 0);
+}
+
+export function evaluationOutcome(results: EvalResults) {
+  const complete = results.errors.length === 0;
+  return { ok: complete, status: complete ? "COMPLETE" : "PARTIAL", results: publicResults(results) };
+}
+
 function pushRead(r: EvalResults, msg: string) { r.read_errors.push(msg); r.errors.push(msg); }
 function pushRpc(r: EvalResults, msg: string) {
   r.notification_rpc_errors.push(msg); r.errors.push(msg); r.notification_requests_failed++;
