@@ -11,6 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 DSN = os.environ['SAMAI_TEST_DSN']
+PSQL = ['psql', '-d', DSN, '-XAtq', '-v', 'ON_ERROR_STOP=1']
 WI = '10000000-0000-4000-8000-000000000001'
 RUN = '40000000-0000-4000-8000-000000000001'
 TOKEN = '50000000-0000-4000-8000-000000000001'
@@ -18,15 +19,14 @@ CALL = f"select public.finalize_samai_stored_recovery('{WI}','{RUN}','{TOKEN}')"
 
 
 def sql(value, check=True):
-    p = subprocess.run(['psql', DSN, '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', value],
-                       text=True, capture_output=True)
+    p = subprocess.run([*PSQL, '-f', '-'], input=value, encoding='utf-8',
+                       env={**os.environ, 'PGCLIENTENCODING': 'UTF8'}, capture_output=True)
     if check and p.returncode:
         raise AssertionError(p.stderr)
     return p
 
 
 SCHEMA = """
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
 CREATE TABLE work_items(id uuid primary key,owner_id uuid,organization_id uuid,
  radicado text,workflow_type text,monitoring_enabled boolean,scraping_enabled boolean,
@@ -159,7 +159,7 @@ class Finalizer(unittest.TestCase):
         docs=[{**p['row']['documentos'][0],'__samai_stored_slots':['c:0','r:0']}]
         value=json.dumps(docs).replace("'","''")
         call=f"SELECT public.merge_samai_stored_act_documents({args},'{p['version']}','{value}'::jsonb,'2026-01-02T12:00:00Z')"
-        children=[subprocess.Popen(['psql',DSN,'-XAt','-v','ON_ERROR_STOP=1','-c',call],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for _ in range(2)]
+        children=[subprocess.Popen([*PSQL,'-c',call],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for _ in range(2)]
         results=[c.communicate(timeout=30) for c in children]
         for child,(_,err) in zip(children,results):self.assertEqual(child.returncode,0,err)
         self.assertEqual(sum(bool(out.strip()) for out,_ in results),1)
@@ -171,6 +171,34 @@ class Finalizer(unittest.TestCase):
         self.assertIn('permission denied',sql('SET ROLE authenticated; SELECT public.read_samai_stored_act_documents('+args+')',False).stderr)
         sql('UPDATE work_items SET scraping_enabled=false')
         self.assertEqual(sql('SELECT public.read_samai_stored_act_documents('+args+')').stdout.strip(),'')
+
+    def test_legacy_document_origin_requires_both_source_and_retained_evidence(self):
+        act = '70000000-0000-4000-8000-000000000001'
+        idx, snapshot, radicado = '1', 'b' * 64, '0' * 23
+        descriptor = {'id': 'original', 'sha256': 'c' * 64, 'radicado': radicado, 'indice_actuacion': '00001'}
+        ref = {'path': f'/stored/actuaciones/1/inventory?numero_radicacion={radicado}&snapshot_id={snapshot}',
+               'sha256': 'a' * 64, 'stored_read_only': True, 'document_count': 1}
+        native = {'source_act_id': 'samai_actuaciones:1', 'source_row_version': '10', 'raw_inventory_ref': ref}
+        entry = {'indice': idx, 'fecha': '2026-01-01', 'fecha_registro': '2026-01-02', 'actuacion': 'Synthetic',
+                 'anotacion': 'Retained annotation', 'raw_data': native, 'documentos': [descriptor]}
+        sql(f"""UPDATE work_item_acts SET act_date='2026-01-01', fecha_registro_source='2026-01-02',
+          description='Synthetic - Retained annotation', raw_data='{{"actuacion":"Synthetic","anotacion":"Retained annotation"}}',
+          documentos='{json.dumps([descriptor])}' WHERE id='{act}';
+          UPDATE cron_state SET value=value||jsonb_build_object('snapshot_id','{snapshot}',
+            'inventory','[{{"source_act_id":"samai_actuaciones:1","row_version":"10"}}]'::jsonb)
+            WHERE key LIKE 'samai_replay_active:%';""")
+        page = f'samai_replay:{WI}:{RUN}:0'
+        args = f"'{WI}','{act}','synthetic-fp-1','2026-01-01','1','samai_actuaciones:1','10','{json.dumps(ref)}'"
+        def read(current):
+            sql(f"""UPDATE cron_state SET value=value||jsonb_build_object('state','running','snapshot_id','{snapshot}',
+              'rows','{json.dumps([current])}'::jsonb) WHERE key='{page}'""")
+            return sql(f"SELECT public.read_samai_stored_act_documents({args})#>>'{{row,raw_data,origen_indice}}'").stdout.strip()
+
+        self.assertEqual(read(entry), idx)
+        self.assertEqual(read({**entry, 'documentos': [{**descriptor, 'sha256': 'd' * 64}]}), '')
+        self.assertEqual(read({**entry, 'documentos': [{**descriptor, 'indice_actuacion': '2'}]}), '')
+        self.assertEqual(read({**entry, 'anotacion': 'Different annotation'}), '')
+        self.assertEqual(sql(f"SELECT raw_data ? 'origen_indice' FROM work_item_acts WHERE id='{act}'").stdout.strip(), 'f')
 
     def result(self):
         return json.loads(sql(CALL).stdout)
@@ -271,13 +299,13 @@ class Finalizer(unittest.TestCase):
     def test_concurrent_finalizers_replay_same_committed_receipt(self):
         # Force both callers into the original shared-lock upgrade hazard:
         # a third transaction owns the manifest before either caller starts.
-        blocker=subprocess.Popen(['psql',DSN,'-XAt','-v','ON_ERROR_STOP=1','-c',
+        blocker=subprocess.Popen([*PSQL,'-c',
           "begin; select key from cron_state where key like 'samai_replay_active:%' for update; select pg_sleep(0.5); commit"],
           stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         while 'samai_replay_active:' not in blocker.stdout.readline():
             if blocker.poll() is not None:self.fail('barrier transaction failed')
-        a=subprocess.Popen(['psql',DSN,'-XAt','-v','ON_ERROR_STOP=1','-c',CALL],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-        b=subprocess.Popen(['psql',DSN,'-XAt','-v','ON_ERROR_STOP=1','-c',CALL],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        a=subprocess.Popen([*PSQL,'-c',CALL],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        b=subprocess.Popen([*PSQL,'-c',CALL],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         ar,ae=a.communicate(); br,be=b.communicate()
         blocker.communicate()
         self.assertEqual(a.returncode,0,ae); self.assertEqual(b.returncode,0,be)
@@ -322,7 +350,7 @@ class Finalizer(unittest.TestCase):
 
     def test_unchanged_large_inventory_is_confirmed_without_transferring_variants(self):
         sql("update work_item_acts set act_date='2026-01-01',description='Actuación sintética',raw_data='{\"indice\":\"64\",\"origen_indice\":\"64\",\"anotacion\":\"Texto sintético\"}',documentos=jsonb_build_array(jsonb_build_object('id','doc','url','https://example.invalid/document.pdf','metadata_variants',jsonb_build_array(repeat('x',4194304)))) where hash_fingerprint='synthetic-fp-64'")
-        before=sql("select encode(digest(documentos::text,'sha256'),'hex') from work_item_acts where hash_fingerprint='synthetic-fp-64'").stdout.strip()
+        before=sql("select encode(sha256(convert_to(documentos::text,'UTF8')),'hex') from work_item_acts where hash_fingerprint='synthetic-fp-64'").stdout.strip()
         ref={'path':'/stored/actuaciones/64/inventory?numero_radicacion='+'0'*23+'&snapshot_id='+'a'*64,
              'sha256':'b'*64,'document_count':1,'stored_read_only':True}
         call=f"select confirm_samai_stored_act('{WI}','70000000-0000-4000-8000-000000000064','synthetic-fp-64','Actuación sintética','2026-01-01','64','samai_actuaciones:64','7','{json.dumps(ref)}','[{{\"id\":\"doc\",\"url\":\"https://example.invalid/document.pdf\"}}]')"
@@ -330,7 +358,7 @@ class Finalizer(unittest.TestCase):
         result=sql(call).stdout
         self.assertEqual(json.loads(result)['id'],'70000000-0000-4000-8000-000000000064')
         self.assertLess(len(result),2000)
-        self.assertEqual(sql("select encode(digest(documentos::text,'sha256'),'hex') from work_item_acts where hash_fingerprint='synthetic-fp-64'").stdout.strip(),before)
+        self.assertEqual(sql("select encode(sha256(convert_to(documentos::text,'UTF8')),'hex') from work_item_acts where hash_fingerprint='synthetic-fp-64'").stdout.strip(),before)
         version=sql("select xmin::text from work_item_acts where hash_fingerprint='synthetic-fp-64'").stdout
         self.assertEqual(version,original_version)
         self.assertEqual(sql(call).returncode,0)
