@@ -15,6 +15,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { WorkItemAct } from "@/pages/WorkItemDetail/tabs/WorkItemActCard";
 import { andromedaProxy } from "@/lib/andromeda-proxy";
+import { supabase } from "@/integrations/supabase/client";
 
 // NOTE: the unified /actuaciones endpoint currently only emits fuente
 // "CPNU" | "SAMAI". PP rows will appear here once the backend ingests them.
@@ -89,8 +90,21 @@ export function usePpActuaciones(radicado: string | null | undefined, enabled = 
   });
 }
 
-/** No-op: per-item sync endpoint does not exist on the Andromeda API. */
-export async function resyncPpActuaciones(_radicado: string): Promise<{ ok: boolean }> {
-  console.warn("[resyncPpActuaciones] no-op: per-item sync endpoint does not exist");
-  return { ok: true };
+export type PpSynchronization = { state: "complete" | "partial" | "pending" | "deduplicated"; code: string | null };
+
+/** The existing authenticated app endpoint owns identity, authorization and
+ * daily admission. The browser never calls the scraper or asks for a bypass. */
+export async function resyncPpActuaciones(workItemId: string): Promise<PpSynchronization> {
+  if (!workItemId.trim()) throw new Error("Falta identificar el asunto.");
+  const { data, error } = await supabase.functions.invoke("sync-publicaciones-by-work-item", {
+    body: { work_item_id: workItemId },
+  });
+  if (error) throw new Error("No se pudo confirmar la solicitud de sincronización de publicaciones.");
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("La sincronización no devolvió un resultado verificable.");
+  const code = typeof data.error_code === "string" ? data.error_code
+    : typeof data.code === "string" ? data.code : null;
+  if (data.status === "DAILY_LIMIT" && data.deduplicated === true) return { state: "deduplicated", code };
+  if (data.pending_upstream === true || data.result_code === "PENDING_UPSTREAM") return { state: "pending", code };
+  if (data.ok !== true) throw new Error(code ? `Sincronización no completada: ${code}` : "La sincronización no se completó.");
+  return { state: data.source_complete === true && data.pp_window?.daily_plan_complete === true ? "complete" : "partial", code };
 }

@@ -200,17 +200,17 @@ export function PublicacionesPpTab({ workItem }: Props) {
   const resyncMutation = useMutation({
     mutationFn: () => {
       if (!radicado) throw new Error("No radicado disponible");
-      return resyncPpActuaciones(radicado);
+      return resyncPpActuaciones(workItem.id);
     },
-    onSuccess: () => {
-      toast.success("Re-sincronización PP iniciada", {
-        description: "Las publicaciones se actualizarán en unos momentos.",
-        duration: 5000,
-      });
-      setTimeout(() => {
-        queryClient.invalidateQueries({ queryKey: ["radicado-actuaciones", "PP", radicado] });
-        queryClient.invalidateQueries({ queryKey: ["work-item-publicaciones-local", "pp", workItem.id] });
-      }, 3000);
+    onSuccess: (result) => {
+      if (result.state === "complete") toast.success("Consulta de publicaciones completa");
+      else toast.info(result.state === "deduplicated" ? "La consulta del día ya tiene un ciclo registrado" :
+        result.state === "pending" ? "La consulta de publicaciones continúa pendiente" : "La lectura de publicaciones es parcial", {
+          description: "Revise la evidencia y la causa en la pestaña Sync; esta respuesta no acredita cobertura diaria completa.",
+        });
+      queryClient.invalidateQueries({ queryKey: ["radicado-actuaciones", "PP", radicado] });
+      queryClient.invalidateQueries({ queryKey: ["work-item-publicaciones-local", "pp", workItem.id] });
+      queryClient.invalidateQueries({ queryKey: ["sync-timeline", workItem.id] });
     },
     onError: (err) => {
       toast.error("Error al resincronizar PP", {
