@@ -21,6 +21,9 @@ describe("global native provider eligibility", () => {
   expect(providerEligibilityReceiptMatches({ok:true},data)).toBe(false);
   expect(providerEligibilityReceiptMatches({ok:true,acciones:{provider_eligibility:data}},data)).toBe(true);
   expect(providerEligibilityReceiptMatches({ok:true,acciones:{provider_eligibility:{...data,providers:{...data.providers,cpnu:true}}}},data)).toBe(false);
+  expect(providerEligibilityReceiptMatches({ok:true,acciones:{provider_eligibility:{...data,observed_at:"2025-12-31T00:00:00Z"}}},data)).toBe(false);
+  expect(providerEligibilityReceiptMatches({ok:true,acciones:{provider_eligibility:{...data,evaluated_work_items:1}}},data)).toBe(false);
+  expect(providerEligibilityReceiptMatches({ok:true,acciones:{provider_eligibility:{...data,providers:{...data.providers,other:true}}}},data)).toBe(false);
  });
  it("fails closed for absent/mismatched/partial snapshots and RPC errors", async()=>{
   for(const data of [null,{}, {...fixture(),radicado:rad.slice(0,-1)+"2"}, {...fixture(),providers:{cpnu:false}}, {...fixture(),observed_at:"bad"}]){

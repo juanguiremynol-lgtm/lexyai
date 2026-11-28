@@ -1,6 +1,8 @@
 # Coordinated source eligibility release
 
-Status: implementation and isolated tests only; not applied or deployed.
+Status: coordinated activation required. SQL installation, source publication and
+live Edge activation are separate operations; consult the private release receipts
+for their current state. An additive reader alone does not activate this flow.
 
 A native case key is global while application matters may belong to multiple
 organizations. ACTIVE lifecycle does not imply permission to scrape. Native
@@ -14,6 +16,11 @@ Both lifecycle broadcaster and reconciler send it as `provider_eligibility` and
 require the native receipt. Missing/failed aggregate reads do not disable or
 re-enable sources. Reconciliation checks each source, not only global `activo`.
 The existing lifecycle state and document/evidence records remain unchanged.
+
+Both inspection and repair require the existing service/cron identity before any
+global inventory read. Receipts must match the exact observation and evaluated
+inventory count as well as case/source flags; a stale successful reply is not
+proof of the current assertion.
 
 ## Activation order
 

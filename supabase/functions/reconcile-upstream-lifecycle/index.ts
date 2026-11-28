@@ -33,6 +33,11 @@ export function expectedActivo(lifecycleState: string | null | undefined): boole
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
+  // Inspection reads the global inventory through service credentials too.
+  // Authenticate before either the read-only or repair path touches that data.
+  const caller = await requirePrivilegedCaller(req, corsHeaders);
+  if (!caller.ok) return caller.response!;
+
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
@@ -41,10 +46,6 @@ Deno.serve(async (req) => {
   let body: { repair?: boolean; inspeccionar?: string[]; solo_radicados?: string[] } = {};
   try { body = await req.json(); } catch { /* report-only */ }
   const repair = body.repair === true;
-  if (repair) {
-    const caller = await requirePrivilegedCaller(req, corsHeaders);
-    if (!caller.ok) return caller.response!;
-  }
   // Read-only inspection list: echoes the upstream flag for named radicados so
   // GCP's current state can be reported per matter without writing anywhere.
   const inspect = (body.inspeccionar ?? []).map((r) => String(r).replace(/\D/g, ""));

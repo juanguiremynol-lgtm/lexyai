@@ -32,5 +32,8 @@ export function providerEligibilityReceiptMatches(receipt: unknown, expected: Gl
   return value.ok === true && !!got && got.version === 1 && got.scope === "GLOBAL_RADICADO" &&
     got.radicado === expected.radicado && typeof got.observed_at === "string" &&
     Number.isFinite(Date.parse(got.observed_at)) &&
+    Date.parse(got.observed_at) === Date.parse(expected.observed_at) &&
+    got.evaluated_work_items === expected.evaluated_work_items &&
+    !!got.providers && Object.keys(got.providers).length === ELIGIBILITY_PROVIDERS.length &&
     ELIGIBILITY_PROVIDERS.every((key) => got.providers?.[key] === expected.providers[key]);
 }

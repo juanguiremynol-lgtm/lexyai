@@ -33,6 +33,9 @@ Deno.test({name:'actual native bridge handlers respect source suspension and req
  };
  try{
   await import('../reconcile-upstream-lifecycle/index.ts');
+  await t.step('unauthorized inspection does not expose global native inventory',async()=>{
+   const r=await invoke({repair:false},{authorization:''});assert.equal(r.response.status,401);assert.equal(calls.length,0);
+  });
   await t.step('unauthorized repair does not read or modify business data',async()=>{
    const r=await invoke({repair:true},{authorization:''});assert.equal(r.response.status,401);assert.equal(calls.length,0);
   });
