@@ -42,7 +42,7 @@ CREATE TABLE daily_source_attempts(run_date date,work_item_id uuid,source text,o
  primary key(run_date,work_item_id,source));
 CREATE TABLE work_item_acts(id uuid primary key,work_item_id uuid,organization_id uuid,
  is_archived boolean,hash_fingerprint text,source text,sources text[],act_date date,
- description text,raw_data jsonb,documentos jsonb,documentos_observados_en timestamptz,updated_at timestamptz);
+ description text,raw_data jsonb,documentos jsonb,documentos_observados_en timestamptz,updated_at timestamptz,last_seen_at timestamptz);
 CREATE TABLE work_item_sync_timeline(id uuid primary key,work_item_id uuid,organization_id uuid,
  sync_run_id uuid,provider text,providers text[],operation text,function_name text,
  adapter_version text,status text,error_code text,records_inserted int,records_skipped int,
@@ -88,9 +88,87 @@ class Finalizer(unittest.TestCase):
         sql(SCHEMA)
         sql((ROOT/'supabase/migrations/20261128183000_samai_stored_recovery_finalize.sql').read_text())
         sql((ROOT/'supabase/migrations/20261128183100_samai_stored_existing_confirmation.sql').read_text())
+        sql((ROOT/'supabase/migrations/20261128183200_samai_stored_document_projection.sql').read_text())
 
     def setUp(self):
+        sql('DROP TRIGGER IF EXISTS synthetic_no_raw_update ON work_item_acts')
         sql(SEED)
+
+    def document_fixture(self):
+        act='70000000-0000-4000-8000-000000000001'
+        sql(f"""UPDATE work_item_acts SET act_date='2026-01-01',description='Synthetic act',
+         documentos=jsonb_build_array(jsonb_build_object('id','synthetic-document','url','https://example.invalid/a.pdf',
+          'metadata_variants',jsonb_build_array(jsonb_build_object('legacy',repeat('x',4*1024*1024))))),
+         raw_data=jsonb_build_object('indice','1','origen_indice','1','actuacion','Synthetic act','anotacion','Índice: 1',
+          'documentos',jsonb_build_array(jsonb_build_object('id','synthetic-document','url','https://example.invalid/a.pdf',
+           'metadata_variants','[{{"legacy":true}},{{"legacy":true,"extra":"retain"}}]'::jsonb))),
+         documentos_observados_en='2026-01-01T12:00:00Z' WHERE id='{act}';
+         CREATE OR REPLACE FUNCTION synthetic_no_raw_update() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN RAISE EXCEPTION 'LEGAL_RAW_UPDATE_FORBIDDEN'; END $$;
+         CREATE TRIGGER synthetic_no_raw_update BEFORE UPDATE OF raw_data ON work_item_acts
+          FOR EACH ROW EXECUTE FUNCTION synthetic_no_raw_update();""")
+        inv=json.dumps({'stored_read_only':True,'sha256':'a'*64,'path':'/stored/actuaciones/1/inventory?numero_radicacion='+'0'*23+'&snapshot_id='+'b'*64})
+        args=f"'{WI}','{act}','synthetic-fp-1','2026-01-01','1','samai_actuaciones:1','10','{inv}'::jsonb"
+        projected=json.loads(sql(f'SELECT public.read_samai_stored_act_documents({args})').stdout)
+        return act,args,projected
+
+    def merge_documents(self,args,version,documents,check=True):
+        value=json.dumps(documents,ensure_ascii=False).replace("'","''")
+        return sql(f"SELECT public.merge_samai_stored_act_documents({args},'{version}','{value}'::jsonb,'2026-01-02T12:00:00Z')",check)
+
+    def test_document_history_stays_in_db_and_is_preserved_without_raw_update(self):
+        act,args,projection=self.document_fixture()
+        self.assertLess(len(json.dumps(projection)),5000)
+        before=sql(f"SELECT md5(raw_data::text) FROM work_item_acts WHERE id='{act}'").stdout
+        docs=[{**projection['row']['documentos'][0],'__samai_stored_slots':['c:0','r:0'],
+               'descarga_observado_en':'2026-01-02T12:00:00Z','descarga_estado':'pendiente',
+               'metadata_variants':[{'new_observation':True}]}]
+        first=json.loads(self.merge_documents(args,projection['version'],docs).stdout)
+        self.assertTrue(first['original_raw_preserved'])
+        self.assertEqual(len(first['documentos']),1)
+        self.assertNotIn('metadata_variants',first['documentos'][0])
+        self.assertLess(len(json.dumps(first)),3000)
+        self.assertEqual(sql(f"SELECT md5(raw_data::text) FROM work_item_acts WHERE id='{act}'").stdout,before)
+        self.assertEqual(sql(f"SELECT jsonb_array_length(documentos->0->'metadata_variants') FROM work_item_acts WHERE id='{act}'").stdout.strip(),'4')
+        self.assertEqual(sql(f"SELECT length(documentos#>>'{{0,metadata_variants,0,legacy}}') FROM work_item_acts WHERE id='{act}'").stdout.strip(),str(4*1024*1024))
+        self.assertEqual(sql(f"SELECT documentos::text NOT LIKE '%__samai_stored_slots%' FROM work_item_acts WHERE id='{act}'").stdout.strip(),'t')
+        # A lost response can be retried only after a fresh version read. The
+        # same descriptor/evidence produces no further row update or history.
+        replay=json.loads(sql(f'SELECT public.read_samai_stored_act_documents({args})').stdout)
+        self.merge_documents(args,replay['version'],docs)
+        self.assertEqual(sql(f"SELECT xmin::text FROM work_item_acts WHERE id='{act}'").stdout.strip(),replay['version'])
+
+    def test_document_projection_conflict_missing_history_and_misassociation_refuse(self):
+        act,args,p=self.document_fixture()
+        good={**p['row']['documentos'][0],'__samai_stored_slots':['c:0','r:0']}
+        missing={**good,'__samai_stored_slots':['c:0']}
+        self.assertIn('SLOT_MISSING',self.merge_documents(args,p['version'],[missing],False).stderr)
+        wrong={**good,'id':'different-document','url':'https://example.invalid/different.pdf'}
+        self.assertIn('ASSOCIATION_UNVERIFIED',self.merge_documents(args,p['version'],[wrong],False).stderr)
+        # A shared folder/generic URL cannot override conflicting stable ids;
+        # missing SHA/token proof must fail closed, not SQL-NULL-open.
+        wrong={**good,'id':'different-document'}
+        self.assertIn('ASSOCIATION_UNVERIFIED',self.merge_documents(args,p['version'],[wrong],False).stderr)
+        sql(f"UPDATE work_item_acts SET updated_at=now() WHERE id='{act}'")
+        self.assertEqual(self.merge_documents(args,p['version'],[good]).stdout.strip(),'')
+
+    def test_concurrent_document_merges_have_one_owner_and_no_history_loss(self):
+        act,args,p=self.document_fixture()
+        docs=[{**p['row']['documentos'][0],'__samai_stored_slots':['c:0','r:0']}]
+        value=json.dumps(docs).replace("'","''")
+        call=f"SELECT public.merge_samai_stored_act_documents({args},'{p['version']}','{value}'::jsonb,'2026-01-02T12:00:00Z')"
+        children=[subprocess.Popen(['psql',DSN,'-XAt','-v','ON_ERROR_STOP=1','-c',call],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for _ in range(2)]
+        results=[c.communicate(timeout=30) for c in children]
+        for child,(_,err) in zip(children,results):self.assertEqual(child.returncode,0,err)
+        self.assertEqual(sum(bool(out.strip()) for out,_ in results),1)
+        self.assertEqual(sql(f"SELECT jsonb_array_length(documentos->0->'metadata_variants') FROM work_item_acts WHERE id='{act}'").stdout.strip(),'3')
+
+    def test_document_projection_requires_exact_identity_and_service_role(self):
+        _,args,_=self.document_fixture()
+        self.assertEqual(sql('SELECT public.read_samai_stored_act_documents('+args.replace('synthetic-fp-1','wrong')+')').stdout.strip(),'')
+        self.assertIn('permission denied',sql('SET ROLE authenticated; SELECT public.read_samai_stored_act_documents('+args+')',False).stderr)
+        sql('UPDATE work_items SET scraping_enabled=false')
+        self.assertEqual(sql('SELECT public.read_samai_stored_act_documents('+args+')').stdout.strip(),'')
 
     def result(self):
         return json.loads(sql(CALL).stdout)

@@ -1797,6 +1797,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           'La observación almacenada no pertenece a esta jornada.', 409, traceId);
         const normalized = normalizeSamaiActuaciones(first.actuaciones).map(act => compactSamaiBatchAct({
           ...act, fecha:act.fecha_actuacion, anexos:act.anexos_count,anotacion:act.anotacion??undefined,
+          documentos_observados_en:first.source_observed_at,
         }));
         if (normalized.length!==first.actuaciones.length) return errorResponse('SAMAI_STORED_PAGE_IDENTITY_OR_COMPLETENESS',
           'La página contiene registros ajenos al canal de actuaciones.',409,traceId);
@@ -1842,7 +1843,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           count:Number(value.expected),snapshot:String(value.snapshot_id),observed:String(value.observed),
           sourceRun:String(value.source_run_id)},previous.value.next_cursor);
         rows=normalizeSamaiActuaciones(page.actuaciones).map(act=>compactSamaiBatchAct({...act,fecha:act.fecha_actuacion,
-          anexos:act.anexos_count,anotacion:act.anotacion??undefined}));
+          anexos:act.anexos_count,anotacion:act.anotacion??undefined,documentos_observados_en:page.source_observed_at}));
         if (rows.length!==page.actuaciones.length) return errorResponse('SAMAI_STORED_PAGE_IDENTITY_OR_COMPLETENESS',
           'La página contiene registros ajenos al canal de actuaciones.',409,traceId);
         value.rows=rows;value.next_cursor=page.next_cursor;value.source_page_sha256=page.page_sha256;

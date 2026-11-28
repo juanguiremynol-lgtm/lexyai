@@ -13,6 +13,7 @@
 import { compareProviderOrigins, extractActOrigin, hasStableOrigin, originFromRow, planEnrichment, sameStoredEvidence, type IncomingAct, type HistoricalRepairScope } from './actOriginIdentity.ts';
 import { documentosEnrichmentPatch, normalizeActDocumentos, mergeActDocumentos } from './actDocumentos.ts';
 import { observationCanonicalizer, sameDocumentObservation } from './actDocumentObservation.ts';
+import { enrichStoredSamaiDocuments, StoredSamaiEnrichmentError } from './samaiStoredDocumentEnrichment.ts';
 
 export const ACT_SELECT_COLUMNS =
   "id, act_date, description, fecha_registro_source, inicia_termino, raw_data, hash_fingerprint, source, recurso_consecutivo, documentos, documentos_observados_en";
@@ -164,8 +165,13 @@ export async function enrichPersistedAct(
     if(error)throw new ActLoadError(`stored SAMAI confirmation failed: ${error.code??''} ${error.message??''}`,
       String(error.code??'')!=='57014',error.code);
     if(confirmed?.id===actId && confirmed.hash_fingerprint===incoming._stored_fingerprint)return confirmed;
-    // An exact identity/content/document-subset mismatch is not deduplication.
-    // Use the canonical merge below and retain every historical variant.
+    // A mismatch requires enrichment, not deduplication. Its opaque histories
+    // must stay in PostgreSQL; never fall back to the giant legacy row read.
+    try { return await enrichStoredSamaiDocuments(client, workItemId, actId, incoming, maxAttempts); }
+    catch (failure) {
+      if (failure instanceof StoredSamaiEnrichmentError) throw new ActLoadError(failure.message, failure.uncertain, failure.sqlState);
+      throw failure;
+    }
   }
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const { data: row, error: readError } = await client.from('work_item_acts')

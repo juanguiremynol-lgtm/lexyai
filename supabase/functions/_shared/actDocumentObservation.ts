@@ -13,7 +13,7 @@ export function observationCanonicalizer(): (value: any) => string {
     const cached = cache.get(value);
     if (cached !== undefined) return cached;
     const key = Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']'
-      : '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}';
+      : '{' + Object.keys(value).filter(k => k !== '__samai_stored_slots').sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}';
     cache.set(value, key);
     return key;
   };
@@ -28,8 +28,8 @@ export function sameDocumentObservation(a: any, b: any): boolean {
   if (Array.isArray(a) || Array.isArray(b)) {
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameDocumentObservation(v, b[i]));
   }
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every(k => Object.prototype.hasOwnProperty.call(b, k) && sameDocumentObservation(a[k], b[k]));
+  const keys = Object.keys(a).filter(k => k !== '__samai_stored_slots');
+  return keys.length === Object.keys(b).filter(k => k !== '__samai_stored_slots').length && keys.every(k => Object.prototype.hasOwnProperty.call(b, k) && sameDocumentObservation(a[k], b[k]));
 }
 export function documentObservationAt(value: any): number | null {
   // Older providers persist `intentos` as a counter, not a download log.
@@ -50,8 +50,8 @@ function history(values: any[], stable: (value: any) => string): any[] {
   const seen = new Set<string>();
   for (const value of values) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-    const copy = Object.prototype.hasOwnProperty.call(value, 'metadata_variants')
-      ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'metadata_variants'))
+    const copy = Object.prototype.hasOwnProperty.call(value, 'metadata_variants') || Object.prototype.hasOwnProperty.call(value, '__samai_stored_slots')
+      ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'metadata_variants' && key !== '__samai_stored_slots'))
       : value;
     const key = stable(copy);
     if (!seen.has(key)) {

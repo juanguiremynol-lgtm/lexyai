@@ -43,9 +43,32 @@ cannot overwrite the replacement's receipt.
 organization, source, fingerprint, date, description and index checks, plus a
 JSONB subset check for all incoming document descriptors. It is read-only:
 all document variants and the act row version remain unchanged. A mismatch
-falls back to canonical enrichment and must not count as a duplicate. Native
+requires bounded canonical document enrichment and must not count as a duplicate. Native
 inventory references remain in page receipts, avoiding provenance-only updates
 that could activate legal-effect triggers.
+
+## Existing large document histories
+
+The provider page alone does not bound the stored application row: enriching an
+existing act must also avoid rereading its historical document variants. The
+service-only `read_samai_stored_act_documents` returns current descriptors and
+opaque handles to the histories in both stored document fields. The existing
+JavaScript document normalizer and observation merge select current proof and
+unify those handles. `merge_samai_stored_act_documents` locks and fences the
+same active act with its row version, restores every historical variant on the
+database server and appends distinct new evidence by exact JSONB equality.
+Missing/repeated/foreign handles and ambiguous associations fail explicitly.
+A folder URL cannot override conflicting document identities.
+
+Only `documentos`, its original source observation and technical last-seen
+fields may change. `raw_data`, identity, fingerprints, description and legal
+dates remain intact, so attachment observations cannot replay raw-data legal
+effects. A required annotation expansion instead returns
+`SAMAI_STORED_SEMANTIC_ENRICHMENT_REQUIRED` for separate handling. A version
+conflict rereads the compact projection; there is no giant-row fallback.
+The response contains every current descriptor, with historical variants kept
+in the database, and is bounded to 4 MiB. This preserves source links/proofs for
+the existing downstream effect checks without transferring accumulated blobs.
 
 ## Canonical finalization
 
@@ -80,10 +103,14 @@ PostgreSQL suite covers legacy multi-page receipts, replay, forced concurrent
 finalization, incomplete sets, duplicate references, changed fingerprints,
 fencing, transaction rollback, empty certified sources, pending effects and
 pure confirmation of a synthetic 4 MiB inventory with byte hash and row-version
-preservation. These are isolated tests, not evidence of productive recovery.
+preservation. The bounded enrichment regressions additionally verify complete
+history restoration, unchanged raw-data hash, a trigger forbidding raw-data
+updates, concurrent CAS ownership, missing/misassociated history rejection and
+replay without another version update. These are isolated tests, not evidence
+of productive recovery.
 
 Rollback functions to the previous verified source revisions together. Keep
-both additive RPCs and all `cron_state` manifests/receipts while in-flight
+the additive RPCs and all `cron_state` manifests/receipts while in-flight
 recoveries remain. A read-only deployment rollback needs no data restoration.
 Do not delete receipts, reverse legal records, reset retry budgets or rewrite
 observation dates. Finalization retains its prior projections for a separate,

@@ -158,6 +158,14 @@ export function mergeActDocumentos(existing: unknown, incoming: unknown, canonic
     if (merged.disponible && merged.estado === 'SIN_ENLACE_DEL_PROVEEDOR') merged.estado = doc.estado === 'SIN_ENLACE_DEL_PROVEEDOR' ? null : doc.estado;
     if (sameSamaiGrant(old,doc) === true) merged.token_aliases = [...new Set([...(Array.isArray(old.token_aliases) ? old.token_aliases : []), ...(Array.isArray(doc.token_aliases) ? doc.token_aliases : []), old.tokenDocumento, doc.tokenDocumento].filter(Boolean))];
     merged = mergeDocumentObservation(old, doc, merged, canonicalObservation) as ActDocumento;
+    // Internal compact-read handles are not document evidence. Keep every
+    // original slot when two descriptors coalesce; PostgreSQL restores their
+    // opaque histories under the same row-version fence before persisting.
+    const storedSlots = [...new Set([
+      ...(Array.isArray(old.__samai_stored_slots) ? old.__samai_stored_slots : []),
+      ...(Array.isArray(doc.__samai_stored_slots) ? doc.__samai_stored_slots : []),
+    ])];
+    if (storedSlots.length) merged.__samai_stored_slots = storedSlots;
     if (failedDownload(merged)) merged.disponible = false;
     out[index] = merged;
   }
