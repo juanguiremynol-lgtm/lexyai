@@ -261,3 +261,33 @@ Deno.test("actual wrapper: GET-only follow-up without origin token never seals a
   } finally { globalThis.fetch = previous; }
   assertEquals(seals.length, 0);
 });
+
+Deno.test("actual wrapper: only the trusted finalized SAMAI response suppresses duplicate timeline and admission writes", async () => {
+  const { rememberAdmission, takeAdmission } = await import("./dailyUpdateGate.ts");
+  const real = globalThis.fetch;
+  const writes: string[] = [];
+  globalThis.fetch = (async (input: Request | URL | string) => {
+    writes.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    return new Response("[]", {status:201,headers:{"content-type":"application/json"}});
+  }) as typeof fetch;
+  try {
+    for (const [functionName, responseFlags, expectedWrites] of [
+      ["sync-by-work-item", {stored_recovery_finalized:true,timeline_recorded:true},0],
+      ["sync-by-work-item", {stored_recovery_finalized:true},2],
+      ["sync-by-work-item", {},2],
+      ["sync-publicaciones-by-work-item", {stored_recovery_finalized:true,timeline_recorded:true},2],
+    ] as const) {
+      writes.length=0;
+      const h=withSyncTimeline(req => {
+        rememberAdmission(req,{admitted:true,mode:"new",token:"synthetic-fence",run_date:"2026-11-10",channel:"acts"});
+        return new Response(JSON.stringify({ok:true,provider_used:"samai",inserted_count:0,skipped_count:1,...responseFlags}),
+          {headers:{"content-type":"application/json"}});
+      },{function_name:functionName,default_operation:"acts"});
+      const req=new Request("http://x/",{method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({work_item_id:WI,stored_recovery_finalized:true,timeline_recorded:true})});
+      await h(req);
+      assertEquals(writes.length,expectedWrites);
+      assertEquals(takeAdmission(req),undefined);
+    }
+  } finally {globalThis.fetch=real;}
+});

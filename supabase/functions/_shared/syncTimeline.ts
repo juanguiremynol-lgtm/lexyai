@@ -158,6 +158,17 @@ export function withSyncTimeline(
       }
     } catch { /* ignore */ }
 
+    // The stored SAMAI finalizer writes timeline and finishes the fenced
+    // admission in one database transaction. Its trusted handler response,
+    // including an idempotent replay, owns those writes. Never emit a second
+    // timeline or try to finish the displaced original token here. Request
+    // arguments cannot authorize this shortcut.
+    if (opts.function_name === "sync-by-work-item" && response.ok
+        && parsed?.stored_recovery_finalized === true && parsed?.timeline_recorded === true) {
+      takeAdmission(req);
+      return response;
+    }
+
     const finishedAt = new Date();
     const latencyMs = Date.now() - startMs;
 
