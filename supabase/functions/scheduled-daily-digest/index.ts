@@ -30,6 +30,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { requirePrivilegedCaller } from "../_shared/privilegedCaller.ts";
 import { finishHeartbeat, startHeartbeat } from "../_shared/platformJobHeartbeat.ts";
+import { recordVigilanceCertification } from "../_shared/vigilanceCertification.ts";
 import {
   type LedgerEntry,
   notYetDispatched,
@@ -212,6 +213,7 @@ Deno.serve(async (req) => {
     skipped_opted_out: 0,
     failed: 0,
     documents_linked: 0,
+    vigilance_certification: [] as Array<{ organization_id: string; status: string; comparable_circuits?: number }>,
     errors: [] as string[],
   };
 
@@ -237,6 +239,22 @@ Deno.serve(async (req) => {
     summary.recipients = byOwner.size;
 
     const nowIso = new Date().toISOString();
+
+    // Reuse this ordinary daily invocation. This is a read-only application
+    // snapshot plus an aggregate operational receipt, never a provider query.
+    // Missing historical manifests remain uncertified and cannot be backfilled
+    // from current membership. No portfolio identifiers enter the email body.
+    for (const organizationId of new Set((monitored ?? []).map((item) => item.organization_id).filter(Boolean))) {
+      try {
+        const certification = await recordVigilanceCertification(supabase, organizationId!, !dryRun);
+        summary.vigilance_certification.push({ organization_id: organizationId!, status: "RECORDED",
+          comparable_circuits: certification.circuits.filter((circuit) => circuit.comparable_seven_days).length });
+      } catch {
+        summary.vigilance_certification.push({ organization_id: organizationId!, status: "UNVERIFIED" });
+        summary.errors.push("VIGILANCE_CERTIFICATION_UNAVAILABLE");
+        console.warn("[scheduled-daily-digest] seven-day certification unavailable; no success certificate issued");
+      }
+    }
 
     // ── TT6 — COLLECTION QUALITY BEFORE ANY ZERO-NOVEDADES CLAIM ────────────
     // Zero ingested rows is not evidence of judicial silence unless the source

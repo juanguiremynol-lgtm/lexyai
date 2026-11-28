@@ -33,6 +33,7 @@ import { requirePrivilegedCaller } from "../_shared/privilegedCaller.ts";
 import { bogotaDay, dailyWindowDue, dailyCompletion } from "../_shared/dailyCompletion.ts";
 import { classifyDailyInvocationError, runDailySourceAttempt } from "../_shared/dailySourceAttempt.ts";
 import { monitoredOrganizations, summarizeDryRun } from "./inventory.ts";
+import { ensureDailySourceManifest } from "../_shared/dailySourceManifest.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -817,10 +818,19 @@ async function syncOrganization(
   try {
     // Preserve historical failures in the tracker. The daily source lease
     // and extraction admission limit attempts for each work item today.
-    const allItems = await selectEligibleWorkItems(supabase, orgId, {
+    let allItems = await selectEligibleWorkItems(supabase, orgId, {
       afterId: isContinuation ? resumeAfterId : undefined,
       cutoffTime: runCutoffTime,
     });
+    const sourceManifest = await ensureDailySourceManifest(supabase, {
+      ledger_id: ledgerId, run_id: runId, organization_id: orgId,
+      run_date: bogotaDay(), chain_id: chainId ?? runId,
+      run_cutoff_time: runCutoffTime ?? new Date().toISOString(), is_continuation: isContinuation,
+    }, allItems);
+    if (sourceManifest) {
+      const frozenMembers = new Set(sourceManifest.entries.map((entry) => entry.work_item_id));
+      allItems = allItems.filter((item) => frozenMembers.has(item.id));
+    } else console.warn("[daily-sync] legacy continuation has no source manifest; coverage remains uncertified");
     const expectedTotal = allItems.length;
 
     console.log(`[daily-sync] org=${orgId} eligible=${expectedTotal} continuation=${isContinuation} overflow=${isOverflow}`);
@@ -856,10 +866,11 @@ async function syncOrganization(
         break;
       }
 
+      // Recheck current pause/lifecycle rules while restricting membership to
+      // the initial manifest. Newly enabled matters cannot silently enter it.
       pageItems = await selectEligibleWorkItems(supabase, orgId, {
-        afterId: cursor,
-        limit: PAGE_SIZE,
-        cutoffTime: runCutoffTime,
+        afterId: cursor, limit: PAGE_SIZE, cutoffTime: runCutoffTime,
+        allowedIds: allItems.map((item) => item.id),
       });
 
       if (pageItems.length === 0) {
@@ -1389,7 +1400,12 @@ async function updateLedger(supabase: any, ledgerId: string, fields: Record<stri
     if (fields.failure_reason !== undefined) updatePayload.failure_reason = fields.failure_reason;
     if (fields.error_summary !== undefined) updatePayload.error_summary = fields.error_summary;
     if (fields.finished_at) updatePayload.finished_at = fields.finished_at;
-    if (fields.metadata) updatePayload.metadata = fields.metadata;
+    if (fields.metadata) {
+      const { data: existing, error: readError } = await supabase.from("auto_sync_daily_ledger")
+        .select("metadata").eq("id", ledgerId).eq("run_id", runId).single();
+      if (readError) throw readError;
+      updatePayload.metadata = { ...(existing.metadata ?? {}), ...fields.metadata };
+    }
     if (fields.dead_letter_count !== undefined) updatePayload.dead_letter_count = fields.dead_letter_count;
     if (fields.timeout_count !== undefined) updatePayload.timeout_count = fields.timeout_count;
 

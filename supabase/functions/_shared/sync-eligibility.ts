@@ -33,6 +33,8 @@ export interface SelectOptions {
   onlyRecentlyAccessed?: boolean;
   /** Snapshot boundary: only include items created_at <= this timestamp */
   cutoffTime?: string;
+  /** Initial daily manifest membership; never add newly enabled items mid-chain. */
+  allowedIds?: readonly string[];
 }
 
 /**
@@ -55,6 +57,7 @@ export async function selectEligibleWorkItems(
   options?: SelectOptions,
 ): Promise<EligibleWorkItem[]> {
   const items: EligibleWorkItem[] = [];
+  if (options?.allowedIds?.length === 0) return items;
   let cursor = options?.afterId;
   const target = options?.limit || Infinity;
   while (items.length < target) {
@@ -74,6 +77,7 @@ export async function selectEligibleWorkItems(
     if (cursor) {
       query = query.gt("id", cursor);
     }
+    if (options?.allowedIds) query = query.in("id", [...options.allowedIds]);
 
     if (options?.onlyRecentlyAccessed) {
       const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
