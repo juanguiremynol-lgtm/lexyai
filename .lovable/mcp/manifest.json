@@ -5,7 +5,7 @@
   "auth": {
     "type": "oauth",
     "issuer": "https://qvuukbqcvlnvmcvcruji.supabase.co/auth/v1",
-    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-3",
+    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-6",
     "accepted_audiences": [
       "authenticated"
     ]
@@ -13,7 +13,7 @@
   "mcp": {
     "server": {
       "name": "andromeda-mcp",
-      "version": "0.8.3",
+      "version": "0.8.6",
       "title": "Andromeda Legal"
     },
     "tools": [
@@ -131,7 +131,7 @@
       {
         "name": "get_work_item",
         "title": "Detalle de asunto",
-        "description": "Fetches one legal matter with recent actuaciones and estados. Per-source verified_success requires a complete scope observed today in Bogotá; evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
+        "description": "Fetches one legal matter with recent actuaciones and estados. The latest actuación in the summary comes from the dated stored rows when available, with its origin and the matter's original summary shown separately. Per-source verified_success requires a complete scope observed today in Bogotá and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
         "annotations": {
           "readOnlyHint": true,
           "idempotentHint": true,
@@ -2276,7 +2276,7 @@
       {
         "name": "list_updates",
         "title": "Novedades incrementales (actuaciones, estados y ciclo de vida)",
-        "description": "Read-only resumable feed of changes selected by row revision (updated_at), so corrections and archivals of older actuaciones/estados and new matters appear; detected_at is immutable and only for display. Kinds stay separate; court dates are distinct from detection/change times. next_cursor is an opaque server-stored token bound to the user, the AI connection and the work_item_id filter (expires after 30 days; an expired cursor returns CURSOR_EXPIRED with the reconcile_since to use — it is never silently reset). Each pass has a fixed upper watermark; when has_more=false the durable checkpoint advances to that watermark and the next pass re-reads 15 minutes before it: deduplicate by dedupe_key (kind:id:revision), never by id alone. Each event shows the row's CURRENT state (intermediate revisions between polls collapse); permanent purges emit no event; a transaction committing more than 15 minutes after it started may be missed, so periodically run reconcile_since. Without cursor: last 3 days. `freshness` is always present (portfolio or work item scope, 30-day window) from per-provider sync checks on visible matters: only status=success is a successful check (empty/error/skipped/rejected/pending_upstream/partial are not). An empty page never means providers were checked.",
+        "description": "Read-only resumable feed of changes selected by row revision (updated_at), so corrections and archivals of older actuaciones/estados and new matters appear; detected_at is immutable and only for display. Kinds stay separate; court dates are distinct from detection/change times. next_cursor is an opaque server-stored token bound to the user, the AI connection and the work_item_id filter (expires after 30 days; an expired cursor returns CURSOR_EXPIRED with the reconcile_since to use — it is never silently reset). Each pass has a fixed upper watermark; when has_more=false the durable checkpoint advances to that watermark and the next pass re-reads 15 minutes before it: deduplicate by dedupe_key (kind:id:revision), never by id alone. Each event shows the row's CURRENT state (intermediate revisions between polls collapse); permanent purges emit no event; a transaction committing more than 15 minutes after it started may be missed, so periodically run reconcile_since. Without cursor: last 3 days. Freshness summarizes checks on visible matters over 30 days. A Publicaciones Procesales check qualifies only with a complete source and daily plan, including a certified empty result. Last success uses the original source observation. Use get_work_item for today's verified_success. An empty page never means providers were checked.",
         "annotations": {
           "readOnlyHint": true,
           "destructiveHint": false,
@@ -2314,7 +2314,7 @@
       {
         "name": "list_freshness_issues",
         "title": "Asuntos con consultas fallidas o sin consulta reciente",
-        "description": "Read-only RLS-scoped keyset page of identifiable matters with latest provider/operation failure or monitored matters without a recent check. Includes IDs, current attempts and per-provider last success. Pass next_after as after until has_more=false; position is not authorization. Current rows, 30-day checks and 90-day successes, no provider calls.",
+        "description": "Read-only RLS-scoped keyset page of identifiable matters with latest provider/operation failure or monitored matters without a recent check. Publicaciones Procesales can qualify with a certified empty result when the source and daily plan are complete. Includes IDs, 30-day checks and 90-day last successes dated by source observation. Use get_work_item for today's verified_success. Pass next_after as after until has_more=false; position is not authorization. Makes no provider calls.",
         "annotations": {
           "readOnlyHint": true,
           "destructiveHint": false,
