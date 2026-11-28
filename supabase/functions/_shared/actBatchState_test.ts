@@ -193,7 +193,8 @@ Deno.test('enrichment: distinguish a confirmed PostgreSQL cancellation from an u
     const query = {select(){return this},eq(){return this},maybeSingle(){return Promise.resolve({data:row})}};
     const db = {from:()=>query,rpc:()=>({select:()=>{writes++;return Promise.resolve({data:null,error})}})};
     await strictAssert.rejects(
-      enrichPersistedAct(db,'case','row',{actuacion:'Acta',documentos:[{id:'doc',nombre:'Documento'}]},{provider:'samai'}),
+      enrichPersistedAct(db,'case','row',{actuacion:'Acta',anotacion:null,anexos:undefined,indice:undefined,
+        documentos:[{id:'doc',nombre:'Documento'}]},{provider:'samai'}),
       (e: unknown) => e instanceof ActLoadError && e.persistenceUnknown === unknown && e.sqlState === error.code,
     );
     strictAssert.equal(writes,1);

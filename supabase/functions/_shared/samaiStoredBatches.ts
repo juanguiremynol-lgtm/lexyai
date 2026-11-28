@@ -3,17 +3,23 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type SamaiBatchRequest =
   | { run: string; mode: 'prepare'; expected: number }
-  | { run: string; mode: 'apply'; page: number };
+  | { run: string; mode: 'apply'; page: number }
+  | { run: string; mode: 'finalize'; observed_day: string };
 
 export function parseSamaiBatchRequest(value: unknown): SamaiBatchRequest | null {
   if (!value || typeof value !== 'object') return null;
-  const { run, mode, expected, page } = value as Record<string, unknown>;
+  const { run, mode, expected, page, observed_day } = value as Record<string, unknown>;
   if (typeof run !== 'string' || !uuid.test(run)) return null;
   if (mode === 'prepare' && typeof expected === 'number' && Number.isInteger(expected) && expected >= 1 && expected <= 500) {
     return { run, mode, expected };
   }
   if (mode === 'apply' && typeof page === 'number' && Number.isInteger(page) && page >= 0 && page < 50) {
     return { run, mode, page };
+  }
+  if (mode === 'finalize' && typeof observed_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(observed_day)
+      && Number.isFinite(Date.parse(observed_day + 'T00:00:00Z'))
+      && new Date(observed_day + 'T00:00:00Z').toISOString().slice(0, 10) === observed_day) {
+    return { run, mode, observed_day };
   }
   return null;
 }
@@ -49,5 +55,9 @@ export function compactSamaiBatchAct<T extends Record<string, unknown>>(act: T) 
   for (const field of ACT_EVIDENCE_FIELDS) {
     if (typeof raw[field] === 'string' || typeof raw[field] === 'number') evidence[field] = raw[field];
   }
+  for (const field of ['source_act_id','source_row_version']) {
+    if (typeof raw[field] === 'string') evidence[field]=raw[field];
+  }
+  if (raw.raw_inventory_ref && typeof raw.raw_inventory_ref === 'object') evidence.raw_inventory_ref=raw.raw_inventory_ref;
   return { ...act, raw_data: evidence };
 }

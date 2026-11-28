@@ -16,11 +16,13 @@
  * Output: { ok, inserted_count, skipped_count, latest_event_date, provider_used, warnings, errors, trace_id }
  */
 
-import { admitDailyUpdate, admitCpnuContinuation, continuationProviders, samaiContinuationProviders, dailyDuplicateBody, rememberAdmission } from '../_shared/dailyUpdateGate.ts';
+import { admitDailyUpdate, admitCpnuContinuation, continuationProviders, samaiContinuationProviders, dailyDuplicateBody, rememberAdmission, type DailyAdmission } from '../_shared/dailyUpdateGate.ts';
 import { mayConsumeStoredCpnu, mayConsumeStoredSamai } from '../_shared/storedActAdmission.ts';
 import { extractActOrigin, resolveActIdentity, toActIdentityCandidate, buildAnexosInventario, type CandidateRow, type HistoricalRepairScope } from "../_shared/actOriginIdentity.ts";
 import { loadAllActiveActIdentities, compactActIdentityRow, resolvePersistedAct, ActLoadError, enrichPersistedAct } from "../_shared/actBatchState.ts";
 import { compactSamaiBatchAct, observedTodayInBogota, parseSamaiBatchRequest, samaiBatchPrefix, SAMAI_BATCH_SIZE, storedSamaiPages } from "../_shared/samaiStoredBatches.ts";
+import { fetchStoredSamaiPage } from '../_shared/samaiStoredActPages.ts';
+import { normalizeSamaiActuaciones } from '../_shared/providerAdapters/samaiAdapter.ts';
 import { failureBucket, redundantSuccessTrace, type FailureLedger } from '../_shared/syncFailureEvidence.ts';
 
 // ITER70 rev.3 — historical contamination repair is DISABLED in normal sync.
@@ -1462,9 +1464,11 @@ Deno.serve(withSyncTimeline(async (req) => {
 
     const { work_item_id, _scheduled, release_gate } = payload;
     let { force_refresh, allow_buscar } = payload;
-    const storedActsRequested = payload._stored_acts_only === true;
+    let storedActsRequested = payload._stored_acts_only === true;
     const batchRequested = Object.prototype.hasOwnProperty.call(payload, '_samai_stored_batch');
-    const samaiBatch = parseSamaiBatchRequest(payload._samai_stored_batch);
+    let samaiBatch = parseSamaiBatchRequest(payload._samai_stored_batch);
+    let implicitSamaiBatch=false;
+    let initialSamaiAdmission:DailyAdmission|null=null;
     traceWorkItemId = work_item_id;
     
     if (!work_item_id) {
@@ -1709,63 +1713,149 @@ Deno.serve(withSyncTimeline(async (req) => {
     if (isContinuation && (force_refresh === true || allow_buscar !== false)) {
       return jsonResponse(dailyDuplicateBody(work_item_id, traceId, { admitted: false, reason: 'CONTINUATION_EXTRACTION_FORBIDDEN' }), 200);
     }
+    // Ordinary scheduled CPACA ingestion consumes one stored, versioned page
+    // per invocation. The existing ACT retry queue owns continuation; there is
+    // no detached worker, new queue, portal request or fresh extraction here.
+    if (!samaiBatch && _scheduled && workItem.workflow_type==='CPACA' && !isContinuation) {
+      const day=new Date(Date.now()-5*3600_000).toISOString().slice(0,10);
+      const {data:active,error:activeError}=await supabase.from('cron_state').select('value')
+        .eq('key',`samai_replay_active:${work_item_id}:${day}`).maybeSingle();
+      if (activeError) return errorResponse('SAMAI_RECOVERY_STATE_UNAVAILABLE','No se pudo verificar la recuperación durable.',503,traceId);
+      if (active?.value?.finalization?.result) return jsonResponse({...active.value.finalization.result,cached:true});
+      if (active?.value) {
+        const run=String(active.value.run);
+        const {data:parts,error:partsError}=await supabase.from('cron_state').select('key,state:value->>state')
+          .like('key',samaiBatchPrefix(work_item_id,run)+'%');
+        if (partsError || !Array.isArray(parts) || parts.length!==Number(active.value.pages)) {
+          return errorResponse('SAMAI_RECOVERY_PAGE_SET_MISMATCH','La recuperación conserva páginas pendientes de verificar.',409,traceId);
+        }
+        const next=parts.filter(part=>part.state!=='done').map(part=>Number(part.key.split(':').at(-1)))
+          .sort((a,b)=>a-b)[0];
+        samaiBatch=Number.isInteger(next)?{run,mode:'apply',page:next}:{run,mode:'finalize',observed_day:day};
+      } else {
+        const admission=await admitDailyUpdate(supabase,work_item_id,'acts',req,traceId);
+        if (!admission.admitted && !mayConsumeStoredSamai(admission,workItem.workflow_type)) {
+          return jsonResponse(dailyDuplicateBody(work_item_id,traceId,admission),200);
+        }
+        if(admission.admitted){initialSamaiAdmission=admission;rememberAdmission(req,admission);}
+        // Zero is an internal discovery sentinel: the producer's certified
+        // inventory supplies the total, never an old audit's row count.
+        samaiBatch={run:admission.token??crypto.randomUUID(),mode:'prepare',expected:0};
+      }
+      storedActsRequested=true;force_refresh=false;allow_buscar=false;implicitSamaiBatch=true;
+    }
     let batchFeed: FetchResult | null = null;
     let batchClaim: { key: string; lease: string; value: Record<string, unknown> } | null = null;
     const batchRows: Array<{ id: string; fingerprint: string }> = [];
     if (samaiBatch) {
-      const day = new Date(Date.now() - 5 * 3600_000).toISOString().slice(0, 10);
+      const day = samaiBatch.mode === 'finalize' ? samaiBatch.observed_day
+        : new Date(Date.now() - 5 * 3600_000).toISOString().slice(0, 10);
       const { data: cycle, error: cycleError } = await supabase.from('daily_update_cycles')
         .select('channels').eq('work_item_id', work_item_id).eq('run_date', day).maybeSingle();
-      const actsGate = (cycle?.channels as Record<string, { status?: string }> | null)?.acts?.status;
+      const gate = (cycle?.channels as Record<string, { status?: string; token?: string }> | null)?.acts;
+      const actsGate = gate?.status;
       const { data: enrollment, error: enrollmentError } = await supabase.from('work_item_provider_enrollment')
         .select('enabled').eq('work_item_id', work_item_id).eq('provider_key', 'samai').eq('scope', 'ACTS').maybeSingle();
       if (cycleError || enrollmentError || enrollment?.enabled !== true || workItem.workflow_type !== 'CPACA' ||
-          !['DONE', 'FAILED', 'PARTIAL', 'PENDING_UPSTREAM'].includes(actsGate ?? '') ||
+          (!['DONE', 'FAILED', 'PARTIAL', 'PENDING_UPSTREAM'].includes(actsGate ?? '') &&
+            !(initialSamaiAdmission?.admitted && initialSamaiAdmission.token===gate?.token && actsGate==='STARTED')) ||
           !workItem.monitoring_enabled || !workItem.scraping_enabled || workItem.lifecycle_state !== 'ACTIVE' ||
           workItem.deleted_at || !workItem.radicado || !isValidRadicado(workItem.radicado)) {
         return errorResponse('DAILY_ADMISSION_UNAVAILABLE', 'La recuperación requiere una admisión terminal y SAMAI habilitado.', 409, traceId);
       }
       const prefix = samaiBatchPrefix(work_item_id, samaiBatch.run);
+      if (samaiBatch.mode === 'finalize') {
+        const { data: finalized, error: finalError } = await supabase.rpc('finalize_samai_stored_recovery', {
+          _work_item_id: work_item_id, _run: samaiBatch.run, _cycle_token: gate?.token,
+        });
+        if (finalError || !finalized) return errorResponse('SAMAI_RECOVERY_NOT_FINALIZED',
+          'La recuperación no pudo acreditar todos los recibos y referencias.', 409, traceId);
+        return jsonResponse(finalized);
+      }
       if (samaiBatch.mode === 'prepare') {
         const lockKey = `samai_replay_active:${work_item_id}:${day}`;
-        const { data: existing, error } = await supabase.from('cron_state').select('key').eq('key', lockKey).maybeSingle();
-        if (error || existing) return errorResponse('DAILY_ADMISSION_UNAVAILABLE', 'La corrida ya existe o su estado no pudo verificarse.', 409, traceId);
-        const canonical = await sharedFetchFromSamai({ radicado: normalizeRadicado(workItem.radicado),
-          mode: 'monitoring', includeParties: false });
-        const stored = sharedResultToFetchResult(canonical);
-        const pages = storedSamaiPages(stored.actuaciones.map(compactSamaiBatchAct), samaiBatch.expected);
-        if (!stored.ok || stored.sourceReadComplete !== true || !observedTodayInBogota(stored.sourceObservedAt) || !pages) {
-          return jsonResponse({ ok: false, code: 'PENDING_UPSTREAM', source_complete: false,
-            observed: stored.sourceObservedAt, received: stored.actuaciones.length, expected: samaiBatch.expected }, 409);
+        const { data: existing, error } = await supabase.from('cron_state').select('value').eq('key', lockKey).maybeSingle();
+        if (error) return errorResponse('DAILY_ADMISSION_UNAVAILABLE','No se pudo verificar la corrida existente.',409,traceId);
+        if(existing?.value?.run===samaiBatch.run) {
+          if(existing.value.finalization?.result)return jsonResponse({...existing.value.finalization.result,cached:true});
+          if(existing.value.organization!==workItem.organization_id || existing.value.radicado!==normalizeRadicado(workItem.radicado)) {
+            return errorResponse('SAMAI_RECOVERY_IDENTITY_MISMATCH','La corrida existente no acredita esta identidad.',409,traceId);
+          }
+          return jsonResponse({ok:true,cached:true,run:samaiBatch.run,expected:existing.value.expected,pages:existing.value.pages,
+            observed:existing.value.observed,snapshot_id:existing.value.snapshot_id,source_query_attempted:false});
         }
-        const attached = { run: samaiBatch.run, observed: stored.sourceObservedAt, expected: samaiBatch.expected,
-          pages: pages.length, radicado: normalizeRadicado(workItem.radicado), organization: workItem.organization_id };
+        if (existing) return errorResponse('DAILY_ADMISSION_UNAVAILABLE', 'Otra recuperación ya está admitida para esta jornada.', 409, traceId);
+        // Page before normalization. Never fetch the full expediente just to
+        // split it after its inventories have exhausted the Edge runtime.
+        const first = await fetchStoredSamaiPage({radicado:normalizeRadicado(workItem.radicado),page:0,
+          count:samaiBatch.expected||undefined});
+        if (!observedTodayInBogota(first.source_observed_at)) return errorResponse('SAMAI_SOURCE_OBSERVATION_STALE',
+          'La observación almacenada no pertenece a esta jornada.', 409, traceId);
+        const normalized = normalizeSamaiActuaciones(first.actuaciones).map(act => compactSamaiBatchAct({
+          ...act, fecha:act.fecha_actuacion, anexos:act.anexos_count,anotacion:act.anotacion??undefined,
+        }));
+        if (normalized.length!==first.actuaciones.length) return errorResponse('SAMAI_STORED_PAGE_IDENTITY_OR_COMPLETENESS',
+          'La página contiene registros ajenos al canal de actuaciones.',409,traceId);
+        const attached = { run:samaiBatch.run,observed:first.source_observed_at,expected:first.total_found,
+          pages:Math.ceil(first.total_found/SAMAI_BATCH_SIZE),radicado:normalizeRadicado(workItem.radicado),organization:workItem.organization_id,
+          snapshot_id:first.snapshot_id,source_run_id:first.source_run_id,source_complete:true,cycle_token:gate?.token,
+          prepared_at:new Date().toISOString() };
         await logTrace(supabase, { trace_id: traceId, work_item_id, step:'PROVIDER_RESPONSE_RECEIVED',
-          provider:'samai', success:true, meta:{ actuaciones_count: stored.actuaciones.length, source_observed_at:stored.sourceObservedAt } });
+          provider:'samai', success:true, meta:{ actuaciones_count:first.total_found,source_observed_at:first.source_observed_at,
+            stored_page:0,snapshot_id:first.snapshot_id,source_query_attempted:false } });
         const { error: saveError } = await supabase.from('cron_state').insert([
-          { key: lockKey, value: { ...attached, prepared_trace: traceId } },
-          ...pages.map((rows, page) => ({ key: prefix + page, value: { ...attached, state: 'ready', page, rows } })),
+          {key:lockKey,value:{...attached,inventory:first.inventory,prepared_trace:traceId}},
+          ...Array.from({length:attached.pages},(_,page)=>({key:prefix+page,value:{...attached,state:'ready',page,
+            ...(page===0 ? {rows:normalized,next_cursor:first.next_cursor,source_page_sha256:first.page_sha256,
+              native_refs:first.actuaciones.map(row=>row.source_act_id),inventory_refs:first.actuaciones.map(row=>({
+                source_act_id:row.source_act_id,row_version:row.source_row_version,raw_inventory_ref:row.raw_inventory_ref}))} : {})}})),
         ]);
         if (saveError) throw saveError;
-        return jsonResponse({ ok: true, ...attached, source_query_attempted: false });
+        const {cycle_token:_internalToken,...publicAttached}=attached;
+        return jsonResponse({ok:!implicitSamaiBatch,...publicAttached,source_query_attempted:false,
+          ...(implicitSamaiBatch?{pending_upstream:true,code:'SAMAI_STORED_BATCH_PENDING',provider_used:'samai',
+            samai_batch_recovery:{run:attached.run,prepared_at:attached.prepared_at,verified_pages:0,expected_pages:attached.pages}}:{})});
       }
       const key = prefix + samaiBatch.page;
-      const { data: entry, error: lookupError } = await supabase.from('cron_state').select('value').eq('key', key).maybeSingle();
+      const { data: entry, error: lookupError } = await supabase.from('cron_state').select('value,updated_at').eq('key', key).maybeSingle();
       const value = entry?.value as Record<string, unknown> | undefined;
-      if (lookupError || !value || value.organization !== workItem.organization_id ||
+      if (lookupError || !entry || !value || value.organization !== workItem.organization_id ||
           value.radicado !== normalizeRadicado(workItem.radicado) || !observedTodayInBogota(value.observed)) {
         return errorResponse('DAILY_ADMISSION_UNAVAILABLE', 'Lote ausente, ajeno o fuera del día de observación.', 409, traceId);
       }
-      if (value.state === 'done') return jsonResponse({ ok: true, cached: true, receipt: value.receipt });
-      const rows = value.rows as ActuacionRaw[] | undefined;
+      if (value.state === 'done') return jsonResponse(implicitSamaiBatch ? {ok:false,pending_upstream:true,
+        code:'SAMAI_STORED_BATCH_PENDING',provider_used:'samai',samai_batch_recovery:{run:samaiBatch.run,
+          prepared_at:value.prepared_at,verified_pages:samaiBatch.page+1,expected_pages:value.pages}}
+        : { ok: true, cached: true, receipt: value.receipt });
+      let rows = value.rows as ActuacionRaw[] | undefined;
+      if (!rows && value.snapshot_id && samaiBatch.page>0) {
+        const {data:previous,error:previousError}=await supabase.from('cron_state').select('value')
+          .eq('key',prefix+(samaiBatch.page-1)).maybeSingle();
+        if (previousError || previous?.value?.state!=='done' || !previous.value.next_cursor) {
+          return errorResponse('SAMAI_STORED_PREVIOUS_PAGE_PENDING','La página anterior no está confirmada.',409,traceId);
+        }
+        const page=await fetchStoredSamaiPage({radicado:String(value.radicado),page:samaiBatch.page,
+          count:Number(value.expected),snapshot:String(value.snapshot_id),observed:String(value.observed),
+          sourceRun:String(value.source_run_id)},previous.value.next_cursor);
+        rows=normalizeSamaiActuaciones(page.actuaciones).map(act=>compactSamaiBatchAct({...act,fecha:act.fecha_actuacion,
+          anexos:act.anexos_count,anotacion:act.anotacion??undefined}));
+        if (rows.length!==page.actuaciones.length) return errorResponse('SAMAI_STORED_PAGE_IDENTITY_OR_COMPLETENESS',
+          'La página contiene registros ajenos al canal de actuaciones.',409,traceId);
+        value.rows=rows;value.next_cursor=page.next_cursor;value.source_page_sha256=page.page_sha256;
+        value.native_refs=page.actuaciones.map(row=>row.source_act_id);
+        value.inventory_refs=page.actuaciones.map(row=>({source_act_id:row.source_act_id,row_version:row.source_row_version,
+          raw_inventory_ref:row.raw_inventory_ref}));
+      }
+      const expiredBatch = value.state==='running' && typeof entry?.updated_at==='string'
+        && Date.parse(entry.updated_at)<Date.now()-3*60_000;
       if (!Array.isArray(rows) || !rows.length || rows.length > SAMAI_BATCH_SIZE ||
-          !['ready', 'failed'].includes(String(value.state))) {
+          (!['ready', 'failed'].includes(String(value.state)) && !expiredBatch)) {
         return errorResponse('DAILY_ADMISSION_UNAVAILABLE', 'Lote ocupado o inválido.', 409, traceId);
       }
       const lease = traceId;
       const { data: claimed, error: claimError } = await supabase.from('cron_state')
         .update({ value: { ...value, state: 'running', lease }, updated_at: new Date().toISOString() })
-        .eq('key', key).eq('value->>state', String(value.state)).select('key').maybeSingle();
+        .eq('key', key).eq('value->>state', String(value.state)).eq('updated_at',entry.updated_at).select('key').maybeSingle();
       if (claimError || !claimed) return errorResponse('DAILY_ADMISSION_UNAVAILABLE', 'Otro ejecutor tomó el lote.', 409, traceId);
       batchClaim = { key, lease, value };
       batchFeed = { ok: true, actuaciones: rows, provider: 'samai',
@@ -3326,6 +3416,7 @@ Deno.serve(withSyncTimeline(async (req) => {
             anexos: act.anexos,
             indice: act.indice,
             _idProceso: originProcessId(act),
+            _stored_fingerprint:decision.row.hash_fingerprint,
             documentos: normalizeActDocumentos((act as any).documentos),
           }, { provider: (act as any)._source || fetchResult.provider, repair: HISTORICAL_REPAIR_SCOPE });
           Object.assign(decision.row, compactActIdentityRow(persisted));
@@ -3422,6 +3513,11 @@ Deno.serve(withSyncTimeline(async (req) => {
           documentos: normalizeActDocumentos((act as any).documentos),
         }),
       };
+      if(batchClaim && (act as any).raw_data?.raw_inventory_ref) {
+        rawDataPayload.raw_inventory_ref=(act as any).raw_data.raw_inventory_ref;
+        rawDataPayload.source_act_id=(act as any).raw_data.source_act_id;
+        rawDataPayload.source_row_version=(act as any).raw_data.source_row_version;
+      }
 
       // ITER55 A1 — provider run provenance travels verbatim in raw_data;
       // the BEFORE INSERT trigger derives ingest_run_mode from it and only
@@ -3755,16 +3851,30 @@ Deno.serve(withSyncTimeline(async (req) => {
         .eq('work_item_id', work_item_id).eq('is_archived', false).in('id', ids);
       const byId = new Map((persisted ?? []).map((row: {id: string; hash_fingerprint: string}) => [row.id, row.hash_fingerprint]));
       const verified = complete && !readError && batchRows.every(row => byId.get(row.id) === row.fingerprint);
-      const ok = verified && result.errors.length === 0;
+      const effectsOnly=hearingReviews.length>0 && exclusivelyHearingReview(result.errors,hearingReviews);
+      const ok = verified && (result.errors.length === 0 || effectsOnly);
       const receipt = { ok, verified, batch_count: fetchResult.actuaciones.length, inserted: result.inserted_count,
         skipped: result.skipped_count, observed: fetchResult.sourceObservedAt, trace: traceId, refs: batchRows,
-        errors: result.errors, hearing_reviews: hearingReviews };
-      const checkpoint = { ...batchClaim.value, state: ok ? 'done' : 'failed', receipt };
+        errors:effectsOnly?[]:result.errors,effect_errors:effectsOnly?result.errors:[],hearing_reviews:hearingReviews };
+      const checkpoint = { ...batchClaim.value, state: ok ? 'done' : 'failed', receipt:{...receipt,
+        native_refs:batchClaim.value.native_refs??null,inventory_refs:batchClaim.value.inventory_refs??null} };
       if (ok) delete (checkpoint as Record<string, unknown>).rows;
       const { data: finished, error: finishError } = await supabase.from('cron_state')
         .update({ value: checkpoint, updated_at: new Date().toISOString() })
         .eq('key', batchClaim.key).eq('value->>lease', batchClaim.lease).select('key').maybeSingle();
       if (finishError || !finished) return errorResponse('PERSISTENCE_UNKNOWN', 'El recibo del lote no quedó confirmado.', 503, traceId);
+      if (ok && Number(batchClaim.value.page)===Number(batchClaim.value.pages)-1 && batchClaim.value.cycle_token) {
+        const {data:finalized,error:finalError}=await supabase.rpc('finalize_samai_stored_recovery',{
+          _work_item_id:work_item_id,_run:batchClaim.value.run,_cycle_token:batchClaim.value.cycle_token,
+        });
+        if (finalError || !finalized) return errorResponse('SAMAI_RECOVERY_NOT_FINALIZED',
+          'El último lote está guardado; falta acreditar la finalización global.',409,traceId);
+        return jsonResponse({...finalized,batch_count:receipt.batch_count});
+      }
+      if(ok && implicitSamaiBatch) return jsonResponse({ok:false,pending_upstream:true,code:'SAMAI_STORED_BATCH_PENDING',
+        provider_used:'samai',source_complete:true,persistencia_completa:false,source_observed_at:fetchResult.sourceObservedAt,
+        source_query_attempted:false,samai_batch_recovery:{run:batchClaim.value.run,prepared_at:batchClaim.value.prepared_at,
+          verified_pages:Number(batchClaim.value.page)+1,expected_pages:batchClaim.value.pages}});
       return jsonResponse({ ok, batch_count: receipt.batch_count, inserted_count: receipt.inserted,
         skipped_count: receipt.skipped, verified, trace_id: traceId, source_query_attempted: false, errors: receipt.errors }, ok ? 200 : 409);
     }
@@ -4820,8 +4930,10 @@ Deno.serve(withSyncTimeline(async (req) => {
 
     const persistenceUnknown = err instanceof ActLoadError && err.persistenceUnknown || !!failureResult?.persistence_unknown?.length;
     const persistenceAborted = err instanceof ActLoadError;
+    const storedPageError=typeof err?.message==='string' && /^SAMAI_STORED_[A-Z0-9_]{1,80}$/.test(err.message)?err.message:null;
     const errorCode = persistenceUnknown ? 'PERSISTENCE_UNKNOWN'
       : persistenceAborted ? 'PERSISTENCE_FAILED'
+      : storedPageError ? storedPageError
       : errorDetail.isTimeout ? 'PROVIDER_TIMEOUT'
       : errorDetail.isNetworkError ? 'NETWORK_ERROR'
       : errorDetail.httpStatus === 503 ? 'PROVIDER_UNAVAILABLE'

@@ -1,5 +1,15 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { breakerDeferral, ppDurableDeferral, retryOutcome } from "./retryOutcome.ts";
+import { breakerDeferral, ppDurableDeferral, retryOutcome, samaiStoredBatchDeferral } from "./retryOutcome.ts";
+
+Deno.test('stored SAMAI pages defer the existing queue without spending provider retries',()=>{
+  const now=Date.parse('2026-01-01T12:00:00Z');
+  const payload={pending_upstream:true,code:'SAMAI_STORED_BATCH_PENDING',provider_used:'samai',
+    samai_batch_recovery:{run:'00000000-0000-4000-8000-000000000001',prepared_at:'2026-01-01T11:00:00Z',verified_pages:3,expected_pages:7}};
+  assertEquals(samaiStoredBatchDeferral(payload,now),{delaySeconds:60,code:'SAMAI_STORED_BATCH_PENDING'});
+  assertEquals(samaiStoredBatchDeferral({...payload,provider_used:'cpnu'},now),null);
+  assertEquals(samaiStoredBatchDeferral({...payload,samai_batch_recovery:{...payload.samai_batch_recovery,verified_pages:8}},now),null);
+  assertEquals(samaiStoredBatchDeferral(payload,now+5*3600_000),{terminal:true,code:'SAMAI_STORED_RECOVERY_STALLED'});
+});
 
 Deno.test("a denied shared permit is deferred; real upstream errors consume a retry", () => {
   const payload = { samai_estados_summary: { error: "PROVIDER_BREAKER_OPEN:2999-01-01T00:00:00Z" } };

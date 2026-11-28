@@ -41,6 +41,22 @@ export function breakerDeferral(payload: Record<string, unknown> | null): { dela
   return { code: signal.split(':', 1)[0], delaySeconds: Math.max(5, Math.min(1800, delaySeconds)) };
 }
 
+/** A stored SAMAI batch continuation is progress in an admitted ingestion,
+ * never another provider attempt. Keep the original preparation deadline. */
+export function samaiStoredBatchDeferral(payload:Record<string,unknown>|null,now=Date.now()):
+  {delaySeconds:number;code:string;terminal?:false}|{terminal:true;code:string}|null {
+  if(payload?.pending_upstream!==true || payload.code!=='SAMAI_STORED_BATCH_PENDING' || payload.provider_used!=='samai')return null;
+  const batch=payload.samai_batch_recovery as Record<string,unknown>|undefined;
+  if(!batch || typeof batch.run!=='string' || !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(batch.run)
+      || !Number.isInteger(batch.verified_pages) || !Number.isInteger(batch.expected_pages)
+      || Number(batch.verified_pages)<0 || Number(batch.verified_pages)>Number(batch.expected_pages)
+      || Number(batch.expected_pages)>50)return null;
+  const prepared=Date.parse(String(batch.prepared_at??''));
+  if(!Number.isFinite(prepared) || prepared>now+60_000)return null;
+  if(now-prepared>=6*3600_000)return{terminal:true,code:'SAMAI_STORED_RECOVERY_STALLED'};
+  return{delaySeconds:60,code:'SAMAI_STORED_BATCH_PENDING'};
+}
+
 export const PP_PENDING_WINDOW_MS = 24 * 3600_000;
 export const PP_FOLLOWUP_MAX_MS = 72 * 3600_000;
 const PP_OVERDUE_DELAY_S = 6 * 3600;

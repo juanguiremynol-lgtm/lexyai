@@ -5,7 +5,7 @@ import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { requirePrivilegedCaller } from "../_shared/privilegedCaller.ts";
 import { resolveRetryTargets, retrySlots } from "./slots.ts";
 import { dispatchRetry } from "../_shared/retryDispatch.ts";
-import { breakerDeferral, ppDurableDeferral, retryOutcome } from "../_shared/retryOutcome.ts";
+import { breakerDeferral, ppDurableDeferral, retryOutcome, samaiStoredBatchDeferral } from "../_shared/retryOutcome.ts";
 import { isExclusiveSamaiPublication, retryItemDisposition, samaiEnrollmentDecision } from "../_shared/retryEligibility.ts";
 
 Deno.serve(async req => {
@@ -109,6 +109,9 @@ Deno.serve(async req => {
           const ppDeferred = kind === "PUB_RETRY" ? ppDurableDeferral(payload) : null;
           if (ppDeferred?.terminal) { outcome = "EXHAUSTED"; code = ppDeferred.code; }
           else if (ppDeferred) { outcome = "DEFERRED"; code = ppDeferred.code; delaySeconds = ppDeferred.delaySeconds; }
+          const samaiDeferred=kind==='ACT_SCRAPE_RETRY'?samaiStoredBatchDeferral(payload):null;
+          if(samaiDeferred?.terminal){outcome='EXHAUSTED';code=samaiDeferred.code;}
+          else if(samaiDeferred){outcome='DEFERRED';code=samaiDeferred.code;delaySeconds=samaiDeferred.delaySeconds;}
           // Race with another caller: the function's atomic barrier refused it.
           if (payload?.status === "DAILY_LIMIT") {
             outcome = "DEFERRED"; code = String(payload.code ?? "DAILY_UPDATE_ALREADY_STARTED");

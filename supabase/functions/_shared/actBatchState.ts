@@ -151,6 +151,22 @@ export async function enrichPersistedAct(
   opts: { provider?: string | null; repair?: HistoricalRepairScope | null } = {},
   maxAttempts = 3,
 ): Promise<Record<string, any>> {
+  const native=incoming.raw_data as Record<string,unknown>|undefined;
+  if(opts.provider?.toLowerCase()==='samai' && native?.raw_inventory_ref) {
+    const {data:confirmed,error}=await client.rpc('confirm_samai_stored_act',{
+      _work_item_id:workItemId,_act_id:actId,_fingerprint:incoming._stored_fingerprint,
+      _description:`${incoming.actuacion}${incoming.anotacion?' - '+incoming.anotacion:''}`,
+      _act_date:incoming.fecha??incoming.fecha_actuacion,
+      _indice:extractActOrigin({indice:incoming.indice,anotacion:incoming.anotacion}).indice,
+      _source_act_id:native.source_act_id,_row_version:native.source_row_version,
+      _inventory_ref:native.raw_inventory_ref,_documentos:incoming.documentos??null,
+    });
+    if(error)throw new ActLoadError(`stored SAMAI confirmation failed: ${error.code??''} ${error.message??''}`,
+      String(error.code??'')!=='57014',error.code);
+    if(confirmed?.id===actId && confirmed.hash_fingerprint===incoming._stored_fingerprint)return confirmed;
+    // An exact identity/content/document-subset mismatch is not deduplication.
+    // Use the canonical merge below and retain every historical variant.
+  }
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const { data: row, error: readError } = await client.from('work_item_acts')
       .select(ACT_SELECT_COLUMNS).eq('work_item_id', workItemId).eq('id', actId)
