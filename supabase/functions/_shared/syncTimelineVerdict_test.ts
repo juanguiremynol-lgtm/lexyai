@@ -83,6 +83,16 @@ Deno.test("wrapper: named PP producer success is verified success", async () => 
   assertEquals([rows[0].status, rows[0].error_code, rows[0].provider], ["success", null, "publicaciones"]);
 });
 
+Deno.test("wrapper: preserves affirmative, false and absent persistence evidence for daily certification", async () => {
+  for (const flag of [true, false, undefined]) {
+    const { rows } = await run({ ok: true, provider_used: "publicaciones", ...completePP,
+      persistencia_completa: flag, commit_uncertain: true, persistence_uncertain: true });
+    assertEquals(rows[0].metadata.persistencia_completa, flag ?? null);
+    assertEquals(rows[0].metadata.commit_uncertain, true);
+    assertEquals(rows[0].metadata.persistence_uncertain, true);
+  }
+});
+
 Deno.test("wrapper: combined PP+SAMAI producer keeps both sources", async () => {
   const { rows } = await run({ ok: true, provider_used: "publicaciones+samai_estados", inserted_count: 0, skipped_count: 3, ...completePP });
   assertEquals(rows[0].status, "success");

@@ -80,7 +80,8 @@ function snapshot(): CertificationSnapshot {
 }
 function sourceReceipt(id: string, provider: string, extra = {}) {
   return { work_item_id: id, provider, providers: [provider], operation: "acts", status: "success", error_code: null,
-    source_complete: true, source_observed_at: "2026-01-07T13:10:00Z", finished_at: "2026-01-07T13:15:00Z", ...extra };
+    source_complete: true, persistencia_completa: true,
+    source_observed_at: "2026-01-07T13:10:00Z", finished_at: "2026-01-07T13:15:00Z", ...extra };
 }
 
 Deno.test("seven closed days keep missing manifests null and do not double count tutela", async () => {
@@ -119,6 +120,7 @@ Deno.test("old observation, partial source and duplicate or changed manifests ca
 Deno.test("recent PP window without daily plan and 20-hour SAMAI fixation cannot certify", async () => {
   const input = snapshot();
   const result = { ok: true, work_item_id: first, provider_used: "publicaciones", source_complete: true,
+    persistencia_completa: true,
     source_observed_at: "2026-01-07T13:00:00Z", attributed: true, errors: [],
     daily_plan_complete: false, native_daily_plan_complete: false };
   input.states.push({ run_date: identity.run_date, channel: "publicaciones", selected_count: 1,
@@ -128,6 +130,13 @@ Deno.test("recent PP window without daily plan and 20-hour SAMAI fixation cannot
   assertEquals([row.denominator, row.complete], [1, 0]);
   result.daily_plan_complete = true; result.native_daily_plan_complete = true;
   assertEquals((await buildVigilanceCertification(input)).rows.find((row) => row.run_date === identity.run_date && row.circuit === "publicaciones")?.complete, 1);
+  result.persistencia_completa = false;
+  assertEquals((await buildVigilanceCertification(input)).rows.find((row) => row.run_date === identity.run_date && row.circuit === "publicaciones")?.complete, 0);
+  result.persistencia_completa = true;
+  input.states[0].items[0].finished_at = "2026-01-08T14:00:00Z";
+  const late = (await buildVigilanceCertification(input)).rows.find((row) => row.run_date === identity.run_date && row.circuit === "publicaciones")!;
+  assertEquals([late.source_complete_pairs, late.persistence_complete_pairs, late.late_ingestion_pairs, late.complete], [1, 1, 1, 0]);
+  input.states[0].items[0].finished_at = "2026-01-07T14:00:00Z";
   input.states[0].selected_count = 2;
   assertEquals((await buildVigilanceCertification(input)).rows.find((row) => row.run_date === identity.run_date && row.circuit === "publicaciones")?.denominator, null);
   input.states[0].channel = "samai_estados";
@@ -183,4 +192,35 @@ Deno.test("manifest restriction preserves canonical pause and eligibility checks
   } };
   assertEquals((await selectEligibleWorkItems(db, org, { allowedIds: [first, second] })).map((item) => item.id), [first]);
   assertEquals(await selectEligibleWorkItems(db, org, { allowedIds: [] }), []);
+});
+
+Deno.test("historical source recovered later preserves source proof without daily ingestion achievement", async () => {
+  const input = snapshot();
+  input.today = "2026-11-29"; input.as_of = "2026-11-29T18:00:00Z";
+  const day = "2026-11-24";
+  input.ledgers.push({ run_date: day, manifest: await buildDailySourceManifest({ ...identity,
+    run_date: day, run_cutoff_time: `${day}T13:00:00Z` }, [items[0]], enrollments) });
+  const sourceObservedAt = `${day}T13:10:00Z`;
+  input.timelines.push(sourceReceipt(first, "cpnu", { source_observed_at: sourceObservedAt,
+    finished_at: "2026-11-28T13:15:00Z" }));
+  const report = await buildVigilanceCertification(input);
+  const row = report.rows.find((row) => row.run_date === day && row.circuit === "cpnu")!;
+  assertEquals([row.source_complete_pairs, row.persistence_complete_pairs, row.late_ingestion_pairs, row.complete, row.percent], [1, 1, 1, 0, 0]);
+  assertEquals(row.causes.LATE_INCORPORATION, 1);
+  assertEquals(input.timelines[0].source_observed_at, sourceObservedAt);
+  assertEquals(report.rows.find((row) => row.run_date === "2026-11-28" && row.circuit === "cpnu")?.complete, 0);
+});
+
+Deno.test("source success without affirmative persistence or with an uncertain commit cannot certify", async () => {
+  for (const persistence of [{ persistencia_completa: false }, { persistencia_completa: undefined },
+    { persistencia_completa: true, commit_uncertain: true }, { persistencia_completa: true, persistence_uncertain: true },
+    { persistencia_completa: true, persistence_summary: { errored: 1 } },
+    { persistencia_completa: true, persistence_summary: { unaccounted: null } }]) {
+    const input = snapshot();
+    input.ledgers.push({ run_date: identity.run_date, manifest: await buildDailySourceManifest(identity, [items[0]], enrollments) });
+    input.timelines.push(sourceReceipt(first, "cpnu", persistence));
+    const row = (await buildVigilanceCertification(input)).rows.find((row) => row.run_date === identity.run_date && row.circuit === "cpnu")!;
+    assertEquals([row.source_complete_pairs, row.persistence_complete_pairs, row.complete], [1, 0, 0]);
+    assertEquals(row.causes.PERSISTENCE_NOT_CERTIFIED, 1);
+  }
 });

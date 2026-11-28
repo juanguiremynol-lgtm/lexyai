@@ -44,6 +44,9 @@ WITH bounds AS (
   SELECT t.work_item_id,t.provider,t.providers,t.operation,t.status,t.error_code,t.finished_at,
     t.metadata->'source_observed_at' AS source_observed_at,
     t.metadata->'source_complete' AS source_complete,
+    t.metadata->'persistencia_completa' AS persistencia_completa,
+    t.metadata->'persistence_uncertain' AS persistence_uncertain,
+    t.metadata->'commit_uncertain' AS commit_uncertain,
     t.metadata->'persistence_summary' AS persistence_summary
   FROM public.work_item_sync_timeline t JOIN public.work_items w ON w.id=t.work_item_id CROSS JOIN bounds b
   WHERE w.organization_id=_organization_id AND (t.organization_id IS NULL OR t.organization_id=_organization_id)
@@ -59,6 +62,9 @@ WITH bounds AS (
       'finished_at',i.finished_at,'result',jsonb_build_object(
         'ok',i.result->'ok','work_item_id',i.result->'work_item_id','provider_used',i.result->'provider_used',
         'source_complete',i.result->'source_complete','source_observed_at',i.result->'source_observed_at',
+        'persistencia_completa',i.result->'persistencia_completa',
+        'persistence_uncertain',i.result->'persistence_uncertain','commit_uncertain',i.result->'commit_uncertain',
+        'persistence_summary',i.result->'persistence_summary',
         'partial',i.result->'partial','errors',i.result->'errors','error_code',i.result->'error_code',
         'attributed',i.result#>'{monitor_evidence,attributed}',
         'daily_plan_complete',i.result#>'{pp_window,daily_plan_complete}',

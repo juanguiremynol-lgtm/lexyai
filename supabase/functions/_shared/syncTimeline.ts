@@ -257,6 +257,9 @@ export function withSyncTimeline(
         pp_window: parsed?.pp_window ?? undefined,
         // Missing evidence is unknown, not an explicit incomplete verdict.
         source_complete: typeof parsed?.source_complete === "boolean" ? parsed.source_complete : null,
+        persistencia_completa: typeof parsed?.persistencia_completa === "boolean" ? parsed.persistencia_completa : null,
+        persistence_uncertain: parsed?.persistence_uncertain === true,
+        commit_uncertain: parsed?.commit_uncertain === true,
         source_query_attempted: typeof parsed?.source_query_attempted === "boolean" ? parsed.source_query_attempted : null,
         reused_completed_read: parsed?.reused_completed_read === true,
         stored_result_read: parsed?.stored_result_read ?? undefined,

@@ -76,7 +76,7 @@ def main():
                 ('00000000-0000-4000-8000-000000000022','00000000-0000-4000-8000-000000000002');
               INSERT INTO work_item_sync_timeline
               SELECT id,NULL,'cpnu',ARRAY['cpnu'],'acts','success',NULL,now()-interval '1 day',
-                '{"source_complete":true,"document_text":"must_not_project"}'::jsonb FROM work_items;
+                '{"source_complete":true,"persistencia_completa":false,"commit_uncertain":true,"document_text":"must_not_project"}'::jsonb FROM work_items;
               INSERT INTO estados_monitor_runs VALUES ('00000000-0000-4000-8000-000000000031',
                 (now() AT TIME ZONE 'America/Bogota')::date-1,'publicaciones',2);
               INSERT INTO estados_monitor_run_items
@@ -93,6 +93,8 @@ def main():
             c.execute("COMMIT")
             assert len(first['ledgers']) == 1 and first['ledgers'][0]['manifest'] == manifest
             assert len(first['timelines']) == 1 and len(first['states']) == 1
+            assert first['timelines'][0]['persistencia_completa'] is False
+            assert first['timelines'][0]['commit_uncertain'] is True
             assert first['states'][0]['global_snapshot_count'] == 2
             assert len(first['states'][0]['items']) == 1
             assert 'must_not_project' not in json.dumps(first), "document payload escaped compact projection"

@@ -9,6 +9,7 @@ export interface CertificationSnapshot {
 export interface CertificationRow {
   run_date: string; circuit: string; denominator: number | null; source_pairs: number | null;
   excluded_pairs: number;
+  source_complete_pairs: number; persistence_complete_pairs: number; late_ingestion_pairs: number;
   complete: number; complete_pairs: number; recorded_attempts: number; failed: number; pending: number;
   manifest_issue: string | null; cohort_hash: string | null; causes: Record<string, number>;
   percent: number | null;
@@ -24,6 +25,15 @@ function originalObservation(value: unknown, day: string, finished: unknown, asO
 }
 function code(value: unknown): string { return typeof value === "string" && /^[A-Z][A-Z0-9_]{0,99}$/.test(value) ? value : "EVIDENCE_INCOMPLETE"; }
 function countCause(row: CertificationRow, cause: unknown) { const key = code(cause); row.causes[key] = (row.causes[key] ?? 0) + 1; }
+function persistenceCertified(evidence: Row): boolean {
+  if (evidence.persistencia_completa !== true || evidence.persistence_uncertain === true || evidence.commit_uncertain === true) return false;
+  const summary = evidence.persistence_summary;
+  if (summary != null && (typeof summary !== "object" || Array.isArray(summary))) return false;
+  for (const field of ["errored", "error_count", "rejected", "unaccounted", "unaccounted_count"]) {
+    if (summary && field in summary && (typeof summary[field] !== "number" || summary[field] !== 0)) return false;
+  }
+  return true;
+}
 
 export async function buildVigilanceCertification(snapshot: CertificationSnapshot) {
   if (snapshot.version !== 1 || !/^\d{4}-\d{2}-\d{2}$/.test(snapshot.today)
@@ -52,6 +62,7 @@ export async function buildVigilanceCertification(snapshot: CertificationSnapsho
     for (const circuit of ["cpnu", "samai", "tutelas", "publicaciones", "samai_estados"]) {
       const row: CertificationRow = { run_date: day, circuit, denominator: null, source_pairs: null,
         excluded_pairs: 0,
+        source_complete_pairs: 0, persistence_complete_pairs: 0, late_ingestion_pairs: 0,
         complete: 0, complete_pairs: 0, recorded_attempts: 0, failed: 0, pending: 0,
         manifest_issue: null, cohort_hash: null, causes: {}, percent: null };
       if (circuit === "publicaciones" || circuit === "samai_estados") {
@@ -68,16 +79,23 @@ export async function buildVigilanceCertification(snapshot: CertificationSnapsho
         for (const item of items) {
           const result = item.result ?? {};
           const provider = String(result.provider_used ?? "").toLowerCase().split(/[+,/|]/).map((part) => part.trim());
-          const complete = item.status === "SUCCESS" && item.error_code == null && result.ok === true
+          const sourceComplete = item.status === "SUCCESS" && item.error_code == null && result.ok === true
             && result.work_item_id === item.work_item_id && result.source_complete === true
             && result.partial !== true && result.error_code == null && Array.isArray(result.errors) && !result.errors.length
             && result.attributed === true && provider.includes(circuit)
             && originalObservation(result.source_observed_at, day, item.finished_at, snapshot.as_of)
             && (circuit !== "samai_estados" || new Date(item.finished_at).getTime() - new Date(result.source_observed_at).getTime() <= 20 * 3600_000)
             && (circuit !== "publicaciones" || result.daily_plan_complete === true && result.native_daily_plan_complete === true);
+          const persisted = sourceComplete && persistenceCertified(result);
+          const late = persisted && bogotaDay(new Date(item.finished_at)) !== day;
+          const complete = persisted && !late;
+          row.source_complete_pairs += sourceComplete ? 1 : 0;
+          row.persistence_complete_pairs += persisted ? 1 : 0;
+          row.late_ingestion_pairs += late ? 1 : 0;
           row.recorded_attempts += item.attempts > 0 ? 1 : 0;
           if (complete) row.complete++;
-          else { row.failed += item.status === "FAILED" ? 1 : 0; row.pending += item.status !== "FAILED" ? 1 : 0; countCause(row, item.error_code); }
+          else { row.failed += item.status === "FAILED" ? 1 : 0; row.pending += item.status !== "FAILED" ? 1 : 0;
+            countCause(row, late ? "LATE_INCORPORATION" : sourceComplete && !persisted ? "PERSISTENCE_NOT_CERTIFIED" : item.error_code); }
         }
         row.complete_pairs = row.complete;
       } else {
@@ -97,13 +115,20 @@ export async function buildVigilanceCertification(snapshot: CertificationSnapsho
             for (const entry of entries.filter((member) => member.work_item_id === id)) {
               // A combined tutela result is not two independently certified
               // source observations. Require a specific one-source receipt.
-              const found = entry.enrollment === "enabled" && snapshot.timelines.some((timeline) =>
+              const evidence = entry.enrollment === "enabled" ? snapshot.timelines.filter((timeline) =>
                 timeline.work_item_id === id && ["success", "empty"].includes(timeline.status)
                 && timeline.error_code == null && timeline.source_complete === true
                 && (timeline.providers?.length === 1 ? timeline.providers[0] : timeline.provider) === entry.source
-                && originalObservation(timeline.source_observed_at, day, timeline.finished_at, snapshot.as_of));
+                && originalObservation(timeline.source_observed_at, day, timeline.finished_at, snapshot.as_of)) : [];
+              const persisted = evidence.filter(persistenceCertified);
+              const found = persisted.some((timeline) => bogotaDay(new Date(timeline.finished_at)) === day);
+              const late = !found && persisted.length > 0;
+              row.source_complete_pairs += evidence.length > 0 ? 1 : 0;
+              row.persistence_complete_pairs += persisted.length > 0 ? 1 : 0;
+              row.late_ingestion_pairs += late ? 1 : 0;
               if (found) row.complete_pairs++;
-              else { complete = false; countCause(row, entry.reason ?? "SOURCE_RECEIPT_NOT_CERTIFIED"); }
+              else { complete = false; countCause(row, entry.reason ?? (late ? "LATE_INCORPORATION"
+                : evidence.length > 0 ? "PERSISTENCE_NOT_CERTIFIED" : "SOURCE_RECEIPT_NOT_CERTIFIED")); }
             }
             if (complete) row.complete++;
             else {
