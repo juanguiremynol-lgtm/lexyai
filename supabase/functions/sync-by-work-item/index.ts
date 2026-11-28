@@ -1721,9 +1721,12 @@ Deno.serve(withSyncTimeline(async (req) => {
       const {data:active,error:activeError}=await supabase.from('cron_state').select('value')
         .eq('key',`samai_replay_active:${work_item_id}:${day}`).maybeSingle();
       if (activeError) return errorResponse('SAMAI_RECOVERY_STATE_UNAVAILABLE','No se pudo verificar la recuperación durable.',503,traceId);
-      if (active?.value?.finalization?.result) return jsonResponse({...active.value.finalization.result,cached:true});
       if (active?.value) {
         const run=String(active.value.run);
+        if(active.value.finalization?.result) {
+          // Replay still passes enrollment/eligibility and SQL identity guards.
+          samaiBatch={run,mode:'finalize',observed_day:day};
+        } else {
         const {data:parts,error:partsError}=await supabase.from('cron_state').select('key,state:value->>state')
           .like('key',samaiBatchPrefix(work_item_id,run)+'%');
         if (partsError || !Array.isArray(parts) || parts.length!==Number(active.value.pages)) {
@@ -1732,6 +1735,7 @@ Deno.serve(withSyncTimeline(async (req) => {
         const next=parts.filter(part=>part.state!=='done').map(part=>Number(part.key.split(':').at(-1)))
           .sort((a,b)=>a-b)[0];
         samaiBatch=Number.isInteger(next)?{run,mode:'apply',page:next}:{run,mode:'finalize',observed_day:day};
+        }
       } else {
         const admission=await admitDailyUpdate(supabase,work_item_id,'acts',req,traceId);
         if (!admission.admitted && !mayConsumeStoredSamai(admission,workItem.workflow_type)) {
@@ -1777,10 +1781,10 @@ Deno.serve(withSyncTimeline(async (req) => {
         const { data: existing, error } = await supabase.from('cron_state').select('value').eq('key', lockKey).maybeSingle();
         if (error) return errorResponse('DAILY_ADMISSION_UNAVAILABLE','No se pudo verificar la corrida existente.',409,traceId);
         if(existing?.value?.run===samaiBatch.run) {
-          if(existing.value.finalization?.result)return jsonResponse({...existing.value.finalization.result,cached:true});
           if(existing.value.organization!==workItem.organization_id || existing.value.radicado!==normalizeRadicado(workItem.radicado)) {
             return errorResponse('SAMAI_RECOVERY_IDENTITY_MISMATCH','La corrida existente no acredita esta identidad.',409,traceId);
           }
+          if(existing.value.finalization?.result)return jsonResponse({...existing.value.finalization.result,cached:true});
           return jsonResponse({ok:true,cached:true,run:samaiBatch.run,expected:existing.value.expected,pages:existing.value.pages,
             observed:existing.value.observed,snapshot_id:existing.value.snapshot_id,source_query_attempted:false});
         }
