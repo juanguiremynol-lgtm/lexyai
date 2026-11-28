@@ -83,12 +83,16 @@ class PpPlanReconciliation(unittest.TestCase):
                 old.index('CREATE TABLE public.source_coverage_weekly_baselines')])
         sql((ROOT / 'drizzle/migrations/0046_public_monitor_durable.sql').read_text())
         sql((ROOT / 'drizzle/migrations/0093_daily_update_admission.sql').read_text())
+        sql((ROOT / 'supabase/tests/fixtures/pp_daily_finish_baseline.sql').read_text())
         sql(BASELINE.read_text())
         baseline_hash = sql("SELECT md5(pg_get_functiondef('public.finish_public_monitor_item(uuid,uuid,uuid,boolean,boolean,text,jsonb)'::regprocedure))").stdout.strip()
         if baseline_hash != '7effcf920323c950190ffffc4857b068':
             raise AssertionError('The synthetic harness must install the exact observed baseline function')
         cls.original_monitor_acl = sql("SELECT proacl::text FROM pg_proc WHERE oid='public.finish_public_monitor_item(uuid,uuid,uuid,boolean,boolean,text,jsonb)'::regprocedure").stdout
         cls.original_finish = sql("SELECT pg_get_functiondef('public.finish_daily_update(date,uuid,text,uuid,text,text)'::regprocedure)").stdout
+        daily_hash = sql("SELECT md5(pg_get_functiondef('public.finish_daily_update(date,uuid,text,uuid,text,text)'::regprocedure))").stdout.strip()
+        if daily_hash != 'fa7790e0502736c0257ba0a1d0cbf191':
+            raise AssertionError('The canonical daily finisher must match the exact observed production body')
         sql(MIGRATION.read_text())
 
     def setUp(self):
@@ -438,6 +442,23 @@ class PpPlanReconciliation(unittest.TestCase):
         self.assertEqual(sql(f"SELECT proacl::text FROM pg_proc WHERE oid='{signature}'::regprocedure").stdout,
                          self.original_monitor_acl)
         self.assertEqual(sql('SELECT row_to_json(c)::text FROM daily_update_cycles c').stdout, cycle)
+
+    def test_installer_refuses_modified_installed_hook_and_daily_finisher(self):
+        signature = 'public.finish_public_monitor_item(uuid,uuid,uuid,boolean,boolean,text,jsonb)'
+        daily = 'public.finish_daily_update(date,uuid,text,uuid,text,text)'
+        before = sql(f"SELECT pg_get_functiondef('{signature}'::regprocedure)").stdout
+        changed = ('BEGIN;' + f'ALTER FUNCTION {signature} SET search_path TO public;' +
+                   MIGRATION.read_text() + 'COMMIT;')
+        proc = sql(changed, False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('PP_MONITOR_FINISH_INSTALLED_CHANGED', proc.stderr)
+        self.assertEqual(sql(f"SELECT pg_get_functiondef('{signature}'::regprocedure)").stdout, before)
+        changed = ('BEGIN;' + f'ALTER FUNCTION {daily} SET search_path TO pg_catalog,public;' +
+                   MIGRATION.read_text() + 'COMMIT;')
+        proc = sql(changed, False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('PP_DAILY_FINISH_BASELINE_CHANGED', proc.stderr)
+        self.assertEqual(sql(f"SELECT pg_get_functiondef('{daily}'::regprocedure)").stdout, self.original_finish)
 
 
 if __name__ == '__main__':
