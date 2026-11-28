@@ -19,10 +19,71 @@ PATCH = ROOT / "supabase/release/mcp_freshness_plan_install_20261128.sql"
 ROLLBACK = ROOT / "supabase/release/mcp_freshness_plan_rollback_20261128.sql"
 OBSERVATION_PATCH = ROOT / "supabase/release/mcp_freshness_source_observation_install_20261128.sql"
 OBSERVATION_ROLLBACK = ROOT / "supabase/release/mcp_freshness_source_observation_rollback_20261128.sql"
+FEED_PATCH = ROOT / "supabase/release/mcp_feed_freshness_alignment_install_20261128.sql"
+FEED_ROLLBACK = ROOT / "supabase/release/mcp_feed_freshness_alignment_rollback_20261128.sql"
+FEED_CASES = ROOT / "supabase/tests/mcp_feed_freshness_alignment_20261128.sql"
 SIGNATURE = "public.mcp_list_freshness_issues(uuid,integer,uuid)"
+FEED_SIGNATURE = "public._mcp_feed_freshness(uuid,uuid[])"
 READER = "mcp_plan_fixture_reader"
 WI = "00000000-0000-4000-8000-000000000001"
 HIDDEN = "00000000-0000-4000-8000-000000000002"
+
+
+def check_incremental_feed(c):
+    baseline_hash = "3346ab1372c56a8460dda7dca31bedd1"
+    target_hash = "a691ef49547c2166c43a3f9d2fe1882c"
+    rollback = FEED_ROLLBACK.read_text()
+    c.execute(rollback.split("$baseline$")[1].replace("~CR~", "\r"))
+    c.execute(f"REVOKE ALL ON FUNCTION {FEED_SIGNATURE} FROM PUBLIC")
+    c.execute(sql.SQL("GRANT EXECUTE ON FUNCTION " + FEED_SIGNATURE + " TO {}").format(sql.Identifier(READER)))
+
+    def feed_properties():
+        c.execute("""SELECT md5(pg_get_functiondef(p.oid)), p.prosecdef, p.proowner, p.proacl::text, p.proconfig
+                     FROM pg_proc p WHERE p.oid = %s::regprocedure""", (FEED_SIGNATURE,))
+        return c.fetchone()
+
+    baseline = feed_properties()
+    assert baseline[0] == baseline_hash and baseline[1] is False
+
+    c.execute("BEGIN")
+    try:
+        c.execute("""UPDATE work_item_sync_timeline SET status = 'success', error_code = NULL,
+                     metadata = '{"source_complete":true,"pp_window":{"daily_plan_complete":false}}'
+                     WHERE provider = 'publicaciones'""")
+        c.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(READER)))
+        c.execute("SET LOCAL fixture.auth = 'true'")
+        c.execute("""SELECT _mcp_feed_freshness(NULL,NULL), mcp_list_freshness_issues(NULL,50,NULL)""")
+        incremental, issues = c.fetchone()
+        assert next(check for check in incremental["items"][0]["sync_checks"]
+                    if check["provider"] == "publicaciones")["successful_check"] is True
+        assert next(check for check in issues["items"][0]["sync_checks"]
+                    if check["provider"] == "publicaciones")["successful_check"] is False
+    finally:
+        c.execute("ROLLBACK")
+
+    patch = FEED_PATCH.read_text()
+    c.execute(patch)
+    assert feed_properties() == (target_hash, *baseline[1:])
+    c.execute(FEED_CASES.read_text())
+    c.execute(patch)
+    assert feed_properties() == (target_hash, *baseline[1:])
+    c.execute(rollback)
+    c.execute(rollback)
+    assert feed_properties() == baseline
+
+    c.execute("""CREATE OR REPLACE FUNCTION public._mcp_feed_freshness(p_work_item_id uuid, p_page_items uuid[])
+                 RETURNS jsonb LANGUAGE sql STABLE SET search_path TO 'public' AS $$SELECT '{}'::jsonb$$""")
+    unknown = feed_properties()
+    for script in (patch, rollback):
+        try:
+            c.execute(script)
+        except psycopg2.Error as e:
+            assert "unknown incremental freshness definition" in str(e)
+            c.execute("ROLLBACK")
+        else:
+            raise AssertionError("unknown incremental freshness definition accepted")
+        assert feed_properties() == unknown
+    print("PASS: incremental verdict, counters and source clock agree with issue reader; RLS/ACL and exact replay/rollback preserved")
 
 
 def main():
@@ -47,7 +108,8 @@ def main():
             c.execute("""
               CREATE TABLE work_items(id uuid PRIMARY KEY, monitoring_enabled boolean, title text,
                 radicado text, deleted_at timestamptz, lifecycle_state text, organization_id uuid,
-                stage text, workflow_type text, fixture_owner text);
+                stage text, workflow_type text, fixture_owner text, last_synced_at timestamptz,
+                scrape_status text);
               CREATE TABLE work_item_sync_timeline(id uuid PRIMARY KEY, work_item_id uuid,
                 provider text, operation text, created_at timestamptz, started_at timestamptz,
                 finished_at timestamptz, status text, error_code text, metadata jsonb,
@@ -67,7 +129,11 @@ def main():
             c.execute(f"REVOKE ALL ON FUNCTION {SIGNATURE} FROM PUBLIC")
             c.execute(sql.SQL("GRANT EXECUTE ON FUNCTION " + SIGNATURE + " TO {}").format(sql.Identifier(READER)))
             c.execute(sql.SQL("GRANT SELECT ON work_items,work_item_sync_timeline,work_item_provider_enrollment TO {}").format(sql.Identifier(READER)))
-            c.execute("INSERT INTO work_items VALUES (%s,true,'fixture','00000000000000000000001',NULL,'ACTIVE',%s,NULL,'CGP',%s),(%s,true,'hidden','00000000000000000000002',NULL,'ACTIVE',%s,NULL,'CGP','hidden-owner')", (WI,WI,READER,HIDDEN,HIDDEN))
+            c.execute("""INSERT INTO work_items
+              (id, monitoring_enabled, title, radicado, deleted_at, lifecycle_state, organization_id, stage, workflow_type, fixture_owner)
+              VALUES (%s,true,'fixture','00000000000000000000001',NULL,'ACTIVE',%s,NULL,'CGP',%s),
+                     (%s,true,'hidden','00000000000000000000002',NULL,'ACTIVE',%s,NULL,'CGP','hidden-owner')""",
+              (WI,WI,READER,HIDDEN,HIDDEN))
             c.execute("INSERT INTO work_item_provider_enrollment VALUES (%s,%s,true,'publicaciones','PUBS'),(%s,%s,true,'cpnu','ACTS')", (WI,WI,WI,WI))
             c.execute("""INSERT INTO work_item_sync_timeline VALUES
               ('00000000-0000-4000-8000-000000000011',%s,'publicaciones','publicaciones',now(),now()-interval '3 minutes',now()-interval '1 minute','success',NULL,
@@ -146,6 +212,7 @@ def main():
                 if value=="2026-11-24T08:10:37Z": assert last.startswith("2026-11-24T08:10:37"),last
                 else: assert last is None,(value,last)
             c.execute(OBSERVATION_PATCH.read_text())
+            check_incremental_feed(c)
             c.execute(OBSERVATION_ROLLBACK.read_text())
             assert properties()==before_props
             c.execute("SELECT md5(pg_get_functiondef(%s::regprocedure))", (SIGNATURE,))

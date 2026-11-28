@@ -665,7 +665,7 @@ function publicationPageSummary(rows) {
 var get_work_item_default = defineTool2({
   name: "get_work_item",
   title: "Detalle de asunto",
-  description: "Fetches one legal matter with recent actuaciones and estados. Per-source verified_success requires a complete scope observed today in Bogot\xE1 and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
+  description: "Fetches one legal matter with recent actuaciones and estados. The latest actuaci\xF3n in the summary comes from the dated stored rows when available, with its origin and the matter's original summary shown separately. Per-source verified_success requires a complete scope observed today in Bogot\xE1 and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
   inputSchema: {
     id: z3.string().uuid().optional().describe("work_item UUID."),
     radicado: z3.string().trim().optional().describe(
@@ -705,7 +705,7 @@ var get_work_item_default = defineTool2({
       };
     });
     const [actsResult, estadosResult, deadlinesResult, hearingsResult] = await Promise.all([
-      sb.from("work_item_acts").select("id, act_date, act_type, description, despacho, source, detected_at").eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("act_date", { ascending: false }).limit(20),
+      sb.from("work_item_acts").select("id, act_date, act_type, description, despacho, source, detected_at").eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("act_date", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(20),
       sb.from("work_item_publicaciones").select(`id, fecha_fijacion, fecha_desfijacion, fecha_providencia, tipo_publicacion, title, annotation, despacho, source, pdf_available, detected_at, ${PUBLICATION_ASSOCIATION_SELECT}`).eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("fecha_fijacion", { ascending: false }).order("id", { ascending: false }).limit(20),
       sb.from("work_item_deadlines").select("id, deadline_type, label, trigger_date, deadline_date, business_days_count, status").eq("work_item_id", item.id).eq("status", "PENDING").order("deadline_date", { ascending: true }).limit(20),
       sb.from("work_item_hearings").select("id, custom_name, status, scheduled_at, modality, location").eq("work_item_id", item.id).order("scheduled_at", { ascending: true }).limit(10)
@@ -718,7 +718,12 @@ var get_work_item_default = defineTool2({
       if (psError) return errorResult(`No se pudo calcular el estado de la petici\xF3n: ${psError.message}`);
       peticion = ps;
     }
-    const acts = actsResult.data;
+    const acts = actsResult.data ?? [];
+    const latestStoredAct = acts.find((act) => act.act_date != null);
+    const lastActionOnMatter = {
+      fecha: item.last_action_date ?? null,
+      descripcion: item.last_action_description ?? null
+    };
     const estados = (estadosResult.data ?? []).map((r) => publicationAssociation(r, item.radicado));
     const deadlines = deadlinesResult.data;
     const hearings = hearingsResult.data;
@@ -734,8 +739,11 @@ var get_work_item_default = defineTool2({
       demandantes: item.demandantes ?? null,
       demandados: item.demandados ?? null,
       client_id: item.client_id ?? null,
-      ultima_actuacion: item.last_action_date ?? null,
-      ultima_actuacion_descripcion: item.last_action_description ?? null
+      ultima_actuacion: latestStoredAct ? latestStoredAct.act_date : lastActionOnMatter.fecha,
+      ultima_actuacion_descripcion: latestStoredAct ? latestStoredAct.description : lastActionOnMatter.descripcion,
+      ultima_actuacion_origen: latestStoredAct ? "ACTUACION_ALMACENADA" : lastActionOnMatter.fecha != null || lastActionOnMatter.descripcion != null ? "RESUMEN_FICHA" : null,
+      ultima_actuacion_id: latestStoredAct?.id ?? null,
+      ultima_actuacion_segun_ficha: lastActionOnMatter
     };
     const ITEM_FIELDS = [
       "id",
@@ -776,12 +784,12 @@ var get_work_item_default = defineTool2({
     }
     return textResult(
       `${resolved.note ? `${resolved.note}
-` : ""}Asunto ${item.radicado ?? item.id} \u2014 ${item.workflow_type} \u2014 ${item.authority_name ?? "despacho sin registrar"} \u2014 muestra acotada: ${acts?.length ?? 0} actuaciones, ${estados.length} registros de estados (historial, no acreditaci\xF3n), ${deadlines?.length ?? 0} t\xE9rminos activos.`,
+` : ""}Asunto ${item.radicado ?? item.id} \u2014 ${item.workflow_type} \u2014 ${item.authority_name ?? "despacho sin registrar"} \u2014 muestra acotada: ${acts.length} actuaciones, ${estados.length} registros de estados (historial, no acreditaci\xF3n), ${deadlines?.length ?? 0} t\xE9rminos activos.`,
       {
         resolucion: resolved.note ?? null,
         resumen,
         item: verbose ? item : slimItem,
-        recent_acts: acts ?? [],
+        recent_acts: acts,
         recent_estados: estados ?? [],
         resumen_publicaciones: publicationPageSummary(estados),
         cobertura_historica: {
@@ -4014,7 +4022,7 @@ import { z as z45 } from "npm:zod@^3.25.76";
 var list_updates_default = defineTool50({
   name: "list_updates",
   title: "Novedades incrementales (actuaciones, estados y ciclo de vida)",
-  description: "Read-only resumable feed of changes selected by row revision (updated_at), so corrections and archivals of older actuaciones/estados and new matters appear; detected_at is immutable and only for display. Kinds stay separate; court dates are distinct from detection/change times. next_cursor is an opaque server-stored token bound to the user, the AI connection and the work_item_id filter (expires after 30 days; an expired cursor returns CURSOR_EXPIRED with the reconcile_since to use \u2014 it is never silently reset). Each pass has a fixed upper watermark; when has_more=false the durable checkpoint advances to that watermark and the next pass re-reads 15 minutes before it: deduplicate by dedupe_key (kind:id:revision), never by id alone. Each event shows the row's CURRENT state (intermediate revisions between polls collapse); permanent purges emit no event; a transaction committing more than 15 minutes after it started may be missed, so periodically run reconcile_since. Without cursor: last 3 days. `freshness` is always present (portfolio or work item scope, 30-day window) from per-provider sync checks on visible matters: only status=success is a successful check (empty/error/skipped/rejected/pending_upstream/partial are not). An empty page never means providers were checked.",
+  description: "Read-only resumable feed of changes selected by row revision (updated_at), so corrections and archivals of older actuaciones/estados and new matters appear; detected_at is immutable and only for display. Kinds stay separate; court dates are distinct from detection/change times. next_cursor is an opaque server-stored token bound to the user, the AI connection and the work_item_id filter (expires after 30 days; an expired cursor returns CURSOR_EXPIRED with the reconcile_since to use \u2014 it is never silently reset). Each pass has a fixed upper watermark; when has_more=false the durable checkpoint advances to that watermark and the next pass re-reads 15 minutes before it: deduplicate by dedupe_key (kind:id:revision), never by id alone. Each event shows the row's CURRENT state (intermediate revisions between polls collapse); permanent purges emit no event; a transaction committing more than 15 minutes after it started may be missed, so periodically run reconcile_since. Without cursor: last 3 days. Freshness summarizes checks on visible matters over 30 days. A Publicaciones Procesales check qualifies only with a complete source and daily plan, including a certified empty result. Last success uses the original source observation. Use get_work_item for today's verified_success. An empty page never means providers were checked.",
   inputSchema: {
     cursor: z45.string().max(200).optional().describe("next_cursor de la llamada anterior (c1.<id>). Sin cursor: \xFAltimos 3 d\xEDas."),
     reconcile_since: z45.string().datetime().optional().describe("Relectura de filas actuales revisadas desde esta fecha ISO (m\xE1x. 400 d\xEDas), no historial ni instant\xE1nea completa; contin\xFAa con next_cursor. Ignora cursor."),
@@ -4141,7 +4149,7 @@ import { z as z48 } from "npm:zod@^3.25.76";
 var list_freshness_issues_default = defineTool53({
   name: "list_freshness_issues",
   title: "Asuntos con consultas fallidas o sin consulta reciente",
-  description: "Read-only RLS-scoped keyset page of identifiable matters with latest provider/operation failure or monitored matters without a recent check. Includes IDs, current attempts and per-provider last success. Pass next_after as after until has_more=false; position is not authorization. Current rows, 30-day checks and 90-day successes, no provider calls.",
+  description: "Read-only RLS-scoped keyset page of identifiable matters with latest provider/operation failure or monitored matters without a recent check. Publicaciones Procesales can qualify with a certified empty result when the source and daily plan are complete. Includes IDs, 30-day checks and 90-day last successes dated by source observation. Use get_work_item for today's verified_success. Pass next_after as after until has_more=false; position is not authorization. Makes no provider calls.",
   inputSchema: { after: z48.string().uuid().optional(), limit: z48.number().int().min(1).max(200).optional(), work_item_id: z48.string().uuid().optional() },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   handler: async ({ after, limit, work_item_id }, ctx) => {
@@ -4213,7 +4221,7 @@ var projectRef = "qvuukbqcvlnvmcvcruji";
 var mcp_default = defineMcp({
   name: "andromeda-mcp",
   title: "Andromeda Legal",
-  version: "0.8.5",
+  version: "0.8.6",
   instructions: [
     "Herramientas de Andromeda para abogados litigantes en Colombia. Todo el acceso est\xE1 restringido por RLS al usuario autenticado.",
     "Empieza por `get_user_context` para saber con qui\xE9n hablas y el tama\xF1o de su cartera.",
@@ -4244,7 +4252,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-5"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-6"
   }),
   tools: [
     get_user_context_default,

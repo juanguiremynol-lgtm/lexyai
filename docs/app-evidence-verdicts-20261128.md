@@ -8,8 +8,10 @@ Base: `6dd1463ef70552ada27a5146cb58360cddb76659`. This change contains no case i
 - Its cheap precheck previously coerced PostgREST's resolved `{error,count:null}` to zero and could return a false successful no-op. Only two successful, explicit zero counts can skip evaluation.
 - The synchronization wrapper previously sealed PP's daily channel as DONE after a complete recent-window response even when the required daily plan was partial or unknown. The recorder and fenced daily completion now use the same PP-aware verdict: `PP_DAILY_WINDOW_UNVERIFIED` or `PP_DAILY_PLAN_UNVERIFIED`, preserving window evidence, counts, source observation and source-query status.
 - PP's sanitized native `plan_diario.motivo_parcial` is propagated as `pp_window.daily_plan_reason`; arbitrary text and URLs are rejected.
-- The detail banner, timeline and MCP matter reader previously treated a complete recent PP window as daily success. They now retain the scoped result while requiring a complete daily plan. The generated MCP artifact was regenerated through the project SDK, with public marker `mcp-rev-0-8-4`; it was not edited manually.
+- The detail banner, timeline and MCP matter reader previously treated a complete recent PP window as daily success. They now retain the scoped result while requiring a complete daily plan. The integrated candidate was MCP 0.8.5. The audit follow-up uses marker `mcp-rev-0-8-6` and regenerates the artifact through the project SDK.
+- The incremental MCP feed now uses the issues reader's PP completeness criteria for row status, counts and history. Both show qualified checks across their historical window. The detail's `verified_success` additionally checks current source observation. The original observation remains independent of submission and completion times.
 - PP display dates now label fixation, ruling and portal publication separately. A ruling or detection date cannot fill an unknown fixation. Canonical NULL values cannot be revived from older raw metadata. This is a presentation change and does not rewrite judicial records.
+- The MCP matter summary uses the newest dated active actuación in the stored list and shows the ficha's summary separately. The ficha remains the fallback for matters without a dated actuación.
 
 ## Validation
 
@@ -27,16 +29,15 @@ npm run build
 
 The wrapper regression exercises actual timeline insertion and token-fenced `finish_daily_update` calls with a mocked HTTP database. Complete empty windows with partial/missing plans remain PARTIAL; a complete plan reaches DONE; a claimed complete plan cannot override an incomplete source window. Original observation times remain unchanged. GET-only follow-ups cannot seal a guessed admission.
 
-## Selective release
+## Coordinated release
 
-No deployment or production data repair is performed by this patch. There are no migrations.
-
-1. Publish `sync-publicaciones-by-work-item` with its shared module dependencies.
-2. Publish `sync-by-work-item` if deploying the updated shared timeline wrapper with the related batch repair; its SAMAI verdict is unchanged by this PP-only rule.
-3. Publish `scheduled-alert-evaluator` with `evaluate.ts` and `payloads.ts`.
-4. Publish regenerated `mcp`, then verify its unauthenticated resource metadata reports `mcp-rev-0-8-4` before claiming deployment.
-5. Publish the frontend build through its existing supported channel.
+1. Verify installed SQL against the release prerequisites. The SAMAI reader and its three database dependencies are listed in [Stored SAMAI ingestion](samai-stored-pages-finalization.md). Run the guarded [feed freshness install](../supabase/release/mcp_feed_freshness_alignment_install_20261128.sql) and verify the immutable source-manifest migration before publishing their consumers. Preserve migrations already installed with the expected definitions.
+2. Publish `sync-by-work-item`, `process-retry-queue`, `sync-publicaciones-by-work-item` and `scheduled-alert-evaluator` from the accepted commit, including their changed shared modules. Record an effective revision or an artifact hash for each function.
+3. Publish `gcp-lifecycle-broadcaster` and `reconcile-upstream-lifecycle` after checking the lifecycle SQL prerequisites. Publish `scheduled-daily-sync` and `scheduled-daily-digest` after checking the source-manifest prerequisites.
+4. Publish regenerated `mcp`. Verify its public resource marker reports `mcp-rev-0-8-6`, then check the three authenticated freshness surfaces on the same evidence.
+5. Publish the matching frontend build. Record the deployed asset revision and verify the portal publication date and separately unknown fixation on Estado 154 in the authenticated work-item UI.
+6. Use stored SAMAI inventories first. Reconcile native identities, document evidence and eventual persistence, preserving the original Bogotá observation. Then observe ordinary PP continuation from a complete source plan through application incorporation. Use frozen daily denominators for the seven-day acceptance described in [Seven comparable closed days](seven-day-certification-design-20261128.md).
 
 Keep current authentication, secrets, cron schedules and database ACLs. Coordinate with any concurrent `sync-by-work-item` work. The earlier SUCCESS/DONE database rows are not rewritten by this patch; reconcile them only through verified source evidence and the canonical recovery flow.
 
-Rollback is the prior deployed function/asset revisions. If reverting source, revert this patch and regenerate the MCP artifact through the SDK. Neither release nor rollback requires deleting or re-keying records. Frontend compilation and source tests do not prove production deployment, signed-in rendering or historical reconciliation.
+Rollback uses the prior compatible function and asset revisions and the guarded [feed freshness rollback](../supabase/release/mcp_feed_freshness_alignment_rollback_20261128.sql). Preserve already frozen daily manifests when reverting the scheduler. If reverting MCP source, regenerate the artifact through the SDK. The deploy and rollback preserve judicial data and record identities. Frontend compilation and source tests do not prove production deployment, signed-in rendering or historical reconciliation.

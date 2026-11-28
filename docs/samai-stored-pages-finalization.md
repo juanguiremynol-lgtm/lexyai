@@ -6,12 +6,16 @@ schedule, source credential or AI call. Fixtures contain synthetic identities.
 ## Deployment order
 
 1. Publish the read API implementing `samai-stored-act-pages/v1`.
-2. Apply only `20261128183000_samai_stored_recovery_finalize.sql` and
-   `20261128183100_samai_stored_existing_confirmation.sql` after schema review.
-   Both RPCs are service-role-only; existing RLS and provider controls remain.
+2. Verify the installed definitions and grants for
+   `20261128183000_samai_stored_recovery_finalize.sql`,
+   `20261128183100_samai_stored_existing_confirmation.sql` and
+   `20261128183200_samai_stored_document_projection.sql`. Apply a missing
+   dependency only after schema review. The RPCs are service-role-only.
 3. Publish `sync-by-work-item` and `process-retry-queue` with their changed
    shared modules. Include the `syncTimeline` guard that skips a response only
    when both `stored_recovery_finalized` and `timeline_recorded` are true.
+   Record each effective deployment revision or artifact hash with its commit.
+   Existing health labels alone cannot identify the new consumer.
 4. Verify the stored reader first, then a bounded existing ingestion. Do not
    start a judicial source query for acceptance of this release.
 

@@ -21,7 +21,7 @@ import { civilDate } from "@/lib/civil-date";
 import { PRINTED_DATE_SELECT } from "@/lib/printed-date-evidence";
 import { PrintedDateNotes } from "./PrintedDateNotes";
 import { publicationTitleDateNotice } from "@/lib/publication-title-date";
-import { ppPublicationDates } from "@/lib/pp-publication-dates";
+import { ppPublicationDates, ppPublicationOrderDate } from "@/lib/pp-publication-dates";
 import { useState } from "react";
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -67,6 +67,8 @@ interface LocalPub {
   source: string | null;
   fecha_fijacion: string | null;
   fecha_providencia: string | null;
+  published_at: string | null;
+  date_source: string | null;
   detected_at: string | null;
   pdf_url: string | null;
   pdf_storage_path?: string | null;
@@ -74,12 +76,8 @@ interface LocalPub {
   tipo_publicacion: string | null;
 }
 
-function mapLocalPubToAct(p: LocalPub): WorkItemAct {
+function mapLocalPubToAct(p: LocalPub, fecha: string | null): WorkItemAct {
   const raw = (p.raw_data || {}) as Record<string, unknown>;
-  // Order publications by explicit fixation/publication roles. A ruling date
-  // stays separately labelled and never substitutes for an unknown fixation.
-  const dates = ppPublicationDates(p);
-  const fecha = dates.fijacion ?? dates.publicacion;
 
   return {
     id: `local-pub-${p.id}`,
@@ -131,7 +129,7 @@ export function PublicacionesPpTab({ workItem }: Props) {
       const { data: pubs, error } = await supabase
         .from("work_item_publicaciones")
         .select(
-          `id, title, source, tipo_publicacion, fecha_fijacion, fecha_providencia, detected_at, pdf_url, pdf_storage_path, raw_data, ${PRINTED_DATE_SELECT}`,
+          `id, title, source, tipo_publicacion, fecha_fijacion, fecha_providencia, published_at, date_source, detected_at, pdf_url, pdf_storage_path, raw_data, ${PRINTED_DATE_SELECT}`,
         )
         .eq("work_item_id", workItem.id)
         .eq("source", "publicaciones")
@@ -168,24 +166,28 @@ export function PublicacionesPpTab({ workItem }: Props) {
 
   const isLoading = apiLoading || localLoading;
 
-  // Keep the provider's freshest fields. A title/date match alone cannot
-  // authorize attaching a local copy to an API header.
+  // A matching title and date may deduplicate display rows. Document evidence
+  // belongs to the selected row.
   const acts = useMemo<WorkItemAct[]>(() => {
-    const merged: WorkItemAct[] = [];
-    const seen = new Set<string>();
+    const byTitleDate = new Map<string, { act: WorkItemAct; publicationDate: string | null; local: boolean }>();
     for (const a of apiActs ?? []) {
-      const k = mergeKey(a.description, a.act_date);
-      if (seen.has(k)) continue;
-      seen.add(k);
-      merged.push(a);
+      const dates = ppPublicationDates({ raw_data: a.raw_data });
+      const date = ppPublicationOrderDate(dates) ?? a.act_date;
+      const key = mergeKey(a.description, a.act_date ?? date);
+      if (!byTitleDate.has(key)) {
+        byTitleDate.set(key, { act: { ...a, act_date: date }, publicationDate: dates.publicacion, local: false });
+      }
     }
     for (const p of localPubs ?? []) {
-      const mapped = mapLocalPubToAct(p);
-      const k = mergeKey(mapped.description, mapped.act_date);
-      if (seen.has(k)) continue;
-      seen.add(k);
-      merged.push(mapped);
+      const dates = ppPublicationDates(p);
+      const mapped = mapLocalPubToAct(p, ppPublicationOrderDate(dates));
+      const key = mergeKey(mapped.description, dates.fijacion ?? dates.publicacion);
+      const existing = byTitleDate.get(key);
+      if (!existing || (!existing.local && !existing.publicationDate && dates.publicacion)) {
+        byTitleDate.set(key, { act: mapped, publicationDate: dates.publicacion, local: true });
+      }
     }
+    const merged = [...byTitleDate.values()].map(entry => entry.act);
     merged.sort((a, b) => {
       const ad = a.act_date || "";
       const bd = b.act_date || "";

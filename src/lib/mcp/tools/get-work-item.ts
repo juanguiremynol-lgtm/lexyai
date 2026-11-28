@@ -9,7 +9,7 @@ export default defineTool({
   name: "get_work_item",
   title: "Detalle de asunto",
   description:
-    "Fetches one legal matter with recent actuaciones and estados. Per-source verified_success requires a complete scope observed today in Bogotá and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
+    "Fetches one legal matter with recent actuaciones and estados. The latest actuación in the summary comes from the dated stored rows when available, with its origin and the matter's original summary shown separately. Per-source verified_success requires a complete scope observed today in Bogotá and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
   inputSchema: {
     id: z.string().uuid().optional().describe("work_item UUID."),
     radicado: z
@@ -56,7 +56,8 @@ export default defineTool({
         .select("id, act_date, act_type, description, despacho, source, detected_at")
         .eq("work_item_id", item.id)
         .or("is_archived.is.null,is_archived.eq.false")
-        .order("act_date", { ascending: false })
+        .order("act_date", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false })
         .limit(20),
       sb.from("work_item_publicaciones")
         .select(`id, fecha_fijacion, fecha_desfijacion, fecha_providencia, tipo_publicacion, title, annotation, despacho, source, pdf_available, detected_at, ${PUBLICATION_ASSOCIATION_SELECT}`)
@@ -86,7 +87,12 @@ export default defineTool({
       if (psError) return errorResult(`No se pudo calcular el estado de la petición: ${psError.message}`);
       peticion = ps;
     }
-    const acts = actsResult.data;
+    const acts = actsResult.data ?? [];
+    const latestStoredAct = acts.find((act) => act.act_date != null);
+    const lastActionOnMatter = {
+      fecha: item.last_action_date ?? null,
+      descripcion: item.last_action_description ?? null,
+    };
     const estados = (estadosResult.data ?? []).map((r) => publicationAssociation(r, item.radicado));
     const deadlines = deadlinesResult.data;
     const hearings = hearingsResult.data;
@@ -103,8 +109,13 @@ export default defineTool({
       demandantes: item.demandantes ?? null,
       demandados: item.demandados ?? null,
       client_id: item.client_id ?? null,
-      ultima_actuacion: item.last_action_date ?? null,
-      ultima_actuacion_descripcion: item.last_action_description ?? null,
+      ultima_actuacion: latestStoredAct ? latestStoredAct.act_date : lastActionOnMatter.fecha,
+      ultima_actuacion_descripcion: latestStoredAct ? latestStoredAct.description : lastActionOnMatter.descripcion,
+      ultima_actuacion_origen: latestStoredAct
+        ? "ACTUACION_ALMACENADA"
+        : (lastActionOnMatter.fecha != null || lastActionOnMatter.descripcion != null ? "RESUMEN_FICHA" : null),
+      ultima_actuacion_id: latestStoredAct?.id ?? null,
+      ultima_actuacion_segun_ficha: lastActionOnMatter,
     };
 
     // Procedural-relevant projection: keeps the AI context window focused.
@@ -125,12 +136,12 @@ export default defineTool({
     }
 
     return textResult(
-      `${resolved.note ? `${resolved.note}\n` : ""}Asunto ${item.radicado ?? item.id} — ${item.workflow_type} — ${item.authority_name ?? "despacho sin registrar"} — muestra acotada: ${acts?.length ?? 0} actuaciones, ${estados.length} registros de estados (historial, no acreditación), ${deadlines?.length ?? 0} términos activos.`,
+      `${resolved.note ? `${resolved.note}\n` : ""}Asunto ${item.radicado ?? item.id} — ${item.workflow_type} — ${item.authority_name ?? "despacho sin registrar"} — muestra acotada: ${acts.length} actuaciones, ${estados.length} registros de estados (historial, no acreditación), ${deadlines?.length ?? 0} términos activos.`,
       {
         resolucion: resolved.note ?? null,
         resumen,
         item: verbose ? item : slimItem,
-        recent_acts: acts ?? [],
+        recent_acts: acts,
         recent_estados: estados ?? [],
         resumen_publicaciones: publicationPageSummary(estados),
         cobertura_historica: {
