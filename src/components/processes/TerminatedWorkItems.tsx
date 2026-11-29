@@ -34,6 +34,20 @@ export function TerminatedWorkItems() {
       return data ?? [];
     },
   });
+  // Matters closed or archived before tombstone-based termination still live in work_items.
+  const closed = useQuery({
+    queryKey: ["terminated-work-items", "closed", user?.id],
+    enabled: Boolean(user?.id),
+    queryFn: async () => {
+      const { data, error } = await supabase.from("work_items")
+        .select("id,radicado,title,workflow_type,lifecycle_state,updated_at")
+        .eq("owner_id", user!.id).is("deleted_at", null)
+        .in("lifecycle_state", ["CLOSED", "ARCHIVED"])
+        .order("updated_at", { ascending: false }).limit(200);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
   const rows = records.data?.slice(0, PAGE_SIZE) ?? [];
 
   return (
@@ -65,6 +79,32 @@ export function TerminatedWorkItems() {
             </Table>
           </div>
         )}
+      <section className="space-y-2">
+        <h2 className="text-lg font-semibold">Asuntos cerrados o archivados</h2>
+        {closed.isLoading ? <p role="status">Cargando asuntos cerrados…</p>
+          : closed.isError ? <p role="alert">No se pudieron cargar los asuntos cerrados.</p>
+          : (closed.data?.length ?? 0) === 0 ? <p className="text-muted-foreground">No hay asuntos cerrados ni archivados.</p>
+          : (
+            <div className="overflow-x-auto rounded-md border">
+              <Table>
+                <TableHeader><TableRow>
+                  <TableHead>Asunto</TableHead>
+                  <TableHead>Radicado</TableHead>
+                  <TableHead>Tipo</TableHead>
+                  <TableHead>Estado</TableHead>
+                </TableRow></TableHeader>
+                <TableBody>{closed.data!.map(row => (
+                  <TableRow key={row.id}>
+                    <TableCell><Link className="underline" to={`/app/work-items/${row.id}`}>{row.title || (row.radicado ? "Expediente judicial" : "Asunto sin título")}</Link></TableCell>
+                    <TableCell className="font-mono">{row.radicado || "—"}</TableCell>
+                    <TableCell>{row.workflow_type ? <WorkflowTypeBadge workflowType={row.workflow_type as WorkflowType} /> : "—"}</TableCell>
+                    <TableCell>{row.lifecycle_state === "ARCHIVED" ? "Archivado" : "Cerrado"}</TableCell>
+                  </TableRow>
+                ))}</TableBody>
+              </Table>
+            </div>
+          )}
+      </section>
       {(page > 0 || (records.data?.length ?? 0) > PAGE_SIZE) && (
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" disabled={page === 0 || records.isFetching} onClick={() => setPage(page - 1)}>Anterior</Button>
