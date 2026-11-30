@@ -82,7 +82,7 @@ export function ppArchivePacket(raw: any, expectedRadicado: string | null | unde
     const doc = raw.documentos_pdf.find((item: any) => item?.tipo === kind);
     const sha = doc?.hash_documento;
     const key = `${expectedRadicado}/${directory}/${sha}.pdf`;
-    const proxy = PROXY + btoa(key).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+    const proxy = PROXY + btoa(key).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     return SHA256.test(sha ?? '') && gcs === `${BUCKET}/${key}` && doc?.pdf_url === proxy &&
       doc?.fecha === day && doc.copia_derivada === true && doc.url_original === originalURL &&
       orderedPages(doc.paginas_fuente, length) && doc.paginas_fuente.length === pages.length &&
