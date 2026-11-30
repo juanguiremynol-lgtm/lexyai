@@ -1659,9 +1659,11 @@ function extractPublicacionesFromResponse(
 
 // ============= MAIN HANDLER =============
 
+const PP_SYNC_REVISION = 'archive-case-documents-20261130';
+
 Deno.serve(withSyncTimeline(async (req) => {
   if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-PP-Revision': 'native-daily-run-20261121' } });
+    return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-PP-Revision': PP_SYNC_REVISION } });
   }
 
   // Health check short-circuit
@@ -1670,7 +1672,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     let maybeBody: any = null;
     try { maybeBody = await cloned.json(); } catch (_e) { /* not JSON */ }
     if (maybeBody?.health_check) {
-      return new Response(JSON.stringify({ status: 'OK', function: 'sync-publicaciones-by-work-item', revision: '20261113-pp-official-replay-3' }), {
+      return new Response(JSON.stringify({ status: 'OK', function: 'sync-publicaciones-by-work-item', revision: PP_SYNC_REVISION }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
