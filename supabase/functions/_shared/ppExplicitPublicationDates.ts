@@ -5,6 +5,7 @@ import {
 import { officialPortalRecoveryHash, publicPpDocumentCorrespondence } from './estadoAttachmentRecovery.ts';
 import { verifyDeclaredCasePages } from './publisherResolution.ts';
 import { hasUnaccreditedAssociationFlag } from './ppDateRoles.ts';
+import { isPPArchivePacket, ppArchivePacket } from './ppArchivePacket.ts';
 
 export { attributedPPRowAutoDate } from './ppDateRoles.ts';
 
@@ -16,6 +17,7 @@ export function ppExplicitPublicationDates(unit: ProviderPubUnit, ctx: Canonical
 
 /** Binding to the first 21 digits alone cannot prove the source instance. */
 export function ppPublicationAttributionConflict(unit: ProviderPubUnit, requested: string | null): boolean {
+  if (isPPArchivePacket(unit.raw_data)) return !ppArchivePacket(unit.raw_data, requested);
   const attribution = unit.raw_data?.documento_atribucion as Record<string, unknown> | undefined;
   if (!attribution) return false;
   if (hasUnaccreditedAssociationFlag(attribution.asociacion_no_acreditada)) return true;
@@ -31,11 +33,16 @@ export function conflictingPPNativeRows(row: CanonicalPubRow, candidates: Array<
 }>): string[] {
   const article = pubArticleIdFromRow(row);
   if (!article) return [];
+  const archive = ppArchivePacket((row.raw_data as ProviderPubUnit)?.raw_data, row.source_radicado);
   return candidates.filter(candidate =>
     pubArticleIdFromRow(candidate) === article &&
     candidate.tipo_publicacion === row.tipo_publicacion &&
     candidate.hash_fingerprint !== row.hash_fingerprint
-  ).map(candidate => candidate.id);
+  ).filter(candidate => {
+    if (!archive) return true;
+    const previous = ppArchivePacket((candidate.raw_data as ProviderPubUnit)?.raw_data, row.source_radicado);
+    return !previous || previous.identity === archive.identity;
+  }).map(candidate => candidate.id);
 }
 
 export function hasExplicitPPDates(unit: ProviderPubUnit): boolean {

@@ -25,7 +25,7 @@
 import { admitDailyUpdate, dailyDuplicateBody, rememberAdmission } from '../_shared/dailyUpdateGate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { publicSnapshotIncomplete, publicSnapshotCompleted } from "../_shared/publicSnapshotFreshness.ts";
-import { durableVerdict, matchingCompletedHistory, completedDailyReference, partialDailyReference, dailyPublicRunFromHistory, mayReadPartialHistory, matchingPartialHistory, terminalDurableRun } from "../_shared/ppDurableContract.ts";
+import { durableVerdict, matchingCompletedHistory, completedDailyReference, partialDailyReference, dailyPublicRunFromHistory, mayReadPartialHistory, matchingPartialHistory, terminalDurableRun, storedArchivePartial } from "../_shared/ppDurableContract.ts";
 import { PP_FOLLOWUP_MAX_MS } from "../_shared/retryOutcome.ts";
 /** Poll budget per admitted run (hourly drains over the 72h window). */
 const PP_MAX_POLLS_PER_RUN = 96;
@@ -1355,7 +1355,7 @@ export async function readStoredDailyPublicaciones(
   radicado: string, baseUrl: string, apiKey: string, day: string | undefined, closedRunId?: string | null,
 ): Promise<FetchResultV3> {
   const stored = await fetchPublicaciones(radicado, baseUrl, apiKey, { allow: false });
-  if (stored.nativeDailyRunId || certifiedStoredPPHistory(stored, radicado, day)) return stored;
+  if (stored.nativeDailyRunId || stored.persistedPartial || certifiedStoredPPHistory(stored, radicado, day)) return stored;
 
   const history = stored.historicoRead?.body as { plan_diario?: { publica?: unknown } } | undefined;
   const daily = completedDailyReference({ radicado, consulta_diaria: history?.plan_diario?.publica }, radicado);
@@ -1442,14 +1442,30 @@ async function fetchPublicacionesInner(
       console.log(`[sync-pub] Success from ${url}: total_actuaciones=${data.total_actuaciones_encontradas}, totalResultados=${data.totalResultados}`);
       const extracted = extractPublicacionesFromResponse(data, latencyMs);
       const dailyRunId = dailyPublicRunFromHistory(data, radicado);
+      const archive = storedArchivePartial(data, radicado);
+      const recoveredArchive = (): FetchResultV3 | null => archive ? {
+        ...extractPublicacionesFromResponse(archive.body, latencyMs),
+        readIncomplete: true,
+        error: 'PP_PERSISTED_POSITIVES_WITH_INCOMPLETE_COVERAGE',
+        persistedPartial: { backendRunId: archive.runId, accepted: archive.accepted,
+          rejected: archive.rejected, sourceObservedAt: archive.sourceObservedAt },
+        historicoRead: capture.read!,
+      } : null;
       if (dailyRunId) {
         rescrapeGate?.onDecision?.({ triggered: false, reason: 'read_native_daily_plan', backendRunId: dailyRunId });
         if (matchingCompletedHistory(dailyRunId, data, radicado) && data.persistencia_completa === true) {
           return { ...extracted, durableCompleted: true, nativeDailyRunId: dailyRunId };
         }
         const fromPlan = await followAdmittedRun(radicado, cleanBaseUrl, apiKey, dailyRunId);
+        if (archive && archive.runId !== dailyRunId &&
+            terminalDurableRun(fromPlan.runStatusRead?.body, radicado, dailyRunId) &&
+            !fromPlan.publicaciones.length) {
+          return { ...recoveredArchive()!, runStatusRead: fromPlan.runStatusRead, nativeDailyRunId: dailyRunId };
+        }
         return { ...fromPlan, nativeDailyRunId: dailyRunId };
       }
+      const recovered = recoveredArchive();
+      if (recovered) return recovered;
       if (extracted.publicaciones.length > 0 || extracted.resultCode === 'SUCCESS') {
         return extracted;
       }

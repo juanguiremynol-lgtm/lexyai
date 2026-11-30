@@ -1,6 +1,7 @@
 import type { DailyAdmission } from './dailyUpdateGate.ts';
 import { matchingCompletedHistory } from './ppDurableContract.ts';
 import { parseDate, plausibleCivilDate } from './canonicalPublicacionMapper.ts';
+import { isPPArchivePacket, ppArchivePacket } from './ppArchivePacket.ts';
 
 type PublicWindow = { desde: string; hasta: string };
 
@@ -14,7 +15,9 @@ export function scopeStoredPPWindow(history: Record<string, unknown>, window: Pu
   const inWindow = (date: string | null) => date != null && date >= window.desde && date <= window.hasta;
   if (Array.isArray(rows)) {
     const selected = history.run_status === 'SUCCESS_EMPTY' ? [] : rows.filter(row => {
-      const date = civilDay(row?.estado?.fecha_publicacion_portal || row?.estado?.fecha_publicacion);
+      const date = isPPArchivePacket(row)
+        ? ppArchivePacket(row, typeof history.radicado === 'string' ? history.radicado : null)?.printed ?? null
+        : civilDay(row?.estado?.fecha_publicacion_portal || row?.estado?.fecha_publicacion);
       if (date == null) undated++;
       return inWindow(date);
     });

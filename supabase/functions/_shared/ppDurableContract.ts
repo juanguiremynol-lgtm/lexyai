@@ -1,4 +1,5 @@
 import { hasUnaccreditedAssociationFlag, parseDate, plausibleCivilDate } from './ppDateRoles.ts';
+import { isPPArchivePacket, ppArchivePacket } from './ppArchivePacket.ts';
 
 /** Semantics of the PP durable admission/status contract. Never infer success
  * from HTTP 202 or from a returned identifier alone. */
@@ -112,8 +113,18 @@ export function matchingPartialHistory(data: unknown, radicado: string, runId: s
       b.ventana_solicitada?.hasta !== daily.hasta || Date.parse(b.intento_observado_en) !== daily.observed)) return null;
   const rows = Array.isArray(b.actuaciones) ? b.actuaciones : Array.isArray(b.publicaciones) ? b.publicaciones : null;
   if (!rows) return null;
+  const window = b.ventana_solicitada;
   const rejected: number[] = [];
   const accepted = rows.filter((row: any, i: number) => {
+    if (isPPArchivePacket(row)) {
+      const packet = ppArchivePacket(row, radicado);
+      // A verified printed day scopes a positive document observation only.
+      if (packet && plausibleCivilDate(window?.desde) === window?.desde &&
+          plausibleCivilDate(window?.hasta) === window?.hasta &&
+          packet.printed >= window.desde && packet.printed <= window.hasta) return true;
+      rejected.push(i);
+      return false;
+    }
     const a = row?.documento_atribucion;
     const pages = a?.paginas_fuente ?? a?.paquete?.paginas_caso ?? row?.paquete?.paginas_caso;
     const validPages = (v: unknown): boolean => Array.isArray(v) && v.length > 0 &&
@@ -131,7 +142,9 @@ export function matchingPartialHistory(data: unknown, radicado: string, runId: s
     if (!ok) rejected.push(i);
     return ok;
   });
-  return { body: { ...b, actuaciones: accepted, ...(Array.isArray(b.publicaciones) ? { publicaciones: accepted } : {}) },
+  const body: Record<string, unknown> = { ...b, actuaciones: accepted,
+    ...(Array.isArray(b.publicaciones) ? { publicaciones: accepted } : {}) };
+  return { body,
     accepted: accepted.length, rejected, sourceObservedAt: String(b.intento_observado_en) };
 }
 
@@ -142,4 +155,23 @@ export function terminalDurableRun(data: unknown, radicado: string, runId: strin
   const b=data as Record<string, unknown>;
   return b.backend_run_id===runId && b.radicado===radicado && b.consulta_completa===false &&
     (b.estado==='PARCIAL' || b.estado==='FALLIDA');
+}
+
+/** A separately admitted and completed attempt can recover documents without
+ * certifying the main daily plan. Only the validated archive packets are read. */
+export function storedArchivePartial(history: unknown, radicado: string) {
+  if (!history || typeof history !== 'object') return null;
+  const body = history as Record<string, any>;
+  const attempt = body.ultimo_trabajo;
+  const runId = attempt?.backend_run_id;
+  if (typeof runId !== 'string' || attempt?.estado !== 'PARCIAL' || attempt?.persistencia_completa !== true ||
+      !mayReadPartialHistory(attempt, radicado, runId) || body.backend_run_id !== runId ||
+      body.intento_observado_en !== attempt.intento_observado_en ||
+      body.ventana_solicitada?.desde !== attempt.checkpoint?.desde ||
+      body.ventana_solicitada?.hasta !== attempt.checkpoint?.hasta) return null;
+  const rows = Array.isArray(body.actuaciones) ? body.actuaciones : body.publicaciones;
+  if (!Array.isArray(rows)) return null;
+  const onlyArchive = rows.filter(isPPArchivePacket);
+  const partial = matchingPartialHistory({ ...body, actuaciones: onlyArchive, publicaciones: onlyArchive }, radicado, runId);
+  return partial?.accepted ? { ...partial, runId, attempt } : null;
 }

@@ -41,6 +41,7 @@ import { canonicalPubFingerprint, resolvePartyHint, samaiPublicationDocumentKey 
 import { normalizeSourceKey, normalizeSourceList } from "./canonicalSource.ts";
 import { resolveProviderLinkage } from "./recursoStreams.ts";
 import { SPANISH_MONTHS, parseDate, plausibleCivilDate, resolvePPDateRoles } from "./ppDateRoles.ts";
+import { ppArchivePacket } from "./ppArchivePacket.ts";
 
 // ───────────────────────── date / string helpers ─────────────────────────
 
@@ -211,6 +212,7 @@ function buildEstadoUnit(raw: any): ProviderPubUnit | null {
 
   const estadoNumero = firstNonEmptyString(estadoObj?.numero) || null;
   const estadoArticleId = firstNonEmptyString(estadoObj?.article_id) || null;
+  const archive = ppArchivePacket(raw, raw?.documento_atribucion?.radicado);
 
   // IW1 — a planilla ANNOUNCED without a PDF is still a fijación. The provider
   // asserting "publicado en el estado No.NNN del DD-MM-AAAA" is the juridical
@@ -251,7 +253,9 @@ function buildEstadoUnit(raw: any): ProviderPubUnit | null {
     fecha_auto_raw: autoDateRaw,
     clasificacion: {
       categoria: "Estado Electrónico",
-      descripcion: estadoObj?.titulo_original || raw?.descripcion || estadoTitle || "Estado Electrónico",
+      descripcion: archive
+        ? `La planilla impresa indica el estado ${archive.number} del ${archive.printed.split('-').reverse().join('/')}. El artículo del portal indica ${archive.portalNumber} y ${archive.portalDate.split('-').reverse().join('/')}.`
+        : estadoObj?.titulo_original || raw?.descripcion || estadoTitle || "Estado Electrónico",
       es_descargable: !!estadoPdfUrl,
     },
     parte: raw?.parte ?? null,

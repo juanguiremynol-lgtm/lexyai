@@ -1,4 +1,5 @@
 import { locateCaseInPackagePages, verifyDeclaredCasePages } from './publisherResolution.ts';
+import { isPPArchivePacket, ppArchivePacket } from './ppArchivePacket.ts';
 export interface EstadoQueueRow {
   id: string;
   publicacion_id: string;
@@ -54,6 +55,13 @@ export function publicPpDocumentCorrespondence(pub: EstadoPublication, url: stri
   const sourceGcs = `https://storage.googleapis.com/andromeda-pp-documentos-2026/${path}`;
   let layer: any = pub.raw_data;
   for (let depth = 0; depth < 4 && layer && typeof layer === 'object'; depth++, layer = layer.raw_data) {
+    if (isPPArchivePacket(layer)) {
+      const packet = ppArchivePacket(layer, pub.source_radicado);
+      const doc = packet?.documents.find(document => document.proxy === url && document.key === path);
+      if (url !== pub.pdf_url || !packet || !doc || doc.gcs !== sourceGcs) return null;
+      return { method:'pp_case_archive_copy', case_radicado:pub.source_radicado!, article_id:packet.article,
+        document_kind:doc.kind, source_gcs_url:sourceGcs, source_path:path, document_url:url, expected_sha256:doc.sha };
+    }
     const article = String(layer.estado?.article_id || layer.article_id || '');
     if (!/^\d+$/.test(article) || !Array.isArray(layer.documentos_pdf)) continue;
     const attribution = layer.documento_atribucion;

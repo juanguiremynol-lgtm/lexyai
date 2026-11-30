@@ -1,5 +1,6 @@
 import type { NormalizedPublicacion } from './providerAdapters/types.ts';
 import type { ProviderPubUnit } from './canonicalPublicacionMapper.ts';
+import { isPPArchivePacket, ppArchivePacket } from './ppArchivePacket.ts';
 
 /** Preserve every provider row up to the canonical mapper and RPC. Date and
  * the first characters of a title are not evidence that two publications
@@ -35,9 +36,14 @@ export function samaiEstadosToProviderUnits(publicaciones: NormalizedPublicacion
 /** One preferred URL per announced document, retaining every document. Scalar
  * pdf/gcs/origin URLs are aliases for the primary document, not extra annexes. */
 export function publicationDownloadUrls(pub: Pick<ProviderPubUnit, 'pdf_url' | 'raw_data'>): string[] {
+  const raw = pub.raw_data ?? {};
+  if (isPPArchivePacket(raw)) {
+    const archive = ppArchivePacket(raw, (raw.documento_atribucion as { radicado?: string })?.radicado);
+    const doc = archive?.documents.find(document => document.proxy === pub.pdf_url);
+    return doc ? [doc.proxy] : [];
+  }
   const urls = new Set<string>();
   if (typeof pub.pdf_url === 'string' && pub.pdf_url.startsWith('https://')) urls.add(pub.pdf_url);
-  const raw = pub.raw_data ?? {};
   for (const field of ['documentos', 'anexos_documentos', 'documentos_pdf', 'attachments']) {
     const docs = raw[field];
     if (!Array.isArray(docs)) continue;
