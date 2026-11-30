@@ -1,4 +1,4 @@
-import { hasUnaccreditedAssociationFlag } from './ppDateRoles.ts';
+import { hasUnaccreditedAssociationFlag, parseDate, plausibleCivilDate } from './ppDateRoles.ts';
 
 /** Semantics of the PP durable admission/status contract. Never infer success
  * from HTTP 202 or from a returned identifier alone. */
@@ -57,20 +57,36 @@ export function dailyPublicRunFromHistory(history: unknown, radicado: string, no
   return run.backend_run_id;
 }
 
-/** An implicit historical caller may consume a separately certified daily
- * window. This never completes or erases the historical caller's own range. */
-export function completedDailyReference(data: unknown, radicado: string, now = Date.now()): Record<string, unknown> | null {
+function currentDailyReference(data: unknown, radicado: string, now: number) {
   if (!data || typeof data !== 'object') return null;
   const parent = data as Record<string, any>;
   const daily = parent.consulta_diaria;
-  if (parent.radicado !== radicado || !daily || typeof daily !== 'object' ||
-      daily.radicado !== radicado || daily.tipo_cobertura !== 'RECIENTE' ||
-      daily.alcance_efectivo_acreditado !== true) return null;
+  if (parent.radicado !== radicado || daily?.radicado !== radicado || daily.tipo_cobertura !== 'RECIENTE' ||
+      typeof daily.backend_run_id !== 'string' || !UUID.test(daily.backend_run_id) ||
+      daily.backend_run_id === parent.backend_run_id) return null;
   const day = new Date(now - 5 * 3600_000).toISOString().slice(0, 10);
   const floor = new Date(Date.parse(day + 'T00:00:00Z') - 14 * 86400_000).toISOString().slice(0, 10);
-  if (daily.checkpoint?.hasta !== day || typeof daily.checkpoint?.desde !== 'string' || daily.checkpoint.desde > floor ||
-      durableVerdict(200, daily, daily.backend_run_id).kind !== 'complete') return null;
-  return daily;
+  const from = daily.checkpoint?.desde;
+  return daily.checkpoint?.hasta === day && typeof from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(from) &&
+    plausibleCivilDate(from) === from && from <= floor ? daily : null;
+}
+
+/** An implicit historical caller may consume a separately certified daily
+ * window. This never completes or erases the historical caller's own range. */
+export function completedDailyReference(data: unknown, radicado: string, now = Date.now()): Record<string, unknown> | null {
+  const daily = currentDailyReference(data, radicado, now);
+  return daily?.alcance_efectivo_acreditado === true && durableVerdict(200, daily, daily.backend_run_id).kind === 'complete'
+    ? daily : null;
+}
+
+type PartialDailyRead = { backend_run_id: string; desde: string; hasta: string; observed: number };
+
+export function partialDailyReference(data: unknown, radicado: string, now = Date.now()): PartialDailyRead | null {
+  const daily = currentDailyReference(data, radicado, now);
+  if (!daily || daily.persistencia_completa !== true || !mayReadPartialHistory(daily, radicado, daily.backend_run_id)) return null;
+  const observed = Date.parse(daily.intento_observado_en);
+  if (new Date(observed - 5 * 3600_000).toISOString().slice(0, 10) !== daily.checkpoint.hasta) return null;
+  return { backend_run_id: daily.backend_run_id, desde: daily.checkpoint.desde, hasta: daily.checkpoint.hasta, observed };
 }
 
 /** Partial source coverage may still deliver already persisted positive rows.
@@ -87,11 +103,13 @@ export function mayReadPartialHistory(data: unknown, radicado: string, runId: st
 /** Identity and persistence are mandatory even when no completeness is claimed.
  * Return the accepted native rows plus explicit rejected indices; the original
  * reader body stays in the trace. Historical rows retain their own dates. */
-export function matchingPartialHistory(data: unknown, radicado: string, runId: string) {
+export function matchingPartialHistory(data: unknown, radicado: string, runId: string, daily: PartialDailyRead | null = null) {
   if (!data || typeof data !== 'object') return null;
   const b = data as Record<string, any>;
   if (b.backend_run_id !== runId || b.radicado !== radicado || b.consulta_completa !== false ||
       b.persistencia_completa !== true || !Number.isFinite(Date.parse(String(b.intento_observado_en ?? '')))) return null;
+  if (daily && (b.tipo_cobertura !== 'RECIENTE' || b.ventana_solicitada?.desde !== daily.desde ||
+      b.ventana_solicitada?.hasta !== daily.hasta || Date.parse(b.intento_observado_en) !== daily.observed)) return null;
   const rows = Array.isArray(b.actuaciones) ? b.actuaciones : Array.isArray(b.publicaciones) ? b.publicaciones : null;
   if (!rows) return null;
   const rejected: number[] = [];
@@ -104,7 +122,12 @@ export function matchingPartialHistory(data: unknown, radicado: string, runId: s
     // An attribution warning is never accepted for normal persistence.
     const exactRad = !hasUnaccreditedAssociationFlag(a?.asociacion_no_acreditada) && a?.radicado === radicado && (!a?.paquete?.radicado || a.paquete.radicado === radicado);
     const nativeArticle = /^\d+$/.test(String(row?.estado?.article_id ?? ''));
-    const ok = exactRad && nativeArticle && validPages(pages);
+    const date = row?.estado?.fecha_publicacion_portal || row?.estado?.fecha_publicacion;
+    const portalDay = daily && typeof date === 'string' ? plausibleCivilDate(parseDate(date)) : null;
+    const inWindow = !daily || (portalDay !== null && portalDay >= daily.desde && portalDay <= daily.hasta);
+    const ok = exactRad && nativeArticle && validPages(pages) && inWindow &&
+      (!row?.paquete?.radicado || row.paquete.radicado === radicado) &&
+      !hasUnaccreditedAssociationFlag(row?.asociacion_no_acreditada);
     if (!ok) rejected.push(i);
     return ok;
   });

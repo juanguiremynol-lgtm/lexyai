@@ -3,7 +3,7 @@ import { certifiedStoredPPHistory } from '../_shared/storedPublicationRead.ts';
 
 const originalServe = Deno.serve;
 (Deno as unknown as {serve: unknown}).serve = () => ({ finished: Promise.resolve() });
-const { tryProcesarFallback, fetchPublicaciones, readStoredDailyPublicaciones } = await import('./index.ts');
+const { tryProcesarFallback, fetchPublicaciones, readStoredDailyPublicaciones, followAdmittedRun } = await import('./index.ts');
 (Deno as unknown as {serve: unknown}).serve = originalServe;
 
 const id = '21e9c43b-f2fd-4bb3-9247-01169937cad8';
@@ -179,4 +179,80 @@ Deno.test('a closed legacy ticket remains readable when the provider has no nati
     check(calls.length === 2 && calls[1].endsWith(`/runs/${id}`), 'the old run could not be recovered');
     check(!certifiedStoredPPHistory(stored, radicado, day), 'the old partial run certified coverage');
   });
+});
+
+
+Deno.test('admission and scheduled polling consume the same child of a partial historical run', async () => {
+  const radicado = '05001400300120250154400';
+  const base = 'https://pp.invalid';
+  const childId = 'efe9829c-030b-43b0-be66-38b420d2490e';
+  const observed = new Date();
+  const day = new Date(+observed - 5 * 3600_000).toISOString().slice(0, 10);
+  const desde = new Date(Date.parse(day) - 14 * 86400_000).toISOString().slice(0, 10);
+  const checkpoint = { desde, hasta: day };
+  const positive = { descripcion: 'Providencia', estado: { article_id: '123', fecha_publicacion: day },
+    documento_atribucion: { radicado, paginas_fuente: [1] } };
+  const child = { backend_run_id: childId, radicado, tipo_cobertura: 'RECIENTE',
+    checkpoint, persistencia_completa: true, intento_observado_en: observed.toISOString(),
+    eventos_detectados: 1, estado: 'PARCIAL', consulta_completa: false };
+  const outer = { backend_run_id: id, radicado, estado: 'PARCIAL', consulta_completa: false,
+    motivo_parcial: 'EXTRACCION_DOCUMENTO_NO_VERIFICADA', eventos_detectados: 0 };
+  for (const complete of [true, false]) {
+    const daily = complete ? { ...child, estado: 'COMPLETA', consulta_completa: true, alcance_efectivo_acreditado: true } : child;
+    const status = { ...outer, consulta_diaria: daily };
+    const actuaciones = complete ? [positive] : [positive, { ...positive, estado: { article_id: '456', fecha_publicacion: '2020-01-01' } },
+      { ...positive, paquete: { radicado: '05001400300120250154401' } }];
+    const history = { ...daily, ventana_solicitada: checkpoint,
+      run_status: complete ? 'SUCCESS_WITH_DATA' : 'LECTURA_PARCIAL', actuaciones };
+    for (const immediate of [true, false]) {
+      const calls: string[] = [];
+      await withMock(async (input, init) => {
+        const url = String(input);
+        calls.push((init?.method ?? 'GET') + ' ' + url);
+        if (url === base + '/procesar-radicado') return response({ backend_run_id: id, estado: 'ADMITIDA', consulta_completa: false }, 202);
+        if (url === base + '/runs/' + id) return response(status);
+        if (url === base + '/historico/' + radicado + '?backend_run_id=' + childId) return response(history);
+        throw new Error('Unexpected provider request ' + url);
+      }, async () => {
+        const result = immediate
+          ? await tryProcesarFallback(base, radicado, headers)
+          : await followAdmittedRun(radicado, base, 'test', id);
+        check(result?.ok && result.publicaciones.length === 1, 'one attributable row must survive');
+        check(result?.durableCompleted === complete, 'wrong completeness');
+        check((result?.historicoRead?.body as any)?.backend_run_id === childId && result?.runStatusRead?.run_id === id,
+          'status and source receipt identities lost');
+        if (!complete) check(result?.readIncomplete && result.persistedPartial?.backendRunId === childId && result.persistedPartial.accepted === 1 &&
+          JSON.stringify(result.persistedPartial.rejected) === '[1,2]', 'out-of-scope rows accepted');
+        const expected = [...(immediate ? ['POST ' + base + '/procesar-radicado'] : []),
+          'GET ' + base + '/runs/' + id, 'GET ' + base + '/historico/' + radicado + '?backend_run_id=' + childId];
+        check(JSON.stringify(calls) === JSON.stringify(expected), 'wrong request count or identity');
+      });
+    }
+  }
+
+  for (const status of [
+    { ...outer, backend_run_id: childId, consulta_diaria: child },
+    { ...outer, consulta_diaria: { ...child, backend_run_id: id } },
+    { ...outer, radicado: '05001400300120250154401', consulta_diaria: child },
+    { ...outer, consulta_diaria: { ...child, eventos_detectados: 0 } },
+    { ...outer, consulta_diaria: { ...child, checkpoint: { desde, hasta: desde } } },
+    { ...outer, consulta_diaria: { ...child, persistencia_completa: false } },
+  ]) {
+    const calls: string[] = [];
+    await withMock(async input => { calls.push(String(input)); return response(status); }, async () => {
+      const r = await followAdmittedRun(radicado, base, 'test', id);
+      check(!r.ok && calls.length === 1 && !r.publicaciones.length, 'unbound child permitted history read');
+    });
+  }
+  for (const history of [
+    { ...child, ventana_solicitada: { desde: day, hasta: day }, actuaciones: [positive] },
+    { ...child, ventana_solicitada: checkpoint, intento_observado_en: '2000-01-01T12:00:00Z', actuaciones: [positive] },
+    { ...child, ventana_solicitada: checkpoint, actuaciones: [], estados_sin_documento: [{ fecha: day }] },
+  ]) {
+    await withMock(async input => response(String(input).includes('/runs/') ? { ...outer, consulta_diaria: child } : history), async () => {
+      const r = await followAdmittedRun(radicado, base, 'test', id);
+      check(!r.durableCompleted && !r.persistedPartial && !r.publicaciones.length && r.resultCode !== 'PROVIDER_NO_DOCUMENT',
+        'an unrelated or empty partial receipt produced evidence');
+    });
+  }
 });

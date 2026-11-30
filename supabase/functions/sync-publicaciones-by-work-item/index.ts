@@ -25,7 +25,7 @@
 import { admitDailyUpdate, dailyDuplicateBody, rememberAdmission } from '../_shared/dailyUpdateGate.ts';
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { publicSnapshotIncomplete, publicSnapshotCompleted } from "../_shared/publicSnapshotFreshness.ts";
-import { durableVerdict, matchingCompletedHistory, completedDailyReference, dailyPublicRunFromHistory, mayReadPartialHistory, matchingPartialHistory, terminalDurableRun } from "../_shared/ppDurableContract.ts";
+import { durableVerdict, matchingCompletedHistory, completedDailyReference, partialDailyReference, dailyPublicRunFromHistory, mayReadPartialHistory, matchingPartialHistory, terminalDurableRun } from "../_shared/ppDurableContract.ts";
 import { PP_FOLLOWUP_MAX_MS } from "../_shared/retryOutcome.ts";
 /** Poll budget per admitted run (hourly drains over the 72h window). */
 const PP_MAX_POLLS_PER_RUN = 96;
@@ -231,7 +231,7 @@ type FetchResultV3 = {
   readIncomplete?: boolean;
   durableCompleted?: boolean;
   nativeDailyRunId?: string;
-  persistedPartial?: { accepted: number; rejected: number[]; sourceObservedAt: string };
+  persistedPartial?: { backendRunId: string; accepted: number; rejected: number[]; sourceObservedAt: string };
   /** JN4 — present whenever /procesar-radicado was reached, empty ack included. */
   procesarAck?: ProcesarAck;
   /** KJ3 — the literal /historico read of THIS pass, always captured. */
@@ -1071,50 +1071,18 @@ export async function tryProcesarFallback(
     }
 
     if (procesarResponse.status === 202) {
-      let verdict = durableVerdict(202, procesarData);
-      const pending = (reason: string): FetchResultV3 => ({
-        ok: true, publicaciones: [], error: reason, latencyMs: Date.now() - startTime,
-        httpStatus: 202, found: false, resultCode: 'NO_DATA', readIncomplete: true, procesarAck,
-      });
-      const failed = (reason: string): FetchResultV3 => ({
-        ok: false, publicaciones: [], error: reason, latencyMs: Date.now() - startTime,
-        httpStatus: 202, found: false, resultCode: 'ERROR', procesarAck,
-      });
-      if (verdict.kind === 'error') return failed(verdict.reason);
-      const admittedRun = verdict.runId;
-      // One short, bounded status read; no sleeps or background work after the
-      // Edge response. Later PUB_RETRY invocations read /historico, which also
-      // carries the backend run ID and completion certificate.
-      if (verdict.kind === 'pending') {
-        const status = await fetchWithTimeoutAndRetry(`${baseUrl}/runs/${admittedRun}`, headers, 5000, 1);
-        if (!status.ok || !status.response) {
-          if (status.httpStatus && status.httpStatus >= 400 && status.httpStatus < 500)
-            return failed(`PP_RUN_STATUS_HTTP ${status.httpStatus}`);
-          return pending(`PP_RUN_STATUS_PENDING: ${status.error ?? 'unavailable'}`);
-        }
-        let data: unknown;
-        try { data = await status.response.json(); }
-        catch { return failed('PP_RUN_STATUS_INVALID_JSON'); }
-        verdict = durableVerdict(status.httpStatus ?? 200, data, admittedRun);
+      const admission = durableVerdict(202, procesarData);
+      const runId = admission.runId;
+      const wrongCase = procesarData?.radicado != null && procesarData.radicado !== radicado;
+      if (!runId || wrongCase || (admission.kind === 'error' && !terminalDurableRun(procesarData, radicado, runId))) {
+        return { ok: false, publicaciones: [], found: false, resultCode: 'ERROR',
+          error: admission.kind === 'error' ? admission.reason : 'PP_RUN_ID_INVALID_OR_MISMATCH',
+          latencyMs: Date.now() - startTime, httpStatus: 202, procesarAck };
       }
-      if (verdict.kind === 'error') return failed(verdict.reason);
-      if (verdict.kind === 'pending') return pending(verdict.reason);
-      // A finished job is not enough: the matching persisted reader result is
-      // what the application must actually ingest before claiming completion.
-      const url = `${baseUrl}/historico/${radicado}?backend_run_id=${admittedRun}`;
-      const history = await fetchWithTimeoutAndRetry(url, headers, 5000, 1);
-      if (!history.ok || !history.response) return pending(`PP_HISTORY_PENDING: ${history.error ?? 'unavailable'}`);
-      let historyData: unknown;
-      try { historyData = await history.response.json(); }
-      catch { return pending('PP_HISTORY_INVALID_JSON'); }
-      if (!matchingCompletedHistory(admittedRun, historyData, radicado) || !publicSnapshotCompleted(historyData))
-        return pending('PP_HISTORY_NOT_CERTIFIED_OR_RUN_MISMATCH');
-      const extractedHistory = extractPublicacionesFromResponse(historyData, Date.now() - startTime);
-      const historyRead: HistoricoRead = { endpoint: 'GET /historico/{radicado}', url, radicado,
-        http_status: history.httpStatus ?? 200, latency_ms: Date.now() - startTime,
-        body: historyData, body_bytes: JSON.stringify(historyData).length,
-        payload_count: extractedHistory.publicaciones.length, parse_error: null, transport_error: null };
-      return { ...extractedHistory, httpStatus: 202, durableCompleted: true, historicoRead: historyRead, procesarAck };
+      // Poll exactly once. The immediate and scheduled callers consume the same
+      // observation; the admission receipt remains separate from the stored read.
+      const result = await followAdmittedRun(radicado, baseUrl, headers, runId);
+      return { ...result, latencyMs: Date.now() - startTime, httpStatus: 202, procesarAck };
     }
 
     const extracted = extractPublicacionesFromResponse(procesarData, Date.now() - startTime);
@@ -1265,10 +1233,12 @@ export type HistoricoRead = {
  * POSTs a new extraction — the stored run is the only work being tracked.
  */
 export async function followAdmittedRun(
-  radicado: string, baseUrl: string, apiKey: string, runId: string,
+  radicado: string, baseUrl: string, credentials: string | Record<string, string>, runId: string,
 ): Promise<FetchResultV3> {
   const startTime = Date.now();
-  const headers = { 'x-api-key': apiKey, 'Content-Type': 'application/json' };
+  const headers = typeof credentials === 'string'
+    ? { 'x-api-key': credentials, 'Content-Type': 'application/json' }
+    : credentials;
   const polledAt = new Date().toISOString();
   const status = await fetchWithTimeoutAndRetry(`${baseUrl}/runs/${runId}`, headers, 5000, 1);
   let body: unknown = null;
@@ -1286,10 +1256,21 @@ export async function followAdmittedRun(
     return pending(`PP_RUN_STATUS_PENDING: ${status.error ?? 'unavailable'}`);
   }
   if (body === null) return failed('PP_RUN_STATUS_INVALID_JSON');
-  const daily = completedDailyReference(body, radicado);
-  const readRunId = daily ? String(daily.backend_run_id) : runId;
-  const verdict = durableVerdict(status.httpStatus ?? 200, daily ?? body, readRunId);
-  const partial = !daily && mayReadPartialHistory(body, radicado, runId);
+  const parent = body as Record<string, unknown>;
+  if (parent.backend_run_id !== runId || (parent.radicado != null && parent.radicado !== radicado)) {
+    return failed('PP_RUN_ID_INVALID_OR_MISMATCH');
+  }
+  const parentVerdict = durableVerdict(status.httpStatus ?? 200, parent, runId);
+  if (parentVerdict.kind === 'error' && !(parent.estado === 'PARCIAL' && terminalDurableRun(parent, radicado, runId))) {
+    return failed(parentVerdict.reason);
+  }
+  const daily = completedDailyReference(parent, radicado);
+  const parentPartial = mayReadPartialHistory(parent, radicado, runId);
+  const partialDaily = !daily && !parentPartial && parent.estado === 'PARCIAL'
+    ? partialDailyReference(parent, radicado) : null;
+  const readRunId = String(daily?.backend_run_id ?? partialDaily?.backend_run_id ?? runId);
+  const verdict = daily ? durableVerdict(200, daily, readRunId) : parentVerdict;
+  const partial = !daily && (parentPartial || !!partialDaily);
   if (!partial && verdict.kind === 'error') return failed(verdict.reason);
   if (!partial && verdict.kind === 'pending') return pending(verdict.reason);
   const url = `${baseUrl}/historico/${radicado}?backend_run_id=${readRunId}`;
@@ -1297,7 +1278,8 @@ export async function followAdmittedRun(
   if (!history.ok || !history.response) return pending(`PP_HISTORY_PENDING: ${history.error ?? 'unavailable'}`);
   let historyData: unknown;
   try { historyData = await history.response.json(); } catch { return pending('PP_HISTORY_INVALID_JSON'); }
-  const persistedPartial = partial ? matchingPartialHistory(historyData, radicado, readRunId) : null;
+  const persistedPartial = partial ? matchingPartialHistory(historyData, radicado, readRunId, partialDaily) : null;
+  if (partialDaily && persistedPartial?.accepted === 0 && parentVerdict.kind === 'error') return failed(parentVerdict.reason);
   if (partial ? !persistedPartial : (!matchingCompletedHistory(readRunId, historyData, radicado) || !publicSnapshotCompleted(historyData)))
     return pending('PP_HISTORY_NOT_CERTIFIED_OR_RUN_MISMATCH');
   const extracted = extractPublicacionesFromResponse(persistedPartial?.body ?? historyData, Date.now() - startTime);
@@ -1308,7 +1290,7 @@ export async function followAdmittedRun(
   return persistedPartial
     ? { ...extracted, readIncomplete: true, durableCompleted: false, historicoRead, runStatusRead,
         error: 'PP_PERSISTED_POSITIVES_WITH_INCOMPLETE_COVERAGE',
-        persistedPartial: { accepted: persistedPartial.accepted, rejected: persistedPartial.rejected, sourceObservedAt: persistedPartial.sourceObservedAt } }
+        persistedPartial: { backendRunId: readRunId, accepted: persistedPartial.accepted, rejected: persistedPartial.rejected, sourceObservedAt: persistedPartial.sourceObservedAt } }
     : { ...extracted, durableCompleted: true, historicoRead, runStatusRead };
 }
 
@@ -2299,7 +2281,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       const runRead = fetchResult.runStatusRead;
       const b: any = fetchResult.durableCompleted && fetchResult.historicoRead
         ? fetchResult.historicoRead.body
-        : (fetchResult as any).procesarAck?.body ?? runRead?.body ?? (fetchResult as any).historicoRead?.body ?? null;
+        : runRead?.body ?? (fetchResult as any).procesarAck?.body ?? (fetchResult as any).historicoRead?.body ?? null;
       const pick = (k: string) => (b && typeof b === 'object' && b[k] != null ? b[k] : null);
       const backendRunId = pick('backend_run_id') ?? (runRead ? runRead.run_id : null);
       const admittedNow = (fetchResult as any).procesarAck?.http_status === 202 && backendRunId;
