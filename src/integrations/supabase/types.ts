@@ -15680,6 +15680,141 @@ export type Database = {
         }
         Relationships: []
       }
+      pp_reviewed_order_dates: {
+        Row: {
+          article: string
+          docket: string
+          header_line: string
+          order_page: number
+          order_sha256: string
+          previous_order_date: string | null
+          printed_order_date: string
+          publication_id: string
+          reviewed_at: string
+          reviewed_pdf_url: string
+          sheet_page: number
+          sheet_row_date: string
+          sheet_sha256: string
+          work_item_id: string
+        }
+        Insert: {
+          article: string
+          docket: string
+          header_line: string
+          order_page: number
+          order_sha256: string
+          previous_order_date?: string | null
+          printed_order_date: string
+          publication_id: string
+          reviewed_at?: string
+          reviewed_pdf_url: string
+          sheet_page: number
+          sheet_row_date: string
+          sheet_sha256: string
+          work_item_id: string
+        }
+        Update: {
+          article?: string
+          docket?: string
+          header_line?: string
+          order_page?: number
+          order_sha256?: string
+          previous_order_date?: string | null
+          printed_order_date?: string
+          publication_id?: string
+          reviewed_at?: string
+          reviewed_pdf_url?: string
+          sheet_page?: number
+          sheet_row_date?: string
+          sheet_sha256?: string
+          work_item_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pp_reviewed_order_dates_publication_id_fkey"
+            columns: ["publication_id"]
+            isOneToOne: false
+            referencedRelation: "v_providencia_cross_ref"
+            referencedColumns: ["pub_id"]
+          },
+          {
+            foreignKeyName: "pp_reviewed_order_dates_publication_id_fkey"
+            columns: ["publication_id"]
+            isOneToOne: false
+            referencedRelation: "work_item_publicaciones"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      pp_reviewed_standalone_order_dates: {
+        Row: {
+          article: string
+          cache_bytes: number
+          cache_etag: string
+          cache_path: string
+          cache_version: string
+          docket: string
+          header_line: string
+          order_sha256: string
+          previous_order_date: string | null
+          printed_order_date: string
+          provider_date: string
+          publication_id: string
+          reviewed_at: string
+          reviewed_pdf_url: string
+          work_item_id: string
+        }
+        Insert: {
+          article: string
+          cache_bytes: number
+          cache_etag: string
+          cache_path: string
+          cache_version: string
+          docket: string
+          header_line: string
+          order_sha256: string
+          previous_order_date?: string | null
+          printed_order_date: string
+          provider_date: string
+          publication_id: string
+          reviewed_at?: string
+          reviewed_pdf_url: string
+          work_item_id: string
+        }
+        Update: {
+          article?: string
+          cache_bytes?: number
+          cache_etag?: string
+          cache_path?: string
+          cache_version?: string
+          docket?: string
+          header_line?: string
+          order_sha256?: string
+          previous_order_date?: string | null
+          printed_order_date?: string
+          provider_date?: string
+          publication_id?: string
+          reviewed_at?: string
+          reviewed_pdf_url?: string
+          work_item_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pp_reviewed_standalone_order_dates_publication_id_fkey"
+            columns: ["publication_id"]
+            isOneToOne: false
+            referencedRelation: "v_providencia_cross_ref"
+            referencedColumns: ["pub_id"]
+          },
+          {
+            foreignKeyName: "pp_reviewed_standalone_order_dates_publication_id_fkey"
+            columns: ["publication_id"]
+            isOneToOne: false
+            referencedRelation: "work_item_publicaciones"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pp_uuid_acceptance_20261101: {
         Row: {
           accepted_at: string
@@ -29681,6 +29816,20 @@ export type Database = {
       platform_verification_snapshot: { Args: never; Returns: Json }
       portfolio_appellate_blindspots: { Args: never; Returns: Json }
       portfolio_silent_success: { Args: { p_days?: number }; Returns: Json }
+      pp_current_reviewed_order_dates: {
+        Args: { p_ids: string[] }
+        Returns: {
+          article: string
+          compared_date: string
+          compared_source: string
+          order_sha256: string
+          printed_order_date: string
+          publication_id: string
+          reviewed_at: string
+          sheet_page: number
+          sheet_sha256: string
+        }[]
+      }
       pp_header_accepts_download: {
         Args: {
           p_evidence: Json
@@ -29691,8 +29840,57 @@ export type Database = {
         }
         Returns: boolean
       }
+      pp_monitor_receipt_time: { Args: { _value: string }; Returns: string }
+      pp_order_originals_match: {
+        Args: {
+          article: string
+          docket: string
+          order_sha: string
+          p_pdf_url: string
+          p_raw: Json
+          sheet_page: number
+          sheet_sha: string
+        }
+        Returns: boolean
+      }
       pp_public_document_path_matches: {
         Args: { p_proof: Json; p_pub: string; p_url: string }
+        Returns: boolean
+      }
+      pp_record_reviewed_order_date: {
+        Args: {
+          article: string
+          docket: string
+          header_line: string
+          order_date: string
+          order_sha: string
+          pub_id: string
+          sheet_date: string
+          sheet_page: number
+          sheet_sha: string
+        }
+        Returns: string
+      }
+      pp_record_standalone_order_date: {
+        Args: {
+          article: string
+          cache_bytes: number
+          cache_etag: string
+          cache_version: string
+          docket: string
+          downloaded_sha: string
+          heading: string
+          original_sha: string
+          printed: string
+          pub_id: string
+        }
+        Returns: string
+      }
+      pp_standalone_order_matches: {
+        Args: {
+          p: Database["public"]["Tables"]["work_item_publicaciones"]["Row"]
+          r: Database["public"]["Tables"]["pp_reviewed_standalone_order_dates"]["Row"]
+        }
         Returns: boolean
       }
       pp_transfer_attachment_pages_match: {
@@ -29740,20 +29938,6 @@ export type Database = {
         Returns: {
           id: string
           texto_prefix: string
-        }[]
-      }
-      pp_current_reviewed_order_dates: {
-        Args: { p_ids: string[] }
-        Returns: {
-          publication_id: string
-          article: string
-          printed_order_date: string
-          compared_date: string
-          compared_source: string
-          sheet_page: number | null
-          sheet_sha256: string | null
-          order_sha256: string
-          reviewed_at: string
         }[]
       }
       purge_old_data_access_logs: {
@@ -29815,6 +29999,14 @@ export type Database = {
           _run_id: string
           _work_item_id: string
         }
+        Returns: boolean
+      }
+      reconcile_pp_deferred_monitor_run: {
+        Args: { _run_id: string }
+        Returns: number
+      }
+      reconcile_pp_rate_limited_empty_window: {
+        Args: { _lease_token: string; _run_id: string; _work_item_id: string }
         Returns: boolean
       }
       reconcile_sync_failure_evidence_20261108: {
