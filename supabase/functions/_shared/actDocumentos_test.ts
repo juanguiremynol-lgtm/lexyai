@@ -1,6 +1,26 @@
 import { assertEquals } from "https://deno.land/std@0.208.0/assert/mod.ts";
 import { documentosEnrichmentPatch, mergeActDocumentos, normalizeActDocumentos } from "./actDocumentos.ts";
 
+Deno.test("a verified stored alias stays within its native attachment on replay", () => {
+  const radicado = '0'.repeat(23), sha = 'a'.repeat(64);
+  const legacy = { nombre: '001_copia', origen: 'backfill_2026-09-05_por_radicado_indice', objeto_creado_en: '2026-08-01', bytes: 12, metadata_variants: [{ previous: true }] };
+  const canonical = { descripcion: '001 copia', radicado, indice_actuacion: '00067', sha256: sha,
+    tokenDocumento: 'x,' + btoa(JSON.stringify({ r: radicado, h: sha })) + ',y',
+    alias_cache_samai: { radicado, indice: '67', bytes: 12, sha256: sha, descriptor: legacy } };
+  const result = mergeActDocumentos([{ ...legacy, __samai_stored_slots: ['r:0'] }], [{ ...canonical, __samai_stored_slots: ['c:0'] }]);
+  assertEquals(result?.length, 1);
+  assertEquals(result?.[0].alias_cache_samai, canonical.alias_cache_samai);
+  assertEquals(result?.[0].__samai_stored_slots, ['r:0', 'c:0']);
+  assertEquals(mergeActDocumentos([canonical], [legacy])?.length, 1);
+  assertEquals(mergeActDocumentos([canonical], [{ ...legacy, metadata_variants: undefined }])?.length, 1);
+  for (const different of [{ ...legacy, bytes: 13 }, { ...legacy, origen: 'other' },
+    { ...legacy, metadata_variants: [{ previous: true }, { new: true }] }, { ...legacy, url: 'different' }]) {
+    assertEquals(mergeActDocumentos([canonical], [different])?.length, 2);
+  }
+  assertEquals(mergeActDocumentos([{ ...canonical, indice_actuacion: '68' }], [legacy])?.length, 2);
+  assertEquals(mergeActDocumentos([{ ...canonical, sha256: 'b'.repeat(64) }], [legacy])?.length, 2);
+});
+
 Deno.test("documents: preserve a linkless descriptor and provider metadata", () => {
   const docs = normalizeActDocumentos([{ tokenDocumento: "token-1", nombre: "anexo.pdf", estado: "CLASIFICADA", consulta: { status: "restricted" } }]);
   assertEquals(docs?.[0].id, "token-1");
