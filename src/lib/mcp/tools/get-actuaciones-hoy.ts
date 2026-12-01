@@ -1,6 +1,7 @@
 import { defineTool } from "@lovable.dev/mcp-js";
 import { z } from "zod";
 import { bogotaToday, errorResult, requireAuth, sbForUser, textResult } from "../shared";
+import { SAMAI_ACT_SELECT, withSamaiReading } from "../samai-act-projection";
 
 const WINDOW_DAYS: Record<string, number> = { today: 1, "3days": 3, week: 7 };
 
@@ -22,7 +23,7 @@ const WINDOW_DAYS: Record<string, number> = { today: 1, "3days": 3, week: 7 };
  * inside the window AND a known act_date strictly before the window starts —
  * a future or missing act_date is never "late".
  */
-const SELECT = "id, work_item_id, act_date, act_type, description, event_summary, despacho, source, detected_at";
+const SELECT = `id, work_item_id, act_date, act_type, description, event_summary, despacho, source, detected_at, ${SAMAI_ACT_SELECT}` as const;
 
 type Row = Record<string, unknown>;
 
@@ -116,7 +117,7 @@ export default defineTool({
       // Strictly before the window: a future or unknown act_date is not late.
       const tardia = detectadaEnVentana && actDate !== null && actDate < from;
       const out: Row = {
-        ...r,
+        ...withSamaiReading(r),
         work_item: wiById.get(String(r.work_item_id)) ?? null,
         detectada_en_ventana: detectadaEnVentana,
         fechada_en_ventana: fechadaEnVentana,

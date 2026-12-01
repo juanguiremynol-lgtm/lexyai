@@ -62,6 +62,18 @@ describe("portfolio summary through real handler", () => {
   it("never represents a read failure as zero", async () => { mock.error = "read failed"; expect((await run(summary)).isError).toBe(true); });
 });
 describe("keyset listings through real handlers", () => {
+  it("returns the complete corroborated SAMAI note from the stored source without replacing a user's description", async () => {
+    const description = "Mi título - Mi anotación";
+    const officialNote = "Solicitud No. 12345: anotación completa.";
+    mock.rows.work_item_acts = [{ id: uuid(42), work_item_id: "matter", source: "samai",
+      description, sa_title: "Memorial", sa_note: officialNote, sa_origin_index: "42", sa_state: "PÚBLICA",
+      sa_request: "12345", fecha_registro_source: "2026-11-18", act_date: "2026-11-17" }];
+    const { actuaciones } = (await run(acts, { id: "matter" })).structuredContent;
+    expect(actuaciones[0]).toMatchObject({ description, fecha_registro_source: "2026-11-18", act_date: "2026-11-17",
+      samai: { actuacion: "Memorial", anotacion: officialNote, indice: "42", estado: "PÚBLICA" } });
+    expect(actuaciones[0]).not.toHaveProperty("sa_request");
+    expect(mock.calls.find(call => call[1] === "select")[2]).toContain("sa_note:raw_data->>anotacion");
+  });
   it("defaults ACTIVE and returns archived only when explicitly requested", async () => {
     mock.rows.work_items = ["ACTIVE", "ARCHIVED", "PAUSED"].map((state, n) => ({ id: uuid(n), lifecycle_state: state, updated_at: "2026-11-14T12:00:00Z" }));
     expect((await run(matters)).structuredContent.items.map((r: any) => r.lifecycle_state)).toEqual(["ACTIVE"]);

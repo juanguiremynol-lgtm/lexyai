@@ -4,6 +4,7 @@ import { errorResult, requireAuth, resolveWorkItem, sbForUser, textResult } from
 import { hasUsableRadicado, judicialQueryState, JUDICIAL_QUERY_LABELS } from "../../monitoring-reason";
 import { isVerifiedSuccess, publicCheckStatus, sourceEvidence, syncCheckState } from "../sync-check-state";
 import { PUBLICATION_ASSOCIATION_SELECT, publicationAssociation, publicationPageSummary } from "../publication-association";
+import { SAMAI_ACT_SELECT, withSamaiReading } from "../samai-act-projection";
 
 export default defineTool({
   name: "get_work_item",
@@ -53,7 +54,7 @@ export default defineTool({
 
     const [actsResult, estadosResult, deadlinesResult, hearingsResult] = await Promise.all([
       sb.from("work_item_acts")
-        .select("id, act_date, act_type, description, despacho, source, detected_at")
+        .select(`id, act_date, act_type, description, despacho, source, detected_at, ${SAMAI_ACT_SELECT}`)
         .eq("work_item_id", item.id)
         .or("is_archived.is.null,is_archived.eq.false")
         .order("act_date", { ascending: false, nullsFirst: false })
@@ -141,7 +142,7 @@ export default defineTool({
         resolucion: resolved.note ?? null,
         resumen,
         item: verbose ? item : slimItem,
-        recent_acts: acts,
+        recent_acts: acts.map(withSamaiReading),
         recent_estados: estados ?? [],
         resumen_publicaciones: publicationPageSummary(estados),
         cobertura_historica: {

@@ -1,5 +1,6 @@
 import { ActDocumentLinks } from '@/components/work-items/ActDocumentLinks';
 import { actDocumentPresentation } from '@/lib/act-document-presentation';
+import { samaiActReading } from "@/lib/samai-act-reading";
 import { RelatedActDocuments } from '@/components/work-items/RelatedActDocuments';
 import { ActAttachmentInventory } from '@/components/work-items/ActAttachmentInventory';
 import { samaiGrantIdentity, sourceGrantToken } from '../../../../supabase/functions/_shared/samaiGrantIdentity';
@@ -66,7 +67,7 @@ function fmt(dateStr?: string | null): string {
   return d.toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric" });
 }
 
-function pickAnotacion(act: WorkItemAct): string {
+function pickAnotacion(act: WorkItemAct, reading: ReturnType<typeof samaiActReading>): string {
   const raw = act.raw_data as Record<string, unknown> | null | undefined;
   const rawAnotacion =
     (raw?.anotacion as string | undefined) ||
@@ -79,8 +80,8 @@ function pickAnotacion(act: WorkItemAct): string {
     sepIdx > 0 && sepIdx < 80 ? desc.substring(sepIdx + 3).trim() : null;
 
   return (
-    (act.source?.toLowerCase() === "samai" && parsedAnnotation ? parsedAnnotation : "") ||
-    (rawAnotacion?.trim() ? rawAnotacion.trim() : "") ||
+    (reading?.expandStoredText ? reading.anotacion : "") ||
+    (act.source?.toLowerCase() !== "samai" && rawAnotacion?.trim() ? rawAnotacion.trim() : "") ||
     parsedAnnotation ||
     (act.event_summary && act.event_summary !== act.description
       ? act.event_summary
@@ -361,7 +362,8 @@ export function ActuacionesTable({ acts, renderDocs }: ActuacionesTableProps) {
           </TableHeader>
           <TableBody>
             {acts.map((act) => {
-              const anot = pickAnotacion(act);
+              const samai = samaiActReading(act.source, act.description, act.raw_data);
+              const anot = pickAnotacion(act, samai);
               const actionType = pickActionType(act);
               const inst = pickInstancia(act);
               const freg = pickFechaRegistro(act);
@@ -415,6 +417,11 @@ export function ActuacionesTable({ acts, renderDocs }: ActuacionesTableProps) {
                           </span>
                         )}
                       </div>
+                      {(samai?.indice || samai?.estado) && (
+                        <span className="text-xs text-muted-foreground">
+                          {[samai.indice && `Índice ${samai.indice}`, samai.estado].filter(Boolean).join(" · ")}
+                        </span>
+                      )}
                     </div>
                   </TableCell>
                   <TableCell className="p-3 align-top">
@@ -424,6 +431,12 @@ export function ActuacionesTable({ acts, renderDocs }: ActuacionesTableProps) {
                       </p>
                     ) : (
                       <span className="text-muted-foreground/40">—</span>
+                    )}
+                    {samai?.anotacion && !samai.expandStoredText && samai.anotacion !== anot && (
+                      <details className="mt-1 text-sm">
+                        <summary className="cursor-pointer">Anotación de SAMAI</summary>
+                        <p className="whitespace-pre-wrap break-words">{samai.anotacion}</p>
+                      </details>
                     )}
                   </TableCell>
                   <TableCell className="p-3 whitespace-nowrap text-xs text-foreground/80 font-mono">

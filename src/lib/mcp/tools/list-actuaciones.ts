@@ -2,12 +2,13 @@ import { defineTool } from "@lovable.dev/mcp-js";
 import { z } from "zod";
 import { errorResult, requireAuth, resolveWorkItem, sbForUser, textResult } from "../shared";
 import { finishPage, pageBoundary, readPageCursor } from "../keyset-page";
+import { SAMAI_ACT_SELECT, withSamaiReading } from "../samai-act-projection";
 
 export default defineTool({
   name: "list_actuaciones",
   title: "Actuaciones de un asunto",
   description:
-    "Lists judicial actuaciones for one matter, newest first. Identify the matter by radicado or work item id. Archived and superseded rows are excluded.",
+    "Lists active judicial actuaciones for one matter, newest first. Identify the matter by radicado or work item id. The samai object carries the source index, state and corroborated complete annotation alongside the stored description. fecha_registro_source is the registration date and act_date is the action date.",
   inputSchema: {
     radicado: z
       .string()
@@ -35,7 +36,7 @@ export default defineTool({
 
     let q = sb
       .from("work_item_acts")
-      .select("id, act_date, act_type, description, despacho, source, detected_at, instancia")
+      .select(`id, act_date, act_type, description, despacho, source, detected_at, instancia, ${SAMAI_ACT_SELECT}`)
       .eq("work_item_id", item.id as string)
       .or("is_archived.is.null,is_archived.eq.false")
       .order("act_date", { ascending: false, nullsFirst: false })
@@ -50,7 +51,7 @@ export default defineTool({
     const page = finishPage(data ?? [], pageSize, "act_date", scope);
     return textResult(
       `${resolved.note ? `${resolved.note}\n` : ""}${page.items.length} actuaciones para ${item.radicado ?? item.id} en esta página.`,
-      { resolucion: resolved.note ?? null, work_item: item, actuaciones: page.items, has_more: page.has_more, next_cursor: page.next_cursor },
+      { resolucion: resolved.note ?? null, work_item: item, actuaciones: page.items.map(withSamaiReading), has_more: page.has_more, next_cursor: page.next_cursor },
     );
   },
 });

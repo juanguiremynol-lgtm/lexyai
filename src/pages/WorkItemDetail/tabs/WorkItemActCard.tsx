@@ -6,6 +6,7 @@ import { ActDocumentLinks } from '@/components/work-items/ActDocumentLinks';
  */
 
 import { civilDate, formatCivilDate, FECHA_NO_INFORMADA } from "@/lib/civil-date";
+import { samaiActReading } from "@/lib/samai-act-reading";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { summarizeActAttachments, knownDocumentPendingCause } from "@/lib/act-attachments-inventory";
@@ -368,15 +369,17 @@ export function WorkItemActCard({ act, despacho }: WorkItemActCardProps) {
   const [expanded, setExpanded] = useState(false);
   const category = getActuacionCategory(act.description);
   const { actionType, annotation } = parseDescription(act.description);
+  const samai = samaiActReading(act.source, act.description, act.raw_data);
 
   // Unified detail resolver — mirrors the alert trigger's message format:
   // alert uses: description + radicado + authority_name
   // UI card must show at LEAST the same context when annotation is missing.
   const rawAnotacion = act.raw_data?.anotacion as string | undefined;
   const detailFallback = buildDetailFallback(act.raw_data, act.despacho, despacho);
-  const displayAnnotation = annotation 
+  const displayAnnotation = (samai?.expandStoredText ? samai.anotacion : null)
+    || annotation
     || (act.event_summary && act.event_summary !== act.description ? act.event_summary : null)
-    || (rawAnotacion?.trim() ? rawAnotacion.trim() : null)
+    || (act.source?.toLowerCase() !== "samai" && rawAnotacion?.trim() ? rawAnotacion.trim() : null)
     || detailFallback;
   const hasAnnotation = !!displayAnnotation?.trim();
 
@@ -450,7 +453,7 @@ export function WorkItemActCard({ act, despacho }: WorkItemActCardProps) {
         <div className="relative">
           <p className={cn(
             "text-sm text-muted-foreground leading-relaxed",
-            !expanded && "line-clamp-4"
+            !expanded && displayAnnotation!.length > 250 && "line-clamp-4"
           )}>
             {displayAnnotation}
           </p>
@@ -468,10 +471,18 @@ export function WorkItemActCard({ act, despacho }: WorkItemActCardProps) {
           Sin detalle registrado para esta actuación.
         </p>
       )}
+      {samai?.anotacion && !samai.expandStoredText && samai.anotacion !== displayAnnotation && (
+        <details className="mt-1 text-sm">
+          <summary className="cursor-pointer">Anotación de SAMAI</summary>
+          <p className="whitespace-pre-wrap break-words">{samai.anotacion}</p>
+        </details>
+      )}
 
       {/* Row 4: Extra fields — Instancia, Fecha Registro, Inicia Término */}
-      {(act.instancia || act.fecha_registro_source || act.inicia_termino || act.raw_data?.instancia || act.raw_data?.fecha_registro) && (
+      {(samai?.indice || samai?.estado || act.instancia || act.fecha_registro_source || act.inicia_termino || act.raw_data?.instancia || act.raw_data?.fecha_registro) && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-muted-foreground">
+          {samai?.indice && <span>Índice {samai.indice}</span>}
+          {samai?.estado && <span>{samai.estado}</span>}
           {(act.instancia || act.raw_data?.instancia) && (
             <span>
               <span className="font-medium text-foreground/70">Instancia:</span>{" "}

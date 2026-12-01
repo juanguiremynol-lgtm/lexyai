@@ -88,9 +88,9 @@ function worstFailure(fs) {
   }
   return null;
 }
-async function settleQuery(make) {
+async function settleQuery(make2) {
   try {
-    const res = await make();
+    const res = await make2();
     if (res.error) return { ok: false, data: null, count: null, failure: classifyBackendFailure(res.error, res.status) };
     return { ok: true, data: res.data, count: res.count ?? null, failure: null };
   } catch (thrown) {
@@ -661,6 +661,140 @@ function publicationPageSummary(rows) {
   };
 }
 
+// supabase/functions/_shared/actDocumentos.ts
+var GCS_KEYS = ["gcs_url", "gcsUrl", "public_url", "url_publica"];
+var ORIGEN_KEYS = ["url_origen", "urlOrigen", "urlDescargaOriginal", "url_descarga", "urlDescarga", "urlVer"];
+var URL_KEYS = [...GCS_KEYS, "url", "urlDescarga", "url_descarga", "urlVer", ...ORIGEN_KEYS];
+
+// supabase/functions/_shared/actOriginIdentity.ts
+var SOLICITUD_RE = /solicitud\s+No\.?\s*(\d{4,})/i;
+var RADICADA_EN_RE = /de\s+fecha:\s*(\d{1,2}\/\d{1,2}\/\d{4}\s+\d{1,2}:\d{2}(?::\d{2})?)/i;
+function clean(v) {
+  if (v === null || v === void 0) return null;
+  const s = String(v).trim();
+  return s && s.toLowerCase() !== "null" && s.toLowerCase() !== "undefined" ? s : null;
+}
+function primaryKey(o) {
+  if (o.solicitud) return `solicitud:${o.solicitud}`;
+  if (o.radicada_en) return `radicada:${o.radicada_en}`;
+  if (o.indice) return `indice:${o.indice}`;
+  return null;
+}
+function make(o) {
+  const indice = o.indice && /^\d+$/.test(o.indice) ? o.indice.replace(/^0+(?=\d)/, "") : o.indice;
+  const normalized = { ...o, indice };
+  return { ...normalized, key: primaryKey(normalized) };
+}
+function extractActOrigin(input) {
+  const text = `${clean(input.anotacion) ?? ""} ${clean(input.description) ?? ""}`;
+  return make({
+    indice: clean(input.indice),
+    solicitud: text.match(SOLICITUD_RE)?.[1] ?? null,
+    radicada_en: text.match(RADICADA_EN_RE)?.[1] ?? null
+  });
+}
+function originFromRow(row) {
+  const rd = row.raw_data ?? {};
+  const fromDesc = extractActOrigin({ description: row.description });
+  const storedSol = clean(rd.origen_solicitud);
+  const storedRad = clean(rd.origen_radicada_en);
+  return make({
+    indice: clean(rd.origen_indice) ?? consolidatedIndice(rd, row.description) ?? clean(rd.indice),
+    solicitud: fromDesc.solicitud ?? storedSol,
+    radicada_en: fromDesc.radicada_en ?? storedRad
+  });
+}
+function norm(v) {
+  return String(v ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+function sameStoredEvidence(row, evidence) {
+  const source = clean(evidence), description = clean(row.description);
+  if (!source || !description) return false;
+  if (description === source) return true;
+  if (!/(?:\.\.\.|…)\s*$/.test(description)) return false;
+  const prefix = description.replace(/(?:\.\.\.|…)\s*$/, "");
+  if (!prefix || !source.startsWith(prefix)) return false;
+  const rd = row.raw_data ?? {};
+  const act = clean(rd.actuacion), annotation = clean(rd.anotacion);
+  return !!act && `${act}${annotation ? ` - ${annotation}` : ""}` === source;
+}
+function consolidatedIndice(rd, description) {
+  const desc = norm(description);
+  if (!desc) return null;
+  const list = Array.isArray(rd.consolidated_from) ? rd.consolidated_from : [];
+  const ids = /* @__PURE__ */ new Set();
+  for (const e of list) {
+    if (String(e?.source ?? "").toLowerCase() !== "cpnu") continue;
+    const er = e?.raw_data ?? {};
+    const act = norm(er.actuacion), an = norm(er.anotacion);
+    if (!act || (an ? `${act} - ${an}` : act) !== desc) continue;
+    const v = clean(e?.raw_data?.indice);
+    if (v) ids.add(v.replace(/^0+(?=\d)/, ""));
+  }
+  return ids.size === 1 ? [...ids][0] : null;
+}
+function compareOrigins(a, b) {
+  let same = 0;
+  let diff = 0;
+  for (const k of ["solicitud", "radicada_en"]) {
+    if (a[k] && b[k]) {
+      if (a[k] === b[k]) same++;
+      else diff++;
+    }
+  }
+  if (diff > 0) return "conflict";
+  if (a.indice && b.indice && a.indice === b.indice) same++;
+  if (same > 0) return "equivalent";
+  return "indeterminate";
+}
+function hasStableOrigin(o) {
+  return !!(o.solicitud || o.radicada_en);
+}
+
+// src/lib/samai-act-reading.ts
+var textField = (value) => typeof value === "string" && value.trim() ? value : null;
+function samaiActReading(source, description, raw) {
+  if (typeof source !== "string" || source.toLowerCase() !== "samai" || !raw) return null;
+  const stored = textField(description);
+  const title = textField(raw.actuacion);
+  const note = textField(raw.anotacion);
+  const protectedOrigin = originFromRow({ description: stored, raw_data: raw });
+  const noteOrigin = extractActOrigin({ anotacion: note });
+  const relation = compareOrigins(protectedOrigin, noteOrigin);
+  if (relation === "conflict") return null;
+  const fullText = title && (note ? `${title} - ${note}` : title);
+  const sameText = sameStoredEvidence({ description: stored, raw_data: raw }, fullText);
+  const sameRequest = hasStableOrigin(noteOrigin) && relation === "equivalent";
+  const verifiedText = sameText || sameRequest;
+  const indexText = String(raw.origen_indice ?? "").trim() || String(raw.indice ?? "").trim();
+  return {
+    indice: /^\d+$/.test(indexText) ? indexText : null,
+    estado: textField(raw.estado),
+    actuacion: verifiedText ? title : null,
+    anotacion: verifiedText ? note : null,
+    // Only replace a generated display abbreviation, never an edited description.
+    expandStoredText: sameText || sameRequest && stored === title
+  };
+}
+
+// src/lib/mcp/samai-act-projection.ts
+var SAMAI_ACT_SELECT = "fecha_registro_source,sa_title:raw_data->>actuacion,sa_note:raw_data->>anotacion,sa_index:raw_data->>indice,sa_origin_index:raw_data->>origen_indice,sa_state:raw_data->>estado,sa_request:raw_data->>origen_solicitud,sa_filed_at:raw_data->>origen_radicada_en";
+function withSamaiReading(row) {
+  const { sa_title, sa_note, sa_index, sa_origin_index, sa_state, sa_request, sa_filed_at, ...publicRow } = row;
+  const reading = samaiActReading(row.source, row.description, {
+    actuacion: sa_title,
+    anotacion: sa_note,
+    indice: sa_index,
+    origen_indice: sa_origin_index,
+    estado: sa_state,
+    origen_solicitud: sa_request,
+    origen_radicada_en: sa_filed_at
+  });
+  if (!reading) return publicRow;
+  const { expandStoredText: _presentation, ...samai } = reading;
+  return { ...publicRow, samai };
+}
+
 // src/lib/mcp/tools/get-work-item.ts
 var get_work_item_default = defineTool2({
   name: "get_work_item",
@@ -705,7 +839,7 @@ var get_work_item_default = defineTool2({
       };
     });
     const [actsResult, estadosResult, deadlinesResult, hearingsResult] = await Promise.all([
-      sb.from("work_item_acts").select("id, act_date, act_type, description, despacho, source, detected_at").eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("act_date", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(20),
+      sb.from("work_item_acts").select(`id, act_date, act_type, description, despacho, source, detected_at, ${SAMAI_ACT_SELECT}`).eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("act_date", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(20),
       sb.from("work_item_publicaciones").select(`id, fecha_fijacion, fecha_desfijacion, fecha_providencia, tipo_publicacion, title, annotation, despacho, source, pdf_available, detected_at, ${PUBLICATION_ASSOCIATION_SELECT}`).eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("fecha_fijacion", { ascending: false }).order("id", { ascending: false }).limit(20),
       sb.from("work_item_deadlines").select("id, deadline_type, label, trigger_date, deadline_date, business_days_count, status").eq("work_item_id", item.id).eq("status", "PENDING").order("deadline_date", { ascending: true }).limit(20),
       sb.from("work_item_hearings").select("id, custom_name, status, scheduled_at, modality, location").eq("work_item_id", item.id).order("scheduled_at", { ascending: true }).limit(10)
@@ -789,7 +923,7 @@ var get_work_item_default = defineTool2({
         resolucion: resolved.note ?? null,
         resumen,
         item: verbose ? item : slimItem,
-        recent_acts: acts,
+        recent_acts: acts.map(withSamaiReading),
         recent_estados: estados ?? [],
         resumen_publicaciones: publicationPageSummary(estados),
         cobertura_historica: {
@@ -902,7 +1036,7 @@ import { z as z5 } from "npm:zod@^3.25.76";
 var list_actuaciones_default = defineTool5({
   name: "list_actuaciones",
   title: "Actuaciones de un asunto",
-  description: "Lists judicial actuaciones for one matter, newest first. Identify the matter by radicado or work item id. Archived and superseded rows are excluded.",
+  description: "Lists active judicial actuaciones for one matter, newest first. Identify the matter by radicado or work item id. The samai object carries the source index, state and corroborated complete annotation alongside the stored description. fecha_registro_source is the registration date and act_date is the action date.",
   inputSchema: {
     radicado: z5.string().trim().optional().describe("Radicado en cualquier forma: 23 d\xEDgitos, con guiones, con espacios, base de 21 d\xEDgitos, 22 d\xEDgitos sin cero inicial o base+instancia."),
     id: z5.string().uuid().optional().describe("UUID del asunto (alternativa al radicado)."),
@@ -927,7 +1061,7 @@ var list_actuaciones_default = defineTool5({
       return errorResult(error.message);
     }
     const pageSize = limit ?? 50;
-    let q = sb.from("work_item_acts").select("id, act_date, act_type, description, despacho, source, detected_at, instancia").eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("act_date", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize + 1);
+    let q = sb.from("work_item_acts").select(`id, act_date, act_type, description, despacho, source, detected_at, instancia, ${SAMAI_ACT_SELECT}`).eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("act_date", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize + 1);
     if (boundary) q = q.or(pageBoundary("act_date", boundary));
     if (date_from) q = q.gte("act_date", date_from);
     if (date_to) q = q.lte("act_date", date_to);
@@ -937,7 +1071,7 @@ var list_actuaciones_default = defineTool5({
     return textResult(
       `${resolved.note ? `${resolved.note}
 ` : ""}${page.items.length} actuaciones para ${item.radicado ?? item.id} en esta p\xE1gina.`,
-      { resolucion: resolved.note ?? null, work_item: item, actuaciones: page.items, has_more: page.has_more, next_cursor: page.next_cursor }
+      { resolucion: resolved.note ?? null, work_item: item, actuaciones: page.items.map(withSamaiReading), has_more: page.has_more, next_cursor: page.next_cursor }
     );
   }
 });
@@ -1206,7 +1340,7 @@ var get_estados_hoy_default = defineTool7({
 import { defineTool as defineTool8 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z8 } from "npm:zod@^3.25.76";
 var WINDOW_DAYS = { today: 1, "3days": 3, week: 7 };
-var SELECT = "id, work_item_id, act_date, act_type, description, event_summary, despacho, source, detected_at";
+var SELECT = `id, work_item_id, act_date, act_type, description, event_summary, despacho, source, detected_at, ${SAMAI_ACT_SELECT}`;
 var get_actuaciones_hoy_default = defineTool8({
   name: "get_actuaciones_hoy",
   title: "Actuaciones recientes de la cartera",
@@ -1263,7 +1397,7 @@ var get_actuaciones_hoy_default = defineTool8({
       const fechadaEnVentana = actDate !== null && actDate >= from && actDate <= end;
       const tardia = detectadaEnVentana && actDate !== null && actDate < from;
       const out = {
-        ...r,
+        ...withSamaiReading(r),
         work_item: wiById.get(String(r.work_item_id)) ?? null,
         detectada_en_ventana: detectadaEnVentana,
         fechada_en_ventana: fechadaEnVentana,
@@ -4289,7 +4423,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-7"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-8"
   }),
   tools: [
     get_user_context_default,

@@ -40,7 +40,7 @@ export function documentObservationAt(value: any): number | null {
   return Number.isFinite(time) ? time : null;
 }
 function lastAttemptAt(value: unknown): string | undefined {
-  return Array.isArray(value) ? value.at(-1)?.observado_en : undefined;
+  return Array.isArray(value) ? value[value.length - 1]?.observado_en : undefined;
 }
 export const hasArchiveReading = (doc: Doc) => doc.archivo_verificacion?.lectura_completa === true
   && doc.archivo_verificacion?.crc_comprobado === true && ['zip', 'xlsx'].includes(doc.archivo_verificacion?.formato);
