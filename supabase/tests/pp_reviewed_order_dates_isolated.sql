@@ -91,4 +91,49 @@ DO $$ BEGIN ASSERT (SELECT count(*)=1 FROM public.pp_reviewed_order_dates); END 
 RESET ROLE;
 DELETE FROM public.work_item_publicaciones WHERE right(id::text,1)='2';
 DO $$ BEGIN ASSERT (SELECT count(*)=0 FROM public.pp_reviewed_order_dates); END $$;
+ALTER TABLE public.work_item_publicaciones ADD COLUMN pdf_storage_path text;
+CREATE SCHEMA storage;
+CREATE TABLE storage.objects (bucket_id text, name text, version text, metadata jsonb);
+\ir ../migrations/20261130235000_pp_reviewed_standalone_order_dates.sql
+WITH fixture AS (
+  SELECT raw_data,raw_data#>'{raw_data,documento_atribucion,originales,1}' doc,
+    'https://publicaciones-procesales-api-11974381924.us-central1.run.app/pdf/' ||
+      rtrim(translate(replace(encode(convert_to('00000000000000000000001/raw/actuaciones/123/'||repeat('b',64)||'.pdf','UTF8'),
+        'base64'),E'\n',''),'+/','-_'),'=') proxy
+  FROM public.work_item_publicaciones WHERE right(id::text,1)='4'
+) INSERT INTO public.work_item_publicaciones
+  SELECT '00000000-0000-4000-8000-000000000005','00000000-0000-4000-8000-000000000001','publicaciones','Providencia',
+    jsonb_set(jsonb_set(jsonb_set(jsonb_set(raw_data || jsonb_build_object('pdf_url',proxy),'{raw_data,documento_atribucion,originales}',
+      jsonb_build_array(doc)),'{raw_data,documento_atribucion,paquete,tipo_original}','"providencia"'),
+      '{raw_data,documentos_pdf}',jsonb_build_array(jsonb_build_object('tipo','auto','titulo','order.pdf','pdf_url',proxy))),
+      '{raw_data,texto_auto}',to_jsonb(E'Radicación: 00000000000000000000001\nJUZGADO DE PRUEBA\nBogotá, 1 de marzo de 2024'::text)),
+    '2024-03-02 12:00Z','2024-03-03 12:00Z','2024-03-04 12:00Z',false,proxy,'00000000-0000-4000-8000-000000000005/cached.pdf'
+  FROM fixture;
+INSERT INTO storage.objects VALUES ('estado-attachments','00000000-0000-4000-8000-000000000005/cached.pdf','one',
+  '{"size":"250","eTag":"content","mimetype":"application/pdf"}');
+CREATE FUNCTION pg_temp.single(sha text DEFAULT repeat('b',64),gen text DEFAULT 'one',header text DEFAULT 'Bogotá, 1 de marzo de 2024')
+  RETURNS text LANGUAGE sql AS $$
+    SELECT public.pp_record_standalone_order_date('00000000-0000-4000-8000-000000000005','00000000000000000000001',
+      '123',repeat('b',64),sha,gen,'content',250,'2024-03-01',header);
+$$;
+SELECT pg_temp.must_reject('SELECT pg_temp.single(sha=>repeat(''c'',64))','PP_STANDALONE_BYTES_MISMATCH');
+SELECT pg_temp.must_reject('SELECT pg_temp.single(gen=>''two'')','PP_STANDALONE_BYTES_MISMATCH');
+SELECT pg_temp.must_reject('SELECT pg_temp.single(header=>''Otra, 1 de marzo de 2024'')','PP_STANDALONE_HEADER_MISMATCH');
+DO $$ BEGIN
+  ASSERT pg_temp.single()='reviewed';
+  ASSERT pg_temp.single()='already_reviewed';
+  ASSERT (SELECT count(*)=1 FROM public.pp_reviewed_standalone_order_dates);
+  ASSERT (SELECT previous_order_date='2024-03-02 12:00Z' AND provider_date='2024-03-02' AND printed_order_date='2024-03-01'
+    FROM public.pp_reviewed_standalone_order_dates);
+  ASSERT (SELECT fecha_providencia='2024-03-01 12:00Z' AND fecha_fijacion='2024-03-03 12:00Z' AND published_at='2024-03-04 12:00Z'
+    FROM public.work_item_publicaciones WHERE right(id::text,1)='5');
+  ASSERT NOT has_function_privilege('authenticated','public.pp_record_standalone_order_date(uuid,text,text,text,text,text,text,bigint,date,text)','execute');
+END $$;
+UPDATE public.work_item_publicaciones SET fecha_providencia='2024-03-02 12:00Z' WHERE right(id::text,1)='5';
+DO $$ BEGIN ASSERT (SELECT fecha_providencia='2024-03-01 12:00Z' FROM public.work_item_publicaciones WHERE right(id::text,1)='5'); END $$;
+UPDATE storage.objects SET version='different-copy';
+UPDATE public.work_item_publicaciones SET fecha_providencia='2024-03-05 12:00Z' WHERE right(id::text,1)='5';
+DO $$ BEGIN ASSERT (SELECT fecha_providencia='2024-03-05 12:00Z' FROM public.work_item_publicaciones WHERE right(id::text,1)='5'); END $$;
+DELETE FROM public.work_item_publicaciones WHERE right(id::text,1)='5';
+DO $$ BEGIN ASSERT (SELECT count(*)=0 FROM public.pp_reviewed_standalone_order_dates); END $$;
 ROLLBACK;
