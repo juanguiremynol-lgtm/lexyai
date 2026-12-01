@@ -45,6 +45,41 @@ describe('pending automatic recovery explanations', () => {
 const pdfRes = () => new Response(new TextEncoder().encode("%PDF-1.7\n..."), { status: 206 });
 const fetchMap = (m: Record<string, () => Response>) => async (u: string) => (m[u] ?? (() => new Response("", { status: 404 })))();
 
+describe('stored SAMAI attachment readings', () => {
+  const radicado = '12345678901234567890123', sha = 'a'.repeat(64);
+  const doc = {
+    radicado, indice_actuacion: '00068', descripcion: '001 Oficio', solicitud: '4051',
+    tokenDocumento: 'x,' + btoa(JSON.stringify({ r: radicado, h: sha })) + ',x',
+    gcs_url: `https://storage.googleapis.com/andromeda-samai-documentos-2026/samai/${radicado}/${sha}.pdf`,
+    gcs: true, disponible: true, descarga_estado: 'descargado_y_leido', sha256: sha,
+    pdf_verificacion: { metodo: 'pypdf-strict+pymupdf-all-pages', sha256: sha, bytes: 2048, paginas: 2, paginas_leidas: 2, verificado_en: '2026-11-29T12:00:00Z' },
+  };
+  const act = { id: 'act', source: 'samai', radicado, raw_data: { origen_indice: '68', anexos: 2 } };
+  const missing = { ...doc, descripcion: '002 Oficio', sha256: null, disponible: false, gcs_url: null };
+  it('reports one prior complete archived PDF and one unverified copy without claiming legal attribution', () => {
+    const s = summarizeActAttachments({ ...act, documentos: [doc, missing, { ...doc }] });
+    expect([s.anexos_con_copia_legible_registrada, s.anexos_sin_copia_legible_registrada]).toEqual([1, 1]);
+    expect([s.verificados, s.faltantes, s.recuperacion_completa]).toEqual([0, 2, false]);
+  });
+  it('keeps totals unknown with unresolved or absent identities', () => {
+    for (const extra of [null, { ...doc, radicado: '0'.repeat(23) }, { ...doc, indice_actuacion: '69' }, { ...doc, tokenDocumento: 'unreadable' }]) {
+      const s = summarizeActAttachments({ ...act, documentos: [doc, extra] });
+      expect([s.anexos_con_copia_legible_registrada, s.anexos_sin_copia_legible_registrada]).toEqual([1, null]);
+    }
+    expect(summarizeActAttachments({ ...act, source: 'cpnu', documentos: [doc] }).anexos_con_copia_legible_registrada).toBeNull();
+    expect(summarizeActAttachments({ ...act, documentos: [doc] }).anexos_sin_copia_legible_registrada).toBeNull();
+  });
+  it('requires an attributable native descriptor, an exact stored object and a completed dated all-page receipt', () => {
+    const reading = doc.pdf_verificacion;
+    for (const change of [{ gcs_url: doc.gcs_url + '?redirect' }, { gcs: false }, { disponible: false },
+      { sha256: 'b'.repeat(64) }, { descarga_estado: 'no_verificada' }, { pdf_verificacion: null },
+      ...[{ paginas_leidas: 1 }, { bytes: 0 }, { metodo: 'header' }, { sha256: 'b'.repeat(64) }, { verificado_en: null }].map(c => ({ pdf_verificacion: { ...reading, ...c } }))]) {
+      const s = summarizeActAttachments({ ...act, documentos: [{ ...doc, ...change }, missing] }, { [doc.gcs_url]: { status: 'cabecera_pdf', http: 206 } });
+      expect([s.anexos_con_copia_legible_registrada, s.anexos_sin_copia_legible_registrada]).toEqual([0, 2]);
+    }
+  });
+});
+
 describe("provenance", () => {
   it("accepts only Andromeda buckets with exact host and no query", () => {
     expect(isAndromedaCopyUrl(OWN)).toBe(true);

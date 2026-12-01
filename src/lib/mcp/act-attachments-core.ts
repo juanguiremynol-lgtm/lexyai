@@ -51,7 +51,7 @@ export async function getActAttachments(args: {
   for (const u of urls.slice(0, Math.max(0, Math.min(20, Math.trunc(args.maxVerify ?? 10))))) {
     verifications[u] = await verifyPdfBytes(u, args.fetchImpl);
   }
-  const summary = summarizeActAttachments(act, verifications);
+  const summary = summarizeActAttachments({ ...act, radicado: own.item.radicado }, verifications);
   return {
     ok: true,
     data: {
