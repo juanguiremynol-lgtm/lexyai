@@ -1,0 +1,65 @@
+{
+  "schema": "andromeda.selective_release.v1",
+  "base_commit": "854988e4479264bc0153135300d2c54947c52e20",
+  "base_tree_sha": "1223d07dae2c5740de8acb37949765a208969ac2",
+  "status": "PREPARED_NOT_DEPLOYED",
+  "repository_publication": {
+    "status": "BLOCKED",
+    "operation": "create_branch",
+    "provider_error": "HTTP 403: Resource not accessible by integration",
+    "branch_created": false,
+    "commit_created": false,
+    "pull_request_created": false
+  },
+  "production_sql_applied_in_this_change": false,
+  "edge_functions_deployed_in_this_change": false,
+  "migrations_in_order": [
+    "supabase/migrations/20261129180000_samai_stored_retry_handoff.sql",
+    "supabase/migrations/20261129180100_samai_stored_retry_deferral.sql"
+  ],
+  "functions_to_publish": [
+    "sync-by-work-item",
+    "process-retry-queue",
+    "scheduled-daily-sync"
+  ],
+  "function_guards": {
+    "ensure_samai_stored_continuation": {
+      "prosrc_md5": "9c03fc08ed0d331512c583c101345549"
+    },
+    "finish_sync_retry": {
+      "baseline_definition_md5": "9c2ff989e42d88feacfacf149ae33d4a",
+      "target_definition_md5": "2d70345dbab3bfc51f14fed704f1238c"
+    }
+  },
+  "source_sha256": {
+    "supabase/functions/_shared/dailySourceManifest.ts": "1e5947299ae4a7dc89f36311089101a1705adb340d7ae526562cb661dac782c1",
+    "supabase/functions/_shared/dailySourceManifestIdentity_test.ts": "3602c92aa594b5320fe5dc55a862796d9e1648210d16701f479c7ba9cf62cb36",
+    "supabase/functions/_shared/retryOutcome.ts": "5b7b522f986e5883463e19016c336587940fdeb1a5270e0b41c8e7226d23b9c0",
+    "supabase/functions/_shared/samaiStoredContinuation.ts": "5aa3373796bb550bab1158900cdf471cdc67189ce82d743adc44f487bd1e53b2",
+    "supabase/functions/process-retry-queue/claimSlot.ts": "ff11f96f699517e8b6f5d8cbb6d33eaa0a202f9a87024d226f456a338e33da9c",
+    "supabase/functions/process-retry-queue/index.ts": "b2b376e39be61248c0254ba4c200acfe51b33866ece0322882c8bed6892b59aa",
+    "supabase/functions/scheduled-daily-sync/index.ts": "273bbcce65440cdc840f38ca2f65464d0d61e00093f012fb2d689f2574fdf867",
+    "supabase/functions/sync-by-work-item/index.ts": "d43789ccc021645cf988221d93512fa254ce8d28aff30799b54c7521abdc8756",
+    "supabase/migrations/20261129180000_samai_stored_retry_handoff.sql": "eb25c7a1ebd61c07895b3679d60f2fa6ed905f4c9a5fa52e265d2478bf240c11",
+    "supabase/migrations/20261129180100_samai_stored_retry_deferral.sql": "48e323a318cd4ae94932f32636ff28b2bb15238c329c994b50f24860d184c90b"
+  },
+  "rollback_order_after_compatible_consumers_restored": [
+    "supabase/release/samai_stored_retry_deferral_rollback_20261129.sql",
+    "supabase/release/rollback_samai_stored_retry_handoff_20261129.sql"
+  ],
+  "isolated_validation": {
+    "manifest_existing": 11,
+    "manifest_regressions": 7,
+    "manifest_sql_and_consumers": 10,
+    "samai_handler_queue_contracts": 21,
+    "retry_sql_contract": 38
+  },
+  "validation_limits": [
+    "No selective Edge deployment from this session",
+    "No full Deno entrypoint type-check",
+    "PostgreSQL 18.6 PGlite versus PostgreSQL 17.6 production",
+    "No multiple-session concurrency or Edge CPU/memory test",
+    "No production recovery or full judicial-effects ingestion acceptance"
+  ],
+  "runbook": "docs/samai-continuation-handoff-20261129.md"
+}

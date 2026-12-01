@@ -22,6 +22,7 @@ import { extractActOrigin, resolveActIdentity, toActIdentityCandidate, buildAnex
 import { loadAllActiveActIdentities, compactActIdentityRow, resolvePersistedAct, ActLoadError, enrichPersistedAct } from "../_shared/actBatchState.ts";
 import { compactSamaiBatchAct, observedTodayInBogota, parseSamaiBatchRequest, samaiBatchPrefix, SAMAI_BATCH_SIZE, storedSamaiPages } from "../_shared/samaiStoredBatches.ts";
 import { fetchStoredSamaiPage } from '../_shared/samaiStoredActPages.ts';
+import { ensureSamaiStoredContinuation, samaiContinuationStop, SamaiContinuationError } from '../_shared/samaiStoredContinuation.ts';
 import { normalizeSamaiActuaciones } from '../_shared/providerAdapters/samaiAdapter.ts';
 import { failureBucket, redundantSuccessTrace, type FailureLedger } from '../_shared/syncFailureEvidence.ts';
 
@@ -1768,6 +1769,15 @@ Deno.serve(withSyncTimeline(async (req) => {
         return errorResponse('DAILY_ADMISSION_UNAVAILABLE', 'La recuperación requiere una admisión terminal y SAMAI habilitado.', 409, traceId);
       }
       const prefix = samaiBatchPrefix(work_item_id, samaiBatch.run);
+      // Repair a previously prepared inventory with no executor, and stop an
+      // expired implicit continuation before any page read or ingestion.
+      // Explicit historical finalization remains available through its own
+      // receipt/fencing contract; a committed finalization is replayable.
+      if (implicitSamaiBatch && samaiBatch.mode !== 'prepare') {
+        const handoff = await ensureSamaiStoredContinuation(supabase, work_item_id, samaiBatch.run);
+        const stopped = samaiContinuationStop(handoff);
+        if (stopped) return jsonResponse(stopped);
+      }
       if (samaiBatch.mode === 'finalize') {
         const { data: finalized, error: finalError } = await supabase.rpc('finalize_samai_stored_recovery', {
           _work_item_id: work_item_id, _run: samaiBatch.run, _cycle_token: gate?.token??null,
@@ -1785,6 +1795,14 @@ Deno.serve(withSyncTimeline(async (req) => {
             return errorResponse('SAMAI_RECOVERY_IDENTITY_MISMATCH','La corrida existente no acredita esta identidad.',409,traceId);
           }
           if(existing.value.finalization?.result)return jsonResponse({...existing.value.finalization.result,cached:true});
+          if (implicitSamaiBatch) {
+            const handoff = await ensureSamaiStoredContinuation(supabase, work_item_id, samaiBatch.run);
+            const stopped = samaiContinuationStop(handoff);
+            if (stopped) return jsonResponse(stopped);
+            return jsonResponse({ok:false,cached:true,pending_upstream:true,code:'SAMAI_STORED_BATCH_PENDING',
+              provider_used:'samai',source_query_attempted:false,samai_batch_recovery:{run:samaiBatch.run,
+                prepared_at:handoff.prepared_at,verified_pages:handoff.verified_pages,expected_pages:handoff.expected_pages}});
+          }
           return jsonResponse({ok:true,cached:true,run:samaiBatch.run,expected:existing.value.expected,pages:existing.value.pages,
             observed:existing.value.observed,snapshot_id:existing.value.snapshot_id,source_query_attempted:false});
         }
@@ -1816,6 +1834,13 @@ Deno.serve(withSyncTimeline(async (req) => {
                 source_act_id:row.source_act_id,row_version:row.source_row_version,raw_inventory_ref:row.raw_inventory_ref}))} : {})}})),
         ]);
         if (saveError) throw saveError;
+        // Preparation alone is not a continuation. Only acknowledge pending
+        // work after the existing durable ACT queue owns this exact run.
+        if (implicitSamaiBatch) {
+          const handoff = await ensureSamaiStoredContinuation(supabase, work_item_id, samaiBatch.run);
+          const stopped = samaiContinuationStop(handoff);
+          if (stopped) return jsonResponse(stopped);
+        }
         const {cycle_token:_internalToken,...publicAttached}=attached;
         return jsonResponse({ok:!implicitSamaiBatch,...publicAttached,source_query_attempted:false,
           ...(implicitSamaiBatch?{pending_upstream:true,code:'SAMAI_STORED_BATCH_PENDING',provider_used:'samai',
@@ -4941,6 +4966,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     const storedPageError=typeof err?.message==='string' && /^SAMAI_STORED_[A-Z0-9_]{1,80}$/.test(err.message)?err.message:null;
     const errorCode = persistenceUnknown ? 'PERSISTENCE_UNKNOWN'
       : persistenceAborted ? 'PERSISTENCE_FAILED'
+      : err instanceof SamaiContinuationError ? err.reason
       : storedPageError ? storedPageError
       : errorDetail.isTimeout ? 'PROVIDER_TIMEOUT'
       : errorDetail.isNetworkError ? 'NETWORK_ERROR'
@@ -4980,7 +5006,7 @@ Deno.serve(withSyncTimeline(async (req) => {
             is_timeout: errorDetail.isTimeout,
             provider_attempts: failureResult?.provider_attempts?.length || 0,
             persistence_unknown: failureResult?.persistence_unknown ?? [],
-            sql_state: err instanceof ActLoadError ? err.sqlState ?? null : null,
+            sql_state: err instanceof ActLoadError || err instanceof SamaiContinuationError ? err.sqlState ?? null : null,
             failure_phase: failurePhase,
             persistence_summary: failureResult?.persistence_summary ?? null,
           },

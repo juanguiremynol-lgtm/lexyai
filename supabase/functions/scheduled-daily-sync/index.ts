@@ -33,7 +33,7 @@ import { requirePrivilegedCaller } from "../_shared/privilegedCaller.ts";
 import { bogotaDay, dailyWindowDue, dailyCompletion } from "../_shared/dailyCompletion.ts";
 import { classifyDailyInvocationError, runDailySourceAttempt } from "../_shared/dailySourceAttempt.ts";
 import { monitoredOrganizations, summarizeDryRun } from "./inventory.ts";
-import { ensureDailySourceManifest } from "../_shared/dailySourceManifest.ts";
+import { bindDailySourceManifestIdentity, ensureDailySourceManifest } from "../_shared/dailySourceManifest.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -430,6 +430,7 @@ Deno.serve(async (req) => {
     const allResults: Array<{
       org_id: string; status: string; synced: number; errors: number;
       dead_lettered: number; timeouts: number; ledger_id?: string;
+      chain_id?: string; run_cutoff_time?: string;
       skipped?: number; failure_reason?: string;
       skipped_radicados?: string[];
       skipped_reasons?: Record<string, number>;
@@ -489,8 +490,9 @@ Deno.serve(async (req) => {
       try {
         const { data: ledgerRow, error: ledgerReadError } = await supabase
           .from("auto_sync_daily_ledger")
-          .select("cursor_last_work_item_id, items_skipped, failure_reason")
+          .select("cursor_last_work_item_id, items_skipped, failure_reason, chain_id")
           .eq("id", partialResult.ledger_id)
+          .eq("run_id", runId)
           .maybeSingle();
         if (ledgerReadError || !ledgerRow) {
           console.warn('[daily-sync] Continuation ledger unavailable', partialResult.ledger_id, ledgerReadError?.code);
@@ -498,6 +500,11 @@ Deno.serve(async (req) => {
         }
 
         const cursor = ledgerRow?.cursor_last_work_item_id;
+        const continuationChainId = ledgerRow.chain_id;
+        if (!continuationChainId) {
+          console.warn('[daily-sync] Continuation chain unavailable', partialResult.ledger_id);
+          continue;
+        }
 
         if (cursor && cursor === resumeAfterId) {
           console.warn(`[daily-sync] No progress detected for org=${partialResult.org_id} — cursor unchanged (${cursor.slice(0, 8)}). Stopping chain.`);
@@ -522,11 +529,11 @@ Deno.serve(async (req) => {
           const nextCount = continuationCount + 1;
           // Merge item_timeout_counts from this run for the next continuation
           const mergedTimeoutCounts = { ...inheritedTimeoutCounts, ...(partialResult.item_timeout_counts || {}) };
-          console.log(`[daily-sync] Scheduling continuation #${nextCount} for org=${partialResult.org_id} cursor=${cursor.slice(0, 8)} chain=${chainId} (skipped=${ledgerRow?.items_skipped ?? '?'}, reason=${ledgerRow?.failure_reason ?? 'none'})`);
+          console.log(`[daily-sync] Scheduling continuation #${nextCount} for org=${partialResult.org_id} cursor=${cursor.slice(0, 8)} chain=${continuationChainId} (skipped=${ledgerRow?.items_skipped ?? '?'}, reason=${ledgerRow?.failure_reason ?? 'none'})`);
           const { data: receipt, error } = await supabase.rpc("enqueue_daily_sync_continuation_20261120", {
             _parent_id: partialResult.ledger_id,
             _run_id: runId,
-            _chain_id: chainId,
+            _chain_id: continuationChainId,
             _resume_after_id: cursor,
             _continuation_count: nextCount,
             _item_timeout_counts: mergedTimeoutCounts,
@@ -703,6 +710,7 @@ async function syncOrganization(
   org_id: string; status: string; synced: number; errors: number;
   dispatched?: number;
   dead_lettered: number; timeouts: number; ledger_id?: string;
+  chain_id?: string; run_cutoff_time?: string;
 
   skipped?: number; failure_reason?: string;
   skipped_radicados?: string[];
@@ -772,17 +780,6 @@ async function syncOrganization(
       return { org_id: orgId, status: lock.status, synced: 0, errors: 0, dead_lettered: 0, timeouts: 0, ledger_id: lock.ledger_id };
     }
     ledgerId = lock.ledger_id;
-
-    // Write chain_id, run_cutoff_time, trigger_source to ledger on initial acquisition
-    await supabase
-      .from("auto_sync_daily_ledger")
-      .update({
-        chain_id: chainId,
-        run_cutoff_time: runCutoffTime,
-        trigger_source: triggerSource,
-        manual_initiator_user_id: manualInitiatorUserId,
-      })
-      .eq("id", ledgerId);
   }
 
   let itemsSucceeded = 0;
@@ -816,6 +813,17 @@ async function syncOrganization(
   }
 
   try {
+    if (!isContinuation) {
+      // Reacquisition rotates run_id, but the initial manifest's chain and
+      // cutoff are immutable. Resolve them before selecting any work.
+      const bound = await bindDailySourceManifestIdentity(supabase, {
+        ledger_id: ledgerId, run_id: runId, organization_id: orgId,
+        run_date: bogotaDay(), chain_id: chainId ?? runId,
+        run_cutoff_time: runCutoffTime ?? new Date().toISOString(),
+      }, { trigger_source: triggerSource, manual_initiator_user_id: manualInitiatorUserId });
+      chainId = bound.chain_id;
+      runCutoffTime = bound.run_cutoff_time;
+    }
     // Preserve historical failures in the tracker. The daily source lease
     // and extraction admission limit attempts for each work item today.
     let allItems = await selectEligibleWorkItems(supabase, orgId, {
@@ -1179,6 +1187,7 @@ async function syncOrganization(
     console.log(`[daily-sync] org=${orgId} done: ${finalStatus} ${itemsSucceeded}✅ ${itemsDispatched}📨 ${itemsFailed}❌ ${itemsSkipped}⏭️ ${deadLetterCount}💀 ${timeoutCount}⏱️ / ${expectedTotal} overflow=${isOverflow}`);
     return {
       org_id: orgId, status: finalStatus, synced: itemsSucceeded, errors: itemsFailed,
+      chain_id: chainId, run_cutoff_time: runCutoffTime,
       dispatched: itemsDispatched,
       dead_lettered: deadLetterCount, timeouts: timeoutCount, ledger_id: ledgerId,
       skipped: itemsSkipped, failure_reason: failureReason ?? undefined,

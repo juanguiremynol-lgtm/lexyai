@@ -77,6 +77,63 @@ async function validateManifest(value: unknown, identity: Pick<DailySourceManife
   return manifest;
 }
 
+type InitialManifestIdentity = Pick<DailySourceManifest,
+  "organization_id" | "run_date" | "chain_id" | "run_cutoff_time"> & {
+  ledger_id: string; run_id: string;
+};
+
+/** A new execution lease does not replace an already frozen source chain. */
+export async function bindDailySourceManifestIdentity(db: any, identity: InitialManifestIdentity,
+  provenance: { trigger_source: string; manual_initiator_user_id: string | null },
+): Promise<InitialManifestIdentity> {
+  const columns = "organization_id,run_date,run_id,chain_id,run_cutoff_time,is_continuation,metadata";
+  const read = () => db.from("auto_sync_daily_ledger").select(columns)
+    .eq("id", identity.ledger_id).eq("run_id", identity.run_id).single();
+  const validateLedger = (row: any) => {
+    if (!row || row.run_id !== identity.run_id) throw new Error("DAILY_SOURCE_LEDGER_CLAIM_LOST");
+    if (row.organization_id !== identity.organization_id || row.run_date !== identity.run_date
+      || row.is_continuation === true) throw new Error("DAILY_SOURCE_LEDGER_IDENTITY_INVALID");
+  };
+  const frozenIdentity = async (row: any): Promise<InitialManifestIdentity | null> => {
+    validateLedger(row);
+    if (!row.metadata?.source_manifest) return null;
+    const manifest = await validateManifest(row.metadata.source_manifest, {
+      organization_id: identity.organization_id, run_date: identity.run_date, chain_id: row.chain_id,
+    });
+    const cutoff = new Date(manifest.run_cutoff_time);
+    // PostgreSQL serializes timestamptz as +00:00 while the original JSON may
+    // use Z. Compare instants, but retain the exact frozen JSON/hash.
+    if (!manifest.chain_id || !Number.isFinite(cutoff.getTime())
+      || cutoff.getTime() !== new Date(row.run_cutoff_time).getTime()
+      || bogotaDay(cutoff) !== identity.run_date) throw new Error("DAILY_SOURCE_LEDGER_IDENTITY_INVALID");
+    return { ...identity, chain_id: manifest.chain_id, run_cutoff_time: manifest.run_cutoff_time };
+  };
+  const current = await read();
+  if (current.error) throw current.error;
+  const frozen = await frozenIdentity(current.data);
+  if (frozen) return frozen;
+
+  const { data, error } = await db.from("auto_sync_daily_ledger").update({
+    chain_id: identity.chain_id, run_cutoff_time: identity.run_cutoff_time, ...provenance,
+  }).eq("id", identity.ledger_id).eq("run_id", identity.run_id)
+    .is("metadata->source_manifest", null).select(columns);
+  if (error) throw error;
+  if (data?.length === 1) {
+    validateLedger(data[0]);
+    if (data[0].chain_id !== identity.chain_id
+      || new Date(data[0].run_cutoff_time).getTime() !== new Date(identity.run_cutoff_time).getTime()) {
+      throw new Error("DAILY_SOURCE_LEDGER_IDENTITY_INVALID");
+    }
+    return identity;
+  }
+  // A concurrent freeze may win, but a lost execution lease cannot dispatch.
+  const raced = await read();
+  if (raced.error) throw raced.error;
+  const winner = await frozenIdentity(raced.data);
+  if (!winner) throw new Error("DAILY_SOURCE_LEDGER_CLAIM_LOST");
+  return winner;
+}
+
 /** Freeze before dispatch. Continuations reuse the original root ledger only. */
 export async function ensureDailySourceManifest(db: any, identity: {
   ledger_id: string; run_id: string; organization_id: string; run_date: string;

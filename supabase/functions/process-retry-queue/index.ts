@@ -4,6 +4,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { requirePrivilegedCaller } from "../_shared/privilegedCaller.ts";
 import { resolveRetryTargets, retrySlots } from "./slots.ts";
+import { claimRetrySlot } from "./claimSlot.ts";
 import { dispatchRetry } from "../_shared/retryDispatch.ts";
 import { breakerDeferral, ppDurableDeferral, retryOutcome, samaiStoredBatchDeferral } from "../_shared/retryOutcome.ts";
 import { isExclusiveSamaiPublication, retryItemDisposition, samaiEnrollmentDecision } from "../_shared/retryEligibility.ts";
@@ -28,18 +29,13 @@ Deno.serve(async req => {
   const body = await req.json().catch(() => ({})) as Record<string, unknown>;
   const selection = resolveRetryTargets(body);
   if (!selection.ok) return json({ ok: false, error: "INVALID_RETRY_TARGET" }, 400);
-  const { ppTaskId, actTaskId } = selection.targets;
   // followup mode: ONLY follow-up slots, by construction (no extraction).
   const followupOnly = body?.mode === "followup";
   const slots = retrySlots(selection.targets, followupOnly);
   try {
     for (const [kind, initial] of slots) {
       if (Date.now() - start > 100_000) break;
-      const { data, error } = initial === "pp_poll"
-        ? await db.rpc("claim_sync_retry_pp_poll", { p_task_id: ppTaskId })
-        : actTaskId
-          ? await db.rpc("claim_sync_retry_act_task", { p_task_id: actTaskId })
-          : await db.rpc("claim_sync_retry", { p_kind: kind, p_initial: initial });
+      const { data, error } = await claimRetrySlot(db, [kind, initial], selection.targets);
       if (error) throw error;
       const task = data?.[0];
       if (!task?.lease_token) { if (followupOnly) break; continue; }
