@@ -1,4 +1,4 @@
-- act-document-presentation: a document is openable only with a dated full reading, or as a legacy own copy with no descarga_estado (labelled unread) — never fabricate availability, never hide valid legacy copies.
+- act-document-presentation offers dated full readings and identifies older own copies with no descarga_estado as unread. A SAMAI DOC, MSG or ZIP original with a dated structure, native grant and historical object receipt has a separate download that rechecks its SHA and size and preserves the original format.
 - notifications use personal notification_user_state and notification_inbox; mutations confirm RPC rows and isolate caches by user/org/category — shared history is immutable to personal actions.
 - Related communication documents resolve explicit certificate, date and title against fully read, attributed documents in the same work item; never relabel them original attachments.
 - Provider ingestion summaries read source-specific work_item_sync_timeline separately from external cache summaries; counts cannot promote a failed attempt to success.

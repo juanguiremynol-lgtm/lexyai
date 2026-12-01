@@ -1,4 +1,5 @@
 import { isAndromedaCopyUrl } from './act-attachments-inventory';
+import { samaiStoredOriginal } from './samai-stored-original';
 
 /** A storage URL and the old `disponible` flag are not reading evidence. */
 function readCopyFormat(doc: Record<string, any>): 'pdf' | 'zip' | 'xlsx' | null {
@@ -23,6 +24,9 @@ function hasDatedObservation(doc: Record<string, any>): boolean {
 }
 
 export function actDocumentPresentation(doc: Record<string, any>, now = Date.now()) {
+  const original = samaiStoredOriginal(doc);
+  if (original) return { href: original.url, stored: true, original, label: 'Copia almacenada con huella verificada',
+    reason: `Original ${original.format.toUpperCase()} con estructura comprobada. La correspondencia de su contenido con la actuación requiere revisión.` };
   const candidates = [doc.gcs_url, doc.url, doc.urlDescarga, doc.urlVer].filter((s): s is string => typeof s === 'string' && /^https:\/\//i.test(s));
   const own = candidates.find(isAndromedaCopyUrl) ?? null;
   const readCopy = own && readCopyFormat(doc);

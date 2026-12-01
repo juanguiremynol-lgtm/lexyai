@@ -3,6 +3,7 @@ import { ActDocumentLinks } from './ActDocumentLinks';
 import { extractActDocumentos, actDocumentoLabel } from '@/lib/act-documentos';
 import { summarizeActAttachments, knownDocumentPendingCause } from '@/lib/act-attachments-inventory';
 import { externalDisplayModeFor } from '@/lib/externalSyncDisplay';
+import { actDocumentPresentation } from '@/lib/act-document-presentation';
 
 export interface ActAttachmentInventoryProps {
   act: {
@@ -48,10 +49,11 @@ export function ActAttachmentInventory({ act }: ActAttachmentInventoryProps) {
     <p className="font-medium">{inventory.anunciados === null ? 'Documentos de la actuación' : `${inventory.anunciados} anexo(s) anunciado(s)`}</p>
     <p className="text-muted-foreground">{inventory.causa}</p>
     {documents.map((doc, index) => {
-      const pending = knownDocumentPendingCause(doc);
+      const presentation = actDocumentPresentation(doc);
+      const pending = presentation.original ? null : knownDocumentPendingCause(doc);
       return <div key={index} className="space-y-1 border-l border-border pl-2">
         <p className="font-medium">{actDocumentoLabel(doc, index)}</p>
-        <ActDocumentLinks document={doc as Record<string, any>} />
+        <ActDocumentLinks document={doc as Record<string, any>} presentation={presentation} />
         {pending && <p className="text-muted-foreground">{pending}</p>}
       </div>;
     })}

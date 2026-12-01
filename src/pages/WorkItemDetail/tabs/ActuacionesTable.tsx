@@ -306,7 +306,7 @@ function SamaiDocumentInventory({ act }: { act: WorkItemAct }) {
       {documents.map((doc, index) => {
         const d = doc as unknown as Record<string, unknown>;
         const presentation = actDocumentPresentation(d);
-        const cause = knownDocumentPendingCause(doc);
+        const cause = presentation.original ? null : knownDocumentPendingCause(doc);
         const fileReading = d.archivo_verificacion as { formato?: string; lectura_completa?: boolean; crc_comprobado?: boolean; miembros?: { name: string }[]; hojas_leidas?: number } | undefined;
         const pdfReading = d.pdf_verificacion as { paginas?: number; avisos_lector?: string } | undefined;
         return (
