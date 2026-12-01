@@ -41,6 +41,24 @@ function ppFixture(kind = 'auto', article = '272358311') {
 }
 
 describe('original public PP document correspondence', () => {
+  it('requires the full case number when an authenticated package page names the executing court instead of the origin', async () => {
+    const radicado = '05001400300220260000100';
+    const row = { ...base, remote_url: 'https://publicacionesprocesales.ramajudicial.gov.co/c/document_library/get_file?uuid=fixture' };
+    for (const [caseText, expected] of [['2026-00001', false], [radicado, true]] as const) {
+      const h = harness(row);
+      const originalInspect = h.ports.inspect;
+      h.ports.inspect = async (input, pages) => ({ ...await originalInspect(input, pages),
+        pageTexts: ['JUZGADO 002 DE EJECUCIÓN CIVIL MUNICIPAL DE MEDELLÍN\n' + caseText] });
+      h.ports.publication = async () => ({ pdf_url: row.remote_url, source_radicado: radicado,
+        raw_data: { recuperacion_oficial: [{ url: row.remote_url, sha256: digest, article_id: '123',
+          id_despacho: '05001', fecha: '2026-11-30', paquete: { radicado, despacho_autor: radicado.slice(0, 12),
+            despacho_autor_nombre: 'JUZGADO 002 CIVIL MUNICIPAL DE MEDELLÍN', publicador: '05001', paginas_caso: [[1, 1]] } }] } });
+      expect((await recoverEstadoAttachment(row, h.ports)).success).toBe(expected);
+      expect(h.availability.at(-1)?.available).toBe(expected);
+      expect(h.patches.at(-1)).toMatchObject({ status: expected ? 'downloaded' : 'pending',
+        validation_evidence: { paquete: { verificado: expected } } });
+    }
+  });
   it('accepts an explicitly advertised legacy native key without an article directory', () => {
     const { pub } = ppFixture();
     const path = `${ppCase}/raw/actuaciones/Auto.pdf`;

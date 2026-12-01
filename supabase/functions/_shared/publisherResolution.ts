@@ -47,6 +47,12 @@ const SPECIALTY_WORDS = ['CIVIL', 'MUNICIPAL', 'CIRCUITO', 'PROMISCUO', 'FAMILIA
 /** Parses "JUZGADO 002 CIVIL MUNICIPAL DE RIONEGRO" / "02 CIVIL MUNICIPAL DE RIONEGRO". */
 export function parseDespachoName(name: string): DespachoName | null {
   const text = normalizeText(name).replace(/^JUZGADO\s+/, '');
+  if (['EJECUCION', 'CIVIL', 'MUNICIPAL'].every(word => text.split(' ').includes(word))) {
+    const execution = /^(\d{1,3}|[A-Z]+)(?:\s*\(\d+\))? (?:DE EJECUCION CIVIL MUNICIPAL|CIVIL MUNICIPAL (?:DE )?EJECUCION(?: DE SENTENCIAS)?) DE ([A-Z ]+)$/.exec(text);
+    if (!execution || /\b(?:JUZGADO|EJECUCION|SENTENCIAS|TRANSITORIO|CIVIL|MUNICIPAL|ANTES)\b/.test(execution[2])) return null;
+    const number = Number(execution[1]) || ORDINALS[execution[1].toLowerCase()];
+    return number ? { number, specialty: ['CIVIL', 'MUNICIPAL', 'EJECUCION'], municipality: execution[2] } : null;
+  }
   const m = /^(\d{1,3}|[A-Z]+)\b\s*(?:\(\d+\)\s*)?(.*?)\s+DE\s+([A-Z ]+?)\s*$/.exec(text);
   if (!m) return null;
   const number = /^\d+$/.test(m[1]) ? parseInt(m[1], 10) : ORDINALS[m[1].toLowerCase()];
@@ -61,19 +67,38 @@ export function articleNamesAuthorDespacho(articleTitle: string, authorityName: 
   const author = parseDespachoName(authorityName);
   if (!author) return false;
   const title = normalizeText(articleTitle);
-  const re = /\b(\d{1,3})\s*(?:\(\d+\)\s*)?((?:CIVIL|MUNICIPAL|CIRCUITO|PROMISCUO|FAMILIA|LABORAL|PENAL|ADMINISTRATIVO|PEQUENAS|CAUSAS|DE|Y|\s)+?)\s+DE\s+([A-Z ]+?)(?:\s+DE\s+\d|\s*$|\s+-)/g;
+  const re = /\b(\d{1,3})\s*(?:\(\d+\)\s*)?((?:CIVIL|MUNICIPAL|EJECUCION|SENTENCIAS|CIRCUITO|PROMISCUO|FAMILIA|LABORAL|PENAL|ADMINISTRATIVO|PEQUENAS|CAUSAS|DE|Y|\s)+?)\s+DE\s+([A-Z ]+?)(?:\s+DE\s+\d|\s*$|\s+-)/g;
   for (const m of title.matchAll(re)) {
-    if (parseInt(m[1], 10) !== author.number) continue;
-    const spec = m[2].split(' ').filter((w) => SPECIALTY_WORDS.includes(w));
-    if (spec.join(' ') !== author.specialty.join(' ')) continue;
-    if (m[3].trim() !== author.municipality) continue;
-    return true;
+    const named = parseDespachoName(`${m[1]} ${m[2].trim()} DE ${m[3].trim()}`);
+    if (named?.number === author.number && named.municipality === author.municipality
+      && named.specialty.join(' ') === author.specialty.join(' ')) return true;
   }
   return false;
 }
 
-function collapseDigitSeparators(text: string): string {
-  return text.replace(/(?<=\d)[\s\-.]+(?=\d)/g, '');
+function municipalPageCanUseShortNumber(raw: string, radicado: string, authorityName: string, ownPublisher: boolean): boolean {
+  const kind = radicado.slice(5, 9);
+  if (kind !== '4303' && kind !== '4003') return true;
+  if (!radicado.endsWith('00')) return false;
+  const expectedNumber = Number(radicado.slice(9, 12));
+  const expectedSpecialty = kind === '4303' ? 'CIVIL MUNICIPAL EJECUCION' : 'CIVIL MUNICIPAL';
+  const matchesOrigin = (name: DespachoName | null): name is DespachoName =>
+    !!name && name.number === expectedNumber && name.specialty.join(' ') === expectedSpecialty;
+  const author = parseDespachoName(authorityName);
+  if (authorityName && !matchesOrigin(author)) return false;
+  const text = normalizeText(raw);
+  if (kind === '4003' && !/\bEJECUCION\b/.test(text)) return true;
+  // PDF.js supplies joined text runs. Look for the actual court label
+  // anywhere on the page, even below a Republic/department heading.
+  const labels = [...text.matchAll(/\bJUZGADO\s+(\d{1,3}|[A-Z]+)(?:\s*\(\d+\))?\s+(DE EJECUCION CIVIL MUNICIPAL|CIVIL MUNICIPAL(?: (?:DE )?EJECUCION(?: DE SENTENCIAS)?)?) DE /g)];
+  if (!labels.length) return ownPublisher && !/\bJUZGADO\b/.test(text);
+  if (labels.length !== [...text.matchAll(/\bJUZGADO\s+(?:\d{1,3}|PRIMERO|SEGUNDO|TERCERO|CUARTO|QUINTO|SEXTO|SEPTIMO|OCTAVO|NOVENO|DECIMO)\b/g)].length) return false;
+  return labels.every(match => {
+    const number = Number(match[1]) || ORDINALS[match[1].toLowerCase()];
+    const after = text.slice(match.index! + match[0].length);
+    return number === expectedNumber && match[2].includes('EJECUCION') === (kind === '4303')
+      && (!author || after.startsWith(author.municipality) && !/[A-Z]/.test(after[author.municipality.length] || ' '));
+  });
 }
 
 /** 1-indexed pages of a package where this case appears. `authorIsPublisher`
@@ -85,9 +110,11 @@ export function locateCaseInPackagePages(pageTexts: string[], radicado: string, 
   const year = radicado.slice(12, 16);
   const consecutive = parseInt(radicado.slice(16, 21), 10);
   const author = parseDespachoName(authorityName);
+  const fullCase = new RegExp(`(?<!\\d)${radicado.split('').join('[\\s.\\-–—/]*')}(?!\\d)`);
   const pages: number[] = [];
   pageTexts.forEach((raw, index) => {
-    if (collapseDigitSeparators(raw).includes(radicado)) { pages.push(index + 1); return; }
+    if (fullCase.test(raw)) { pages.push(index + 1); return; }
+    if (!municipalPageCanUseShortNumber(raw, radicado, authorityName, authorIsPublisher)) return;
     const text = normalizeText(raw);
     const namesAuthor = authorIsPublisher || !!author && text.includes(author.municipality)
       && new RegExp(`\\b0*${author.number}\\b`).test(text)

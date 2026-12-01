@@ -38,6 +38,26 @@ Deno.test("declared ranges must each contain a located page", () => {
   assert(!verifyDeclaredCasePages([5], []));
 });
 
+Deno.test("a municipal executing court cannot lend its short case number to the ordinary court", () => {
+  const origin = "JUZGADO 002 CIVIL MUNICIPAL DE MEDELLÍN";
+  const execution = "JUZGADO 002 DE EJECUCIÓN CIVIL MUNICIPAL DE MEDELLÍN";
+  const cpnu = "JUZGADO 002 CIVIL MUNICIPAL DE EJECUCIÓN DE SENTENCIAS DE MEDELLÍN";
+  const radicado = "05001400300220260000100";
+  const pages = [execution + "\n2026-00001", origin + "\n2026-00001", cpnu + "\n" + radicado,
+    execution + "\n0" + radicado + "7", execution + "\n" + origin + "\n2026-00001"];
+  for (const isPublisher of [false, true]) {
+    assertEquals(locateCaseInPackagePages(pages, radicado, origin, isPublisher), [2, 3]);
+  }
+  assert(!articleNamesAuthorDespacho("Estado - " + execution, origin));
+  assert(articleNamesAuthorDespacho("Estado - " + cpnu, execution));
+  assertEquals(locateCaseInPackagePages([execution + "\n2026-00001"], "05001430300220260000100", cpnu), [1]);
+  assertEquals(locateCaseInPackagePages([execution + "\n2026-00001"], radicado, execution), []);
+  assertEquals(locateCaseInPackagePages([execution + "\n2026-00001"], radicado, "", true), []);
+  const joined = "REPUBLICA DE COLOMBIA RAMA JUDICIAL " + execution + " RADICADO 2026-00001";
+  assertEquals(locateCaseInPackagePages([joined], radicado, origin, true), []);
+  assertEquals(locateCaseInPackagePages([joined], "05001430300220260000100", cpnu), [1]);
+});
+
 Deno.test("short form without page context only when the author despacho is the publisher", () => {
   const pages = ["2026-456 VERBAL SUMARIO"];
   assertEquals(locateCaseInPackagePages(pages, "05607408900120260045600", "JUZGADO 001 PROMISCUO MUNICIPAL DE EL RETIRO"), []);
