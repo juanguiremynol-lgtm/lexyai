@@ -30,6 +30,7 @@ DECLARE
   rec jsonb;
   result jsonb;
   identity_count integer;
+  mirrored boolean;
   publication public.work_item_publicaciones;
   ts constant text := '2026-10-27T12:00:00.000Z';
   comment_state constant text := 'Estado impreso 179, página 1, primera fila. Las dos fichas del portal lo identifican como 180. Publicación y fijación: 27/10/2026. La fila indica 26/10/2026 como fecha del auto.';
@@ -89,8 +90,16 @@ BEGIN
          (p.raw_data->>'article_id' IN ('276130835','276257879') OR p.pdf_url=doc->>'official')))
       ORDER BY p.id LIMIT 1 FOR UPDATE;
     IF FOUND THEN
+      -- A regional 403 may promote the verified native mirror. Its original
+      -- portal link and failure remain bound to this same attachment claim.
+      SELECT EXISTS (SELECT FROM public.estado_attachment_queue q WHERE q.publicacion_id=publication.id
+        AND q.work_item_id=wi AND q.organization_id=org AND q.remote_url=publication.pdf_url
+        AND q.validation_evidence#>>'{original_transport,url}'=doc->>'official'
+        AND q.validation_evidence#>>'{original_transport,expected_sha256}'=doc->>'sha256'
+        AND q.validation_evidence#>>'{original_transport,replacement}'=publication.pdf_url
+        AND q.validation_evidence#>>'{original_transport,failure}'='origin_http_403') INTO mirrored;
       IF publication.provenance->'pp_reviewed_article_files' IS DISTINCT FROM review OR publication.is_archived
-        OR publication.organization_id<>org OR publication.pdf_url IS DISTINCT FROM (doc->>'official')
+        OR publication.organization_id<>org OR (publication.pdf_url IS DISTINCT FROM (doc->>'official') AND NOT mirrored)
         OR publication.hash_fingerprint<>item.fingerprint THEN RAISE EXCEPTION 'PP_REVIEWED_EXISTING_ROW_CONFLICT'; END IF;
     ELSE
       result := public.rpc_upsert_work_item_publicaciones(rec);
@@ -108,6 +117,6 @@ BEGIN
         WHERE id=publication.id;
     END IF;
     INSERT INTO public.estado_attachment_queue(work_item_id,publicacion_id,organization_id,remote_url,filename)
-      VALUES(wi,publication.id,org,doc->>'official',doc->>'filename') ON CONFLICT(publicacion_id,remote_url) DO NOTHING;
+      VALUES(wi,publication.id,org,publication.pdf_url,doc->>'filename') ON CONFLICT(publicacion_id,remote_url) DO NOTHING;
   END LOOP;
 END $operation$;
