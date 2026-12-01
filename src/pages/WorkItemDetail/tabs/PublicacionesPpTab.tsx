@@ -64,6 +64,7 @@ interface LocalPub {
   id: string;
   printed_observations?: unknown;
   title: string | null;
+  annotation: string | null;
   source: string | null;
   fecha_fijacion: string | null;
   fecha_providencia: string | null;
@@ -84,7 +85,7 @@ function mapLocalPubToAct(p: LocalPub, fecha: string | null): WorkItemAct {
     owner_id: "",
     work_item_id: "",
     description: p.title || "Sin descripción",
-    event_summary: null,
+    event_summary: p.annotation?.trim() || null,
     act_date: dateKey(fecha),
     act_date_raw: fecha,
     event_date: null,
@@ -129,7 +130,7 @@ export function PublicacionesPpTab({ workItem }: Props) {
       const { data: pubs, error } = await supabase
         .from("work_item_publicaciones")
         .select(
-          `id, title, source, tipo_publicacion, fecha_fijacion, fecha_providencia, published_at, date_source, detected_at, pdf_url, pdf_storage_path, raw_data, ${PRINTED_DATE_SELECT}`,
+          `id, title, annotation, source, tipo_publicacion, fecha_fijacion, fecha_providencia, published_at, date_source, detected_at, pdf_url, pdf_storage_path, raw_data, ${PRINTED_DATE_SELECT}`,
         )
         .eq("work_item_id", workItem.id)
         .eq("source", "publicaciones")
@@ -311,6 +312,7 @@ export function PublicacionesPpTab({ workItem }: Props) {
       fuente: "PP",
       advertencia_fecha: pub ? publicationTitleDateNotice(pub.title, pub.fecha_providencia) : null,
       title: act.description || "Sin descripción",
+      descripcion: act.event_summary,
       despacho: act.despacho || workItem.authority_name || null,
       tipo_documento: rawTipo,
       fecha: act.act_date || act.act_date_raw || null,
