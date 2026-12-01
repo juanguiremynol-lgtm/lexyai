@@ -29742,6 +29742,20 @@ export type Database = {
           texto_prefix: string
         }[]
       }
+      pp_current_reviewed_order_dates: {
+        Args: { p_ids: string[] }
+        Returns: {
+          publication_id: string
+          article: string
+          printed_order_date: string
+          compared_date: string
+          compared_source: string
+          sheet_page: number | null
+          sheet_sha256: string | null
+          order_sha256: string
+          reviewed_at: string
+        }[]
+      }
       purge_old_data_access_logs: {
         Args: { p_retention_days?: number }
         Returns: number

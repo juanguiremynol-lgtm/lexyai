@@ -131,7 +131,23 @@ DO $$ BEGIN
 END $$;
 UPDATE public.work_item_publicaciones SET fecha_providencia='2024-03-02 12:00Z' WHERE right(id::text,1)='5';
 DO $$ BEGIN ASSERT (SELECT fecha_providencia='2024-03-01 12:00Z' FROM public.work_item_publicaciones WHERE right(id::text,1)='5'); END $$;
+ALTER TABLE public.work_items ADD COLUMN owner_id uuid, ADD COLUMN organization_id uuid;
+UPDATE public.work_items SET owner_id='00000000-0000-4000-8000-000000000001';
+CREATE SCHEMA auth;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('test.caller',true),'')::uuid$$;
+CREATE FUNCTION public.is_business_org_admin(uuid) RETURNS boolean LANGUAGE sql AS $$SELECT false$$;
+\ir ../migrations/20261201022000_pp_reviewed_date_reader.sql
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM public.pp_current_reviewed_order_dates(ARRAY['00000000-0000-4000-8000-000000000005']::uuid[])); END $$;
+SET LOCAL test.caller='00000000-0000-4000-8000-000000000001';
+DO $$ BEGIN ASSERT (SELECT compared_source='dato_proveedor' AND printed_order_date='2024-03-01' AND compared_date='2024-03-02'
+  AND sheet_sha256 IS NULL AND sheet_page IS NULL FROM public.pp_current_reviewed_order_dates(ARRAY['00000000-0000-4000-8000-000000000005']::uuid[])); END $$;
+SET LOCAL test.caller='00000000-0000-4000-8000-000000000009';
+DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM public.pp_current_reviewed_order_dates(ARRAY['00000000-0000-4000-8000-000000000005']::uuid[])); END $$;
+RESET ROLE;
 UPDATE storage.objects SET version='different-copy';
+SET LOCAL test.caller='00000000-0000-4000-8000-000000000001';
+DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM public.pp_current_reviewed_order_dates(ARRAY['00000000-0000-4000-8000-000000000005']::uuid[])); END $$;
 UPDATE public.work_item_publicaciones SET fecha_providencia='2024-03-05 12:00Z' WHERE right(id::text,1)='5';
 DO $$ BEGIN ASSERT (SELECT fecha_providencia='2024-03-05 12:00Z' FROM public.work_item_publicaciones WHERE right(id::text,1)='5'); END $$;
 DELETE FROM public.work_item_publicaciones WHERE right(id::text,1)='5';

@@ -33,6 +33,20 @@ beforeEach(() => {
   mock.rpc.mockResolvedValue({ data: [], error: null });
 });
 describe("publication association through real MCP handlers", () => {
+  it.each([["fila_planilla_pdf",3],["dato_proveedor",null]])("reports the current original and distinguishes %s", async (source,page) => {
+    mock.results.work_item_publicaciones = {data:[{id:"a",fecha_providencia:"2024-03-01T12:00:00Z"}],error:null};
+    mock.rpc.mockImplementation(async name => name === "pp_current_reviewed_order_dates" ? {data:[{
+      publication_id:"a",article:"123",printed_order_date:"2024-03-01",compared_date:"2024-03-02",
+      compared_source:source,sheet_page:page,sheet_sha256:page?"a".repeat(64):null,order_sha256:"b".repeat(64),reviewed_at:"2024-04-01",
+    }],error:null} : {data:null,error:{message:"unavailable prefix"}});
+    const result = await list.handler({id:"synthetic-matter"} as never,ctx) as any;
+    expect(result.structuredContent.publicaciones[0]).toMatchObject({
+      fecha_providencia:"2024-03-01T12:00:00Z",fecha_auto_encabezado:"2024-03-01",
+      fecha_auto_encabezado_estado:"detectada",cotejo_fecha_documental_estado:"verificado",
+      discrepancia_fecha_providencia:{fecha_estructurada:"2024-03-02",fecha_providencia_actual:"2024-03-01",
+        fecha_encabezado:"2024-03-01",procedencia_estructurada:source,pagina_planilla:page,pagina_auto:1},
+    });
+  });
   it.each([list, detail, recent, today])("preserves the registered date and exposes only documentary readings of that publication", async tool => {
     const evidence = { publication_id:"a", original_sha256:"a".repeat(64), first_page:8, last_page:9,
       printed_fixation:"2026-10-22", recorded_fixation:"2026-10-21", observed_at:"2026-11-13T17:00:00Z", source_article:"1234",

@@ -1061,11 +1061,26 @@ function publicationTitleDateDiscrepancy(title, fechaProvidencia) {
   return { fecha_titulo: fechaTitulo, fecha_providencia: fechaGuardada };
 }
 
+// src/lib/reviewed-order-dates.ts
+async function readOrderDateReviews(ids, read) {
+  const distinct = [...new Set(ids)];
+  const reviews = [];
+  for (let offset = 0; offset < distinct.length; offset += 200) {
+    const batch = distinct.slice(offset, offset + 200);
+    const { data, error } = await read(batch);
+    if (error) throw new Error(error.message);
+    for (const review of data ?? []) {
+      if (batch.includes(review.publication_id)) reviews.push(review);
+    }
+  }
+  return reviews;
+}
+
 // src/lib/mcp/tools/list-publicaciones.ts
 var list_publicaciones_default = defineTool6({
   name: "list_publicaciones",
   title: "Estados electr\xF3nicos de un asunto",
-  description: "Lists electronic estados / publicaciones procesales for one matter, newest fijaci\xF3n first. Identify the matter by radicado or work item id. Cada fila conserva la fecha_providencia estructurada de la fuente y a\xF1ade una se\xF1al de calidad: fecha_auto_encabezado (fecha candidata detectada solo en un segmento de encabezado reconocible y delimitado del texto del auto \u2014contexto de despacho/tribunal, antes del primer campo de identificaci\xF3n procesal y una \xFAnica fecha v\xE1lida en l\xEDnea de lugar y fecha; planillas de estados, citas, fechas m\xFAltiples o vinculaci\xF3n dudosa dan null=desconocido\u2014), su estado (detectada|desconocida|no_verificable) y discrepancia_fecha_providencia con ambas procedencias cuando difieren. discrepancia_fecha_titulo compara la fecha guardada con la fecha incluida en el t\xEDtulo, sin acreditar cu\xE1l es correcta. Nunca devuelve el texto del auto ni reescribe la fecha fuente. Incluye historial con asociaci\xF3n no acreditada se\xF1alada y procedencia; sin alerta no prueba acreditaci\xF3n. Conteos de p\xE1gina, no totales ni \xFAltimo estado acreditado. Contin\xFAa con next_offset.",
+  description: "Lists electronic estados / publicaciones procesales for one matter, newest fijaci\xF3n first. Identify the matter by radicado or work item id. Cada fila conserva la fecha_providencia estructurada de la fuente y a\xF1ade una se\xF1al de calidad: fecha_auto_encabezado (fecha candidata detectada solo en un segmento de encabezado reconocible y delimitado del texto del auto \u2014contexto de despacho/tribunal, antes del primer campo de identificaci\xF3n procesal y una \xFAnica fecha v\xE1lida en l\xEDnea de lugar y fecha; planillas de estados, citas, fechas m\xFAltiples o vinculaci\xF3n dudosa dan null=desconocido\u2014), su estado (detectada|desconocida|no_verificable) y discrepancia_fecha_providencia con ambas procedencias cuando difieren. Si hay un cotejo de los PDF vigentes, identifica la fecha impresa en la providencia, la fecha de la fila de la planilla o el dato del proveedor, sus p\xE1ginas y huellas. discrepancia_fecha_titulo compara la fecha guardada con la fecha incluida en el t\xEDtulo, sin acreditar cu\xE1l es correcta. Nunca devuelve el texto del auto ni reescribe la fecha fuente. Incluye historial con asociaci\xF3n no acreditada se\xF1alada y procedencia; sin alerta no prueba acreditaci\xF3n. Conteos de p\xE1gina, no totales ni \xFAltimo estado acreditado. Contin\xFAa con next_offset.",
   inputSchema: {
     radicado: z6.string().trim().optional().describe("Radicado en cualquier forma: 23 d\xEDgitos, con guiones, con espacios, base de 21 d\xEDgitos, 22 d\xEDgitos sin cero inicial o base+instancia."),
     id: z6.string().uuid().optional().describe("UUID del asunto."),
@@ -1091,10 +1106,18 @@ var list_publicaciones_default = defineTool6({
     const rows = (data ?? []).slice(0, limit ?? 50);
     let headerState = "ok";
     const headerDates = /* @__PURE__ */ new Map();
+    const reviewedDates = /* @__PURE__ */ new Map();
+    let reviewFailed = false;
     if (rows.length) {
-      const { data: prefixes, error: pErr } = await sb.rpc("publicacion_auto_text_prefix", {
-        p_ids: rows.map((r) => r.id)
-      });
+      const ids = rows.map((r) => r.id);
+      const [{ data: prefixes, error: pErr }, reviews] = await Promise.all([
+        sb.rpc("publicacion_auto_text_prefix", { p_ids: ids }),
+        readOrderDateReviews(ids, (p_ids) => sb.rpc("pp_current_reviewed_order_dates", { p_ids })).catch(() => {
+          reviewFailed = true;
+          return [];
+        })
+      ]);
+      for (const review of reviews) reviewedDates.set(review.publication_id, review);
       if (pErr) {
         headerState = "no_verificable";
       } else {
@@ -1104,9 +1127,22 @@ var list_publicaciones_default = defineTool6({
       }
     }
     const publicaciones = rows.map((r) => {
-      const candidate = headerDates.get(r.id) ?? null;
+      const review = reviewedDates.get(r.id);
+      const candidate = review?.printed_order_date ?? headerDates.get(r.id) ?? null;
       const structured = typeof r.fecha_providencia === "string" ? r.fecha_providencia.slice(0, 10) : null;
-      const discrepancia = structured && candidate && structured !== candidate ? {
+      const discrepancia = review ? {
+        fecha_estructurada: review.compared_date,
+        fecha_encabezado: review.printed_order_date,
+        procedencia_estructurada: review.compared_source,
+        procedencia_encabezado: "providencia_pdf_original",
+        fecha_providencia_actual: structured,
+        articulo: review.article,
+        pagina_auto: 1,
+        sha256_auto: review.order_sha256,
+        pagina_planilla: review.sheet_page,
+        sha256_planilla: review.sheet_sha256,
+        cotejado_en: review.reviewed_at
+      } : structured && candidate && structured !== candidate ? {
         fecha_estructurada: structured,
         fecha_encabezado: candidate,
         procedencia_estructurada: "fuente",
@@ -1115,9 +1151,10 @@ var list_publicaciones_default = defineTool6({
       return {
         ...publicationAssociation(r, item.radicado),
         discrepancia_fecha_titulo: publicationTitleDateDiscrepancy(r.title, r.fecha_providencia),
-        fecha_auto_encabezado: headerState === "no_verificable" ? null : candidate,
-        fecha_auto_encabezado_estado: headerState === "no_verificable" ? "no_verificable" : candidate ? "detectada" : "desconocida",
-        discrepancia_fecha_providencia: discrepancia
+        fecha_auto_encabezado: candidate,
+        fecha_auto_encabezado_estado: review ? "detectada" : headerState === "no_verificable" ? "no_verificable" : candidate ? "detectada" : "desconocida",
+        discrepancia_fecha_providencia: discrepancia,
+        cotejo_fecha_documental_estado: review ? "verificado" : reviewFailed ? "no_verificable" : "sin_cotejo_vigente"
       };
     });
     return textResult(
@@ -4252,7 +4289,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-6"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-7"
   }),
   tools: [
     get_user_context_default,
