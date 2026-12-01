@@ -1,4 +1,4 @@
-import { sameSamaiGrant } from './samaiGrantIdentity.ts';
+import { sameSamaiGrant, samaiGrantIdentity } from './samaiGrantIdentity.ts';
 import { documentObservationAt, mergeDocumentObservation, hasArchiveReading, observationCanonicalizer, sameDocumentObservation } from './actDocumentObservation.ts';
 /**
  * actDocumentos.ts — ITERATION 60.
@@ -126,6 +126,28 @@ export function normalizeActDocumentos(raw: unknown, canonical: (value: any) => 
   return mergeActDocumentos([], out, canonical) ?? [];
 }
 
+/** A reconciliation may already have retained the full historical descriptor
+ * inside its attributed native row. Only suppress that exact retained input.
+ * A changed object, grant, attribution, or previously unseen history survives. */
+function retainedSamaiAlias(canonical: ActDocumento, candidate: ActDocumento): boolean {
+  const proof = canonical.alias_cache_samai as Record<string, any> | undefined;
+  if (!proof || candidate.origen !== 'backfill_2026-09-05_por_radicado_indice' ||
+      proof.radicado !== canonical.radicado || proof.indice !== String(canonical.indice_actuacion ?? '').replace(/^0+(?=\d)/, '') ||
+      !/^[0-9a-f]{64}$/.test(proof.sha256) || !Number.isSafeInteger(proof.bytes) || proof.bytes < 0) return false;
+  const identity = samaiGrantIdentity(canonical);
+  if (!identity || JSON.parse(identity)[1] !== proof.sha256.toUpperCase() ||
+      (canonical.sha256 != null && canonical.sha256 !== proof.sha256)) return false;
+  const retained = proof.descriptor;
+  if (!retained || retained.origen !== candidate.origen || !retained.nombre || retained.nombre !== candidate.nombre ||
+      retained.bytes !== proof.bytes || retained.objeto_creado_en !== candidate.objeto_creado_en) return false;
+  // Database projections can omit opaque history. The full retained copy is
+  // evidence for that projection, but never subsumes a new historical variant.
+  const { metadata_variants: priorHistory, ...prior } = retained;
+  const { metadata_variants: nextHistory, ...next } = candidate;
+  return sameDocumentObservation(prior, next) &&
+    (nextHistory == null || sameDocumentObservation(priorHistory, nextHistory));
+}
+
 /** Additive union: filenames alone cannot identify two different documents. */
 /** `canonicalObservation` may be shared only by merges over the same immutable
  * fresh read (one enrichment attempt); stored variant histories are then
@@ -137,6 +159,14 @@ export function mergeActDocumentos(existing: unknown, incoming: unknown, canonic
     if (!value || typeof value !== 'object') continue;
     const doc = { ...value } as ActDocumento;
     if (failedDownload(doc)) doc.disponible = false;
+    const archived = out.findIndex(old => retainedSamaiAlias(old, doc) || retainedSamaiAlias(doc, old));
+    if (archived >= 0) {
+      const previous = out[archived];
+      const canonical = retainedSamaiAlias(previous, doc) ? previous : doc;
+      const slots = [...new Set([previous, doc].flatMap(d => Array.isArray(d.__samai_stored_slots) ? d.__samai_stored_slots : []))];
+      out[archived] = slots.length ? { ...canonical, __samai_stored_slots: slots } : canonical;
+      continue;
+    }
     const index = out.findIndex((old) => {
       if (old.sha256 && doc.sha256 && old.sha256 !== doc.sha256) return false;
       const grant = sameSamaiGrant(old,doc);
