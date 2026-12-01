@@ -126,26 +126,74 @@ export function normalizeActDocumentos(raw: unknown, canonical: (value: any) => 
   return mergeActDocumentos([], out, canonical) ?? [];
 }
 
+const historicalSamaiOrigin = 'backfill_2026-09-05_por_radicado_indice';
+
+function hasSamaiAliasProof(doc: ActDocumento): boolean {
+  return !!doc.alias_cache_samai || (Array.isArray(doc.aliases_cache_samai) && doc.aliases_cache_samai.length > 0);
+}
+
 /** A reconciliation may already have retained the full historical descriptor
- * inside its attributed native row. Only suppress that exact retained input.
- * A changed object, grant, attribution, or previously unseen history survives. */
+ * inside its attributed native row. Only suppress that exact retained input. */
 function retainedSamaiAlias(canonical: ActDocumento, candidate: ActDocumento): boolean {
-  const proof = canonical.alias_cache_samai as Record<string, any> | undefined;
-  if (!proof || candidate.origen !== 'backfill_2026-09-05_por_radicado_indice' ||
-      proof.radicado !== canonical.radicado || proof.indice !== String(canonical.indice_actuacion ?? '').replace(/^0+(?=\d)/, '') ||
-      !/^[0-9a-f]{64}$/.test(proof.sha256) || !Number.isSafeInteger(proof.bytes) || proof.bytes < 0) return false;
+  if (candidate.origen !== historicalSamaiOrigin) return false;
   const identity = samaiGrantIdentity(canonical);
-  if (!identity || JSON.parse(identity)[1] !== proof.sha256.toUpperCase() ||
-      (canonical.sha256 != null && canonical.sha256 !== proof.sha256)) return false;
-  const retained = proof.descriptor;
-  if (!retained || retained.origen !== candidate.origen || !retained.nombre || retained.nombre !== candidate.nombre ||
-      retained.bytes !== proof.bytes || retained.objeto_creado_en !== candidate.objeto_creado_en) return false;
-  // Database projections can omit opaque history. The full retained copy is
-  // evidence for that projection, but never subsumes a new historical variant.
-  const { metadata_variants: priorHistory, ...prior } = retained;
-  const { metadata_variants: nextHistory, ...next } = candidate;
-  return sameDocumentObservation(prior, next) &&
-    (nextHistory == null || sameDocumentObservation(priorHistory, nextHistory));
+  if (!identity) return false;
+  const [radicado, hash] = JSON.parse(identity);
+  const index = String(canonical.indice_actuacion ?? '').replace(/^0+(?=\d)/, '');
+  function matches(value: unknown, requireObjectUrl: boolean): boolean {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const proof = value as Record<string, any>;
+    if (proof.radicado !== radicado || proof.radicado !== canonical.radicado || !index || proof.indice !== index ||
+        typeof proof.sha256 !== 'string' || proof.sha256 !== hash.toLowerCase() ||
+        (canonical.sha256 != null && canonical.sha256 !== proof.sha256) ||
+        !Number.isSafeInteger(proof.bytes) || proof.bytes < 0) return false;
+    const retained = proof.descriptor;
+    if (!retained || retained.origen !== candidate.origen || !retained.nombre || retained.nombre !== candidate.nombre ||
+        retained.bytes !== proof.bytes || retained.objeto_creado_en !== candidate.objeto_creado_en) return false;
+    if (requireObjectUrl) {
+      const prefix = `https://storage.googleapis.com/andromeda-samai-documentos-2026/samai/${radicado}/`;
+      if (typeof proof.url_objeto !== 'string' || proof.url_objeto !== retained.gcs_url ||
+          !proof.url_objeto.startsWith(prefix) || proof.url_objeto.length === prefix.length) return false;
+    }
+    // Compact reads omit opaque history. New historical variants must survive.
+    const { metadata_variants: priorHistory, ...prior } = retained;
+    const { metadata_variants: nextHistory, ...next } = candidate;
+    return sameDocumentObservation(prior, next) &&
+      (nextHistory == null || sameDocumentObservation(priorHistory, nextHistory));
+  }
+  return matches(canonical.alias_cache_samai, false) || (Array.isArray(canonical.aliases_cache_samai) &&
+    canonical.aliases_cache_samai.some(proof => matches(proof, true)));
+}
+
+// Resolve against all supplied native rows first: both historical copies may
+// precede the sole canonical row. Emit at the earliest slot and keep all fences.
+function foldRetainedSamaiAliases(docs: ActDocumento[]): ActDocumento[] {
+  const owners = docs.filter(hasSamaiAliasProof);
+  if (!owners.length) return docs;
+  const canonicalRows = new Set(owners);
+  const emitted = new Map<ActDocumento, ActDocumento>();
+  const out: ActDocumento[] = [];
+  for (const doc of docs) {
+    let owner = canonicalRows.has(doc) ? doc : undefined;
+    if (!owner && doc.origen === historicalSamaiOrigin) {
+      const matches = owners.filter(native => retainedSamaiAlias(native, doc));
+      const first = matches[0];
+      if (first && matches.every(native => native === first || sameSamaiGrant(first, native) === true)) owner = first;
+    }
+    if (!owner) { out.push(doc); continue; }
+    let row = emitted.get(owner);
+    if (!row) {
+      row = { ...owner };
+      delete row.__samai_stored_slots;
+      out.push(row);
+      emitted.set(owner, row);
+    }
+    if (Array.isArray(doc.__samai_stored_slots)) {
+      const slots = Array.isArray(row.__samai_stored_slots) ? row.__samai_stored_slots : [];
+      row.__samai_stored_slots = [...new Set([...slots, ...doc.__samai_stored_slots])];
+    }
+  }
+  return out;
 }
 
 /** Additive union: filenames alone cannot identify two different documents. */
@@ -155,24 +203,24 @@ function retainedSamaiAlias(canonical: ActDocumento, candidate: ActDocumento): b
 export function mergeActDocumentos(existing: unknown, incoming: unknown, canonicalObservation: (value: any) => string = observationCanonicalizer()): ActDocumento[] | null {
   if (!Array.isArray(existing) && !Array.isArray(incoming)) return null;
   const out: ActDocumento[] = [];
-  for (const value of [...(Array.isArray(existing) ? existing : []), ...(Array.isArray(incoming) ? incoming : [])]) {
-    if (!value || typeof value !== 'object') continue;
+  const docs = [...(Array.isArray(existing) ? existing : []), ...(Array.isArray(incoming) ? incoming : [])]
+    .filter((value): value is ActDocumento => value && typeof value === 'object');
+  for (const value of foldRetainedSamaiAliases(docs)) {
     const doc = { ...value } as ActDocumento;
     if (failedDownload(doc)) doc.disponible = false;
-    const archived = out.findIndex(old => retainedSamaiAlias(old, doc) || retainedSamaiAlias(doc, old));
-    if (archived >= 0) {
-      const previous = out[archived];
-      const canonical = retainedSamaiAlias(previous, doc) ? previous : doc;
-      const slots = [...new Set([previous, doc].flatMap(d => Array.isArray(d.__samai_stored_slots) ? d.__samai_stored_slots : []))];
-      out[archived] = slots.length ? { ...canonical, __samai_stored_slots: slots } : canonical;
-      continue;
-    }
     const index = out.findIndex((old) => {
+      // Neither the object URL nor its bytes identify a legal attachment.
+      if (old.origen === historicalSamaiOrigin || doc.origen === historicalSamaiOrigin) {
+        if (old.origen === doc.origen) return sameDocumentObservation(old, doc);
+        const other = old.origen === historicalSamaiOrigin ? doc : old;
+        if (hasSamaiAliasProof(other) || samaiGrantIdentity(other) !== null) return false;
+      }
       if (old.sha256 && doc.sha256 && old.sha256 !== doc.sha256) return false;
       const grant = sameSamaiGrant(old,doc);
       if (grant !== null) return grant;
       if (old.id && doc.id && old.id !== doc.id) return false;
       if (old.id && doc.id) return old.id === doc.id;
+      if (hasSamaiAliasProof(old) || hasSamaiAliasProof(doc)) return sameDocumentObservation(old, doc);
       const links = [old.url, old.gcs_url, old.url_origen].filter(Boolean);
       return [doc.url, doc.gcs_url, doc.url_origen].some((url) => url && links.includes(url)) || sameDocumentObservation(old, doc);
     });
