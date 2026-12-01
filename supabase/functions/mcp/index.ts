@@ -661,6 +661,53 @@ function publicationPageSummary(rows) {
   };
 }
 
+// supabase/functions/_shared/samaiGrantIdentity.ts
+function sourceGrantToken(doc) {
+  if (typeof doc.tokenDocumento === "string" && doc.tokenDocumento) return doc.tokenDocumento;
+  for (const key of ["urlDescargaOriginal", "url_origen", "urlDescarga", "url", "urlVerOriginal", "urlVer"]) {
+    const raw = doc[key];
+    if (typeof raw !== "string" || !/^https:/i.test(raw) || !/samaicore\.consejodeestado\.gov\.co/i.test(raw)) continue;
+    try {
+      const url = new URL(raw);
+      if (url.protocol !== "https:" || url.hostname !== "samaicore.consejodeestado.gov.co") continue;
+      for (const [name, value] of url.searchParams) if (["tokendoc", "tokendocumento"].includes(name.toLowerCase())) return value;
+    } catch {
+    }
+  }
+  return doc.id;
+}
+var payloadCache = /* @__PURE__ */ new Map();
+function grantPayload(token) {
+  if (payloadCache.has(token)) return payloadCache.get(token);
+  let p = null;
+  const parts = token.split(/[,.]/);
+  if (parts.length === 3) {
+    try {
+      p = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))));
+    } catch {
+      p = null;
+    }
+  }
+  if (p === null || typeof p !== "object") p = null;
+  else Object.freeze(p);
+  if (payloadCache.size >= 4096) payloadCache.clear();
+  payloadCache.set(token, p);
+  return p;
+}
+function samaiGrantIdentity(doc) {
+  try {
+    const token = sourceGrantToken(doc);
+    if (typeof token !== "string") return null;
+    const p = grantPayload(token);
+    if (!p) return null;
+    const label = String(doc.descripcion || doc.nombre || "").trim();
+    if (!/^\d{23}$/.test(p.r) || !/^[0-9a-f]{64}$/i.test(p.h) || !label || doc.radicado && String(doc.radicado) !== p.r) return null;
+    return JSON.stringify([p.r, p.h.toUpperCase(), ...["dt", "c", "d", "cu"].map((k) => String(p[k] ?? "")), label]);
+  } catch {
+    return null;
+  }
+}
+
 // supabase/functions/_shared/actDocumentos.ts
 var GCS_KEYS = ["gcs_url", "gcsUrl", "public_url", "url_publica"];
 var ORIGEN_KEYS = ["url_origen", "urlOrigen", "urlDescargaOriginal", "url_descarga", "urlDescarga", "urlVer"];
@@ -2166,6 +2213,30 @@ async function verifyPdfBytes(url, fetchImpl, timeoutMs = 8e3) {
     clearTimeout(t);
   }
 }
+function samaiStoredCopies(act, announced) {
+  const unknown = { anexos_con_copia_legible_registrada: null, anexos_sin_copia_legible_registrada: null };
+  const radicado = act.radicado ?? act.source_radicado;
+  const index = String(act.raw_data?.origen_indice ?? act.raw_data?.indice ?? "").replace(/^0+(?=\d)/, "");
+  if (act.source?.toLowerCase() !== "samai" || !radicado || !/^\d{23}$/.test(radicado) || !/^[1-9]\d*$/.test(index) || !Array.isArray(act.documentos)) return unknown;
+  const identifiers = /* @__PURE__ */ new Set(), legible = /* @__PURE__ */ new Set();
+  let unresolved = false;
+  for (const d of act.documentos) {
+    const grant = d && typeof d === "object" ? samaiGrantIdentity(d) : null;
+    if (!grant || d.radicado !== radicado || String(d.indice_actuacion ?? "").replace(/^0+(?=\d)/, "") !== index) {
+      unresolved = true;
+      continue;
+    }
+    const key = JSON.stringify([grant, String(d.solicitud ?? "").replace(/^0+(?=\d)/, "")]);
+    identifiers.add(key);
+    const reading = d.pdf_verificacion, sha = d.sha256;
+    if (typeof sha !== "string" || !/^[a-f0-9]{64}$/.test(sha) || JSON.parse(grant)[1] !== sha.toUpperCase() || d.gcs !== true || d.disponible !== true || d.descarga_estado !== "descargado_y_leido" || d.gcs_url !== `https://storage.googleapis.com/andromeda-samai-documentos-2026/samai/${radicado}/${sha}.pdf` || reading?.metodo !== "pypdf-strict+pymupdf-all-pages" || reading.sha256 !== sha || !Number.isSafeInteger(reading.bytes) || reading.bytes <= 5 || !Number.isSafeInteger(reading.paginas) || reading.paginas < 1 || reading.paginas_leidas !== reading.paginas || typeof reading.verificado_en !== "string" || !Number.isFinite(Date.parse(reading.verificado_en))) continue;
+    legible.add(key);
+  }
+  return {
+    anexos_con_copia_legible_registrada: legible.size,
+    anexos_sin_copia_legible_registrada: !unresolved && announced !== null && identifiers.size === announced ? announced - legible.size : null
+  };
+}
 function finiteAttachmentCount(value) {
   if (typeof value !== "number" && (typeof value !== "string" || !/^\d+$/.test(value.trim()))) return null;
   const n = Number(value);
@@ -2221,6 +2292,7 @@ function summarizeActAttachments(act, verifications = {}) {
   const cabeceras_verificadas = uniqueCount((a) => a.verificacion === "cabecera_pdf");
   const owned = new Set(cands.map((c) => c.own).filter(Boolean)).size;
   const anunciados = announcedAttachmentCount(act);
+  const archived = samaiStoredCopies(act, anunciados);
   const faltantes = anunciados !== null ? Math.max(0, anunciados - verificados) : null;
   const recuperacion_completa = anunciados !== null && anunciados > 0 && verificados === anunciados && archivos.every((a) => a.recuperado);
   let estado;
@@ -2267,12 +2339,17 @@ function summarizeActAttachments(act, verifications = {}) {
   const detailCause = observation?.estado === "detalle_sin_inventario" ? "La \xFAltima consulta autom\xE1tica no devolvi\xF3 el inventario documental; recuperaci\xF3n pendiente." : observation?.estado === "respuesta_acceso_denegado" ? "El portal rechaz\xF3 la \xFAltima consulta autom\xE1tica del detalle; recuperaci\xF3n pendiente." : observation?.estado === "error_consulta" ? "La \xFAltima consulta autom\xE1tica del detalle fall\xF3; recuperaci\xF3n pendiente en Andr\xF3meda." : observation?.estado === "detalle_no_consultado_por_presupuesto" ? "La consulta autom\xE1tica alcanz\xF3 su l\xEDmite de ejecuci\xF3n antes de obtener estos documentos. Recuperaci\xF3n pendiente en Andr\xF3meda." : null;
   if (detailCause && owned > 0) knownCauses.push(detailCause);
   if (!recuperacion_completa && knownCauses.length) causa += ` ${knownCauses.join(" ")}`;
+  if (archived.anexos_con_copia_legible_registrada != null && (archived.anexos_con_copia_legible_registrada > 0 || !!anunciados)) {
+    causa += ` Anexos con lectura completa registrada en el archivo de Andr\xF3meda: ${archived.anexos_con_copia_legible_registrada}.`;
+    if (archived.anexos_sin_copia_legible_registrada !== null) causa += ` Anexos sin copia con esa comprobaci\xF3n: ${archived.anexos_sin_copia_legible_registrada}.`;
+  }
   return {
     estado,
     causa,
     anunciados,
     enlaces_registrados: owned,
     cabeceras_verificadas,
+    ...archived,
     documentos_identificados: cands.length,
     descriptores_sin_enlace: cands.filter((c) => !c.raw).length,
     asociaciones_verificadas: archivos.filter((a) => a.recuperado).length,
@@ -2305,7 +2382,7 @@ async function getActAttachments(args) {
   for (const u of urls.slice(0, Math.max(0, Math.min(20, Math.trunc(args.maxVerify ?? 10))))) {
     verifications[u] = await verifyPdfBytes(u, args.fetchImpl);
   }
-  const summary = summarizeActAttachments(act, verifications);
+  const summary = summarizeActAttachments({ ...act, radicado: own.item.radicado }, verifications);
   return {
     ok: true,
     data: {
@@ -2323,7 +2400,7 @@ async function getActAttachments(args) {
 var list_act_attachments_default = defineTool20({
   name: "list_act_attachments",
   title: "Anexos de una actuaci\xF3n",
-  description: "Attachment inventory for a caller-owned act: announced count (null when unknown), stored links, header checks, full-file recovery and attribution reported separately. This tool only checks up to 1024 bytes; cabeceras_verificadas does NOT mean a complete, readable or correctly attributed PDF. verificados remains zero and recuperacion_completa false after header checks alone. Missing annexes are not recovered. Returned links with cabecera_pdf are unverified complete files. Act and matter use caller RLS; optional matter must match. Read-only; no court fetch, file creation or permission changes.",
+  description: "Attachment inventory for a caller-owned act. For SAMAI, anexos_con_copia_legible_registrada counts native attachments with stored all-page PDF verification. anexos_sin_copia_legible_registrada is its complement only for a fully identified announced inventory, otherwise null. Live requests check headers only. verificados, faltantes and recuperacion_completa refer to full recovery with content attribution, distinct from an archived reading or a reachable link. Act and matter use caller RLS. Read-only; no court fetch.",
   inputSchema: {
     act_id: z20.string().uuid().describe("UUID de la actuaci\xF3n."),
     work_item_id: z20.string().uuid().optional().describe("Opcional: UUID del asunto; debe ser el de la actuaci\xF3n."),
@@ -4423,7 +4500,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-8"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-9"
   }),
   tools: [
     get_user_context_default,

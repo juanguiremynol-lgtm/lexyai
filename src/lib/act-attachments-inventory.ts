@@ -1,3 +1,5 @@
+import { samaiGrantIdentity } from "../../supabase/functions/_shared/samaiGrantIdentity";
+
 /** Read-side evidence levels. A reachable PDF header is not a recovered PDF. */
 export type AnexosEstado =
   | "desconocido" | "sin_anexos" | "enlaces_sin_verificar" | "cabeceras_verificadas"
@@ -99,10 +101,51 @@ export async function verifyPdfBytes(url: string, fetchImpl: FetchLike, timeoutM
 
 interface ActRow {
   id?: string;
+  source?: string | null;
+  radicado?: string | null;
+  source_radicado?: string | null;
   description?: string | null;
   documentos?: unknown;
   documentos_observados_en?: string | null;
   raw_data?: Record<string, unknown> | null;
+}
+
+/** SAMAI's stored all-page receipt describes a previous read of the
+ * content-addressed object. It does not attest to the legal content of the PDF. */
+function samaiStoredCopies(act: ActRow, announced: number | null) {
+  const unknown = { anexos_con_copia_legible_registrada: null, anexos_sin_copia_legible_registrada: null };
+  const radicado = act.radicado ?? act.source_radicado;
+  const index = String(act.raw_data?.origen_indice ?? act.raw_data?.indice ?? '').replace(/^0+(?=\d)/, '');
+  if (act.source?.toLowerCase() !== 'samai' || !radicado || !/^\d{23}$/.test(radicado) ||
+      !/^[1-9]\d*$/.test(index) || !Array.isArray(act.documentos)) return unknown;
+  const identifiers = new Set<string>(), legible = new Set<string>();
+  let unresolved = false;
+  for (const d of act.documentos) {
+    const grant = d && typeof d === 'object' ? samaiGrantIdentity(d) : null;
+    if (!grant || d.radicado !== radicado || String(d.indice_actuacion ?? '').replace(/^0+(?=\d)/, '') !== index) {
+      unresolved = true;
+      continue;
+    }
+    // The same native attachment can have rotating access tokens. Include its
+    // request identifier to avoid merging two different memorials on one act.
+    const key = JSON.stringify([grant, String(d.solicitud ?? '').replace(/^0+(?=\d)/, '')]);
+    identifiers.add(key);
+    const reading = d.pdf_verificacion, sha = d.sha256;
+    if (typeof sha !== 'string' || !/^[a-f0-9]{64}$/.test(sha) ||
+        JSON.parse(grant)[1] !== sha.toUpperCase() || d.gcs !== true || d.disponible !== true ||
+        d.descarga_estado !== 'descargado_y_leido' ||
+        d.gcs_url !== `https://storage.googleapis.com/andromeda-samai-documentos-2026/samai/${radicado}/${sha}.pdf` ||
+        reading?.metodo !== 'pypdf-strict+pymupdf-all-pages' || reading.sha256 !== sha ||
+        !Number.isSafeInteger(reading.bytes) || reading.bytes <= 5 ||
+        !Number.isSafeInteger(reading.paginas) || reading.paginas < 1 || reading.paginas_leidas !== reading.paginas ||
+        typeof reading.verificado_en !== 'string' || !Number.isFinite(Date.parse(reading.verificado_en))) continue;
+    legible.add(key);
+  }
+  return {
+    anexos_con_copia_legible_registrada: legible.size,
+    anexos_sin_copia_legible_registrada: !unresolved && announced !== null && identifiers.size === announced
+      ? announced - legible.size : null,
+  };
 }
 function finiteAttachmentCount(value: unknown): number | null {
   if (typeof value !== "number" && (typeof value !== "string" || !/^\d+$/.test(value.trim()))) return null;
@@ -172,6 +215,7 @@ export function summarizeActAttachments(act: ActRow, verifications: Record<strin
   const cabeceras_verificadas = uniqueCount((a) => a.verificacion === "cabecera_pdf");
   const owned = new Set(cands.map((c) => c.own).filter(Boolean)).size;
   const anunciados = announcedAttachmentCount(act);
+  const archived = samaiStoredCopies(act, anunciados);
   const faltantes = anunciados !== null ? Math.max(0, anunciados - verificados) : null;
   // A source count can be stale or inconsistent with the retained inventory.
   // Known documents still lacking verification prevent a completeness claim.
@@ -240,7 +284,12 @@ export function summarizeActAttachments(act: ActRow, verifications: Record<strin
     ? 'La consulta automática alcanzó su límite de ejecución antes de obtener estos documentos. Recuperación pendiente en Andrómeda.' : null;
   if (detailCause && owned > 0) knownCauses.push(detailCause);
   if (!recuperacion_completa && knownCauses.length) causa += ` ${knownCauses.join(' ')}`;
+  if (archived.anexos_con_copia_legible_registrada != null && (archived.anexos_con_copia_legible_registrada > 0 || !!anunciados)) {
+    causa += ` Anexos con lectura completa registrada en el archivo de Andrómeda: ${archived.anexos_con_copia_legible_registrada}.`;
+    if (archived.anexos_sin_copia_legible_registrada !== null) causa += ` Anexos sin copia con esa comprobación: ${archived.anexos_sin_copia_legible_registrada}.`;
+  }
   return { estado, causa, anunciados, enlaces_registrados: owned, cabeceras_verificadas,
+    ...archived,
     documentos_identificados: cands.length, descriptores_sin_enlace: cands.filter(c => !c.raw).length,
     asociaciones_verificadas: archivos.filter(a => a.recuperado).length,
     descargados_completos, verificados, faltantes, recuperacion_completa, archivos,
