@@ -3,7 +3,7 @@
 BEGIN;
 CREATE TEMP TABLE acts_fixture (
   id uuid PRIMARY KEY, work_item_id uuid, raw_data jsonb, description text,
-  act_date date, act_type text, is_archived boolean DEFAULT false
+  act_date date, act_type text, source text, is_archived boolean DEFAULT false
 );
 CREATE TEMP TABLE deadline_calls (id uuid);
 CREATE FUNCTION public.compute_deadline_for_actuacion(uuid) RETURNS uuid
@@ -40,4 +40,26 @@ UPDATE acts_fixture SET is_archived=false;
 UPDATE acts_fixture SET raw_data=NULL;
 UPDATE acts_fixture SET raw_data='"legacy scalar"';
 SELECT pg_temp.assert_calls(10);
+-- The legacy exception applies only to first attribution of both fields.
+INSERT INTO acts_fixture (id, source, raw_data)
+VALUES ('00000000-0000-4000-8000-000000000002','samai','{"origen_indice":null}'),
+       ('00000000-0000-4000-8000-000000000003','samai','{}'),
+       ('00000000-0000-4000-8000-000000000004','cpnu','{}'),
+       ('00000000-0000-4000-8000-000000000005','samai','{}'),
+       ('00000000-0000-4000-8000-000000000006','samai','{}');
+SELECT pg_temp.assert_calls(15);
+UPDATE acts_fixture SET raw_data=raw_data||'{"origen_indice":"37","estado":"REGISTRADA"}'
+ WHERE id='00000000-0000-4000-8000-000000000002';
+SELECT pg_temp.assert_calls(15);
+UPDATE acts_fixture SET raw_data=raw_data||'{"estado":"MODIFICADA"}'
+ WHERE id='00000000-0000-4000-8000-000000000002';
+UPDATE acts_fixture SET raw_data=raw_data||'{"origen_indice":"38","estado":"ANULADA"}'
+ WHERE id='00000000-0000-4000-8000-000000000003';
+UPDATE acts_fixture SET raw_data=raw_data||'{"origen_indice":"39","estado":"CLASIFICADA"}'
+ WHERE id='00000000-0000-4000-8000-000000000004';
+UPDATE acts_fixture SET raw_data=raw_data||'{"origen_indice":"40","estado":"REGISTRADA","fechaInicial":"2026-11-30"}'
+ WHERE id='00000000-0000-4000-8000-000000000005';
+UPDATE acts_fixture SET raw_data=raw_data||'{"origen_indice":"0","estado":"REGISTRADA"}'
+ WHERE id='00000000-0000-4000-8000-000000000006';
+SELECT pg_temp.assert_calls(20);
 ROLLBACK;
