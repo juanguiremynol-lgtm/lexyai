@@ -28985,6 +28985,10 @@ export type Database = {
         Args: { _dry_run?: boolean; _limit?: number }
         Returns: Json
       }
+      enqueue_source_eligibility_refresh: {
+        Args: { _matter: Database["public"]["Tables"]["work_items"]["Row"] }
+        Returns: undefined
+      }
       enqueue_stale_started_acts_20261121: {
         Args: { _dry_run?: boolean }
         Returns: Json
@@ -29885,6 +29889,18 @@ export type Database = {
           pub_id: string
         }
         Returns: string
+      }
+      pp_reviewed_attachment_mirror: {
+        Args: {
+          p: Database["public"]["Tables"]["work_item_publicaciones"]["Row"]
+        }
+        Returns: {
+          object_key: string
+          official: string
+          proxy: string
+          role_name: string
+          sha: string
+        }[]
       }
       pp_standalone_order_matches: {
         Args: {
