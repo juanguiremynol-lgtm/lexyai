@@ -754,16 +754,17 @@ function originFromRow(row) {
 function norm(v) {
   return String(v ?? "").toLowerCase().replace(/\s+/g, " ").trim();
 }
-function sameStoredEvidence(row, evidence) {
+function sameStoredEvidence(row, evidence, allowRequestTitleOnly = false) {
   const source = clean(evidence), description = clean(row.description);
   if (!source || !description) return false;
   if (description === source) return true;
-  if (!/(?:\.\.\.|…)\s*$/.test(description)) return false;
-  const prefix = description.replace(/(?:\.\.\.|…)\s*$/, "");
-  if (!prefix || !source.startsWith(prefix)) return false;
   const rd = row.raw_data ?? {};
   const act = clean(rd.actuacion), annotation = clean(rd.anotacion);
-  return !!act && `${act}${annotation ? ` - ${annotation}` : ""}` === source;
+  if (!act || `${act}${annotation ? ` - ${annotation}` : ""}` !== source) return false;
+  if (allowRequestTitleOnly && description === act) return true;
+  if (!/(?:\.\.\.|…)\s*$/.test(description)) return false;
+  const prefix = description.replace(/(?:\.\.\.|…)\s*$/, "");
+  return !!prefix && source.startsWith(prefix);
 }
 function consolidatedIndice(rd, description) {
   const desc = norm(description);
