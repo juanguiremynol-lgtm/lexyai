@@ -403,3 +403,18 @@ Deno.test("SAMAI stable request can identify the correct legacy date without a s
   const ambiguous = resolveActIdentity({ ...input, rows: [registrationCopy, otherInstance] });
   assertEquals(ambiguous.kind === "match" && ambiguous.row.id, "registered");
 });
+
+Deno.test("SAMAI exact request and raw annotation identify an existing act whose display only holds the title", () => {
+  const evidence = `${TITLE} - ${A}`;
+  const correct = { id: "event", source: "samai", hash_fingerprint: "event", semantic_key: "official",
+    description: TITLE, raw_data: { actuacion: TITLE, anotacion: A, origen_solicitud: "3435550" } };
+  const registrationCopy = { ...correct, id: "indexed", hash_fingerprint: "indexed", semantic_key: "registration",
+    description: evidence, raw_data: { actuacion: TITLE, anotacion: A, origen_indice: "42" } };
+  const input = { v1: "indexed", provider: "samai", evidence, semanticKey: "official",
+    incoming: extractActOrigin({ indice: 42, anotacion: A }) };
+  const selected = resolveActIdentity({ ...input, rows: [registrationCopy, correct] });
+  assertEquals(selected.kind === "match" && selected.row.id, "event");
+  const conflicting = { ...correct, raw_data: { ...correct.raw_data, anotacion: B } };
+  const fallback = resolveActIdentity({ ...input, rows: [registrationCopy, conflicting] });
+  assertEquals(fallback.kind === "match" && fallback.row.id, "indexed");
+});

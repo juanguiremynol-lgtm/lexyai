@@ -107,16 +107,18 @@ function norm(v: unknown): string {
 export function sameStoredEvidence(
   row: Pick<CandidateRow, 'description' | 'raw_data'>,
   evidence: string | null | undefined,
+  allowRequestTitleOnly = false,
 ): boolean {
   const source = clean(evidence), description = clean(row.description);
   if (!source || !description) return false;
   if (description === source) return true;
-  if (!/(?:\.\.\.|…)\s*$/.test(description)) return false;
-  const prefix = description.replace(/(?:\.\.\.|…)\s*$/, '');
-  if (!prefix || !source.startsWith(prefix)) return false;
   const rd = row.raw_data ?? {};
   const act = clean(rd.actuacion), annotation = clean(rd.anotacion);
-  return !!act && `${act}${annotation ? ` - ${annotation}` : ''}` === source;
+  if (!act || `${act}${annotation ? ` - ${annotation}` : ''}` !== source) return false;
+  if (allowRequestTitleOnly && description === act) return true;
+  if (!/(?:\.\.\.|…)\s*$/.test(description)) return false;
+  const prefix = description.replace(/(?:\.\.\.|…)\s*$/, '');
+  return !!prefix && source.startsWith(prefix);
 }
 /** An absorbed entry may be a DIFFERENT act (other anotación, same day); its
  * id is used only when its own text equals the active row's description. */
@@ -258,7 +260,7 @@ export function resolveActIdentity(input: {
     const stable = input.rows.filter(r => (!input.provider || r.source === input.provider)
       && origin(r).solicitud === incoming.solicitud
       && compareOrigins(origin(r), incoming) !== 'conflict'
-      && sameStoredEvidence(r, input.evidence));
+      && sameStoredEvidence(r, input.evidence, input.provider === 'samai'));
     // Older imports could put the registration day in the event-date field.
     // When both copies survived, use the unique row whose dates and instance
     // match the current source as well as the same request and full filing text.
