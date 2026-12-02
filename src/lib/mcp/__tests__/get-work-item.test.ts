@@ -4,6 +4,9 @@ const mock = vi.hoisted(() => ({
   item: { id: "synthetic-matter" } as Record<string, unknown>,
   acts: [] as Record<string, unknown>[],
   actError: null as { message: string } | null,
+  enrollment: [] as {provider_key: string}[],
+  enrollmentError: null as { message: string } | null,
+  checks: [] as Record<string, unknown>[],
   order: vi.fn(),
 }));
 
@@ -23,7 +26,9 @@ vi.mock("../shared", () => ({
         },
         limit: () => Promise.resolve(table === "work_item_acts"
           ? { data: mock.acts, error: mock.actError }
-          : { data: [], error: null }),
+          : table === "work_item_provider_enrollment"
+            ? { data: mock.enrollment, error: mock.enrollmentError }
+            : { data: table === "work_item_sync_timeline" ? mock.checks : [], error: null }),
       };
       return query;
     },
@@ -44,6 +49,9 @@ beforeEach(() => {
   };
   mock.acts = [];
   mock.actError = null;
+  mock.enrollment = [];
+  mock.enrollmentError = null;
+  mock.checks = [];
   mock.order.mockClear();
 });
 
@@ -87,5 +95,37 @@ describe("get_work_item latest stored actuación", () => {
     const result = await tool.handler({ id: "synthetic-matter" } as never, ctx);
 
     expect(result).toMatchObject({ isError: true, message: expect.stringContaining(mock.actError.message) });
+  });
+
+  it("keeps a registered matter visible and identifies partial surveillance with source evidence", async () => {
+    mock.item = { id: "synthetic-matter", radicado: "05001400300120260012300", status: "ACTIVE",
+      monitoring_enabled: true, scraping_enabled: true };
+    mock.enrollment = [{provider_key:"cpnu"}, {provider_key:"publicaciones"}];
+    const observedAt = new Date().toISOString();
+    mock.checks = [
+      {id:"deduplicated", provider:"cpnu", operation:"acts", status:"deduplicated"},
+      {id:"verified-cpnu", provider:"cpnu", operation:"acts", status:"success",
+        metadata:{source_complete:true,source_observed_at:observedAt}},
+      {id:"failed-pp", provider:"publicaciones", operation:"publicaciones", status:"failed",
+        error_code:"FUENTE_TEMPORAL"},
+    ];
+    const result = await tool.handler({ id: "synthetic-matter" } as never, ctx);
+    expect(result).toMatchObject({ structuredContent: {
+      item: {id:"synthetic-matter", monitoring_enabled:true},
+      vigilancia_institucional: {estado:"PARCIAL", habilitada:true, fuentes_aplicables:["cpnu", "publicaciones"],
+        por_fuente:[
+          {proveedor:"cpnu",estado:"VERIFICADA",recibos:["verified-cpnu"],ultima_consulta:observedAt},
+          {proveedor:"publicaciones",estado:"PENDIENTE",recibos:["failed-pp"],errores:["FUENTE_TEMPORAL"]}],
+        proxima_consulta:null},
+    } });
+  });
+
+  it("does not treat inability to read enrollment as evidence of configuration", async () => {
+    mock.item = {id:"synthetic-matter", status:"ACTIVE", monitoring_enabled:true};
+    mock.enrollmentError = {message:"No se pudo leer la configuración"};
+    const result = await tool.handler({id:"synthetic-matter"} as never,ctx);
+    expect(result).toMatchObject({structuredContent:{
+      vigilancia_institucional:{estado:"CONFIGURACION_PENDIENTE",fuentes_aplicables:null},
+    }});
   });
 });

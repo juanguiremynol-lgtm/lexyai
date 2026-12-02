@@ -32,8 +32,11 @@ function sourcesFor(workflow: string): Source[] {
 
 /** Rows are newest first. No-query deduplication cannot erase an earlier read;
  * an explicitly incomplete stored read is itself evidence of a current gap. */
-export function unverifiedSources(workflow: string, rows: TimelineEvidence[], now = new Date()): string[] {
-  return sourcesFor(workflow).filter((source) => {
+export function unverifiedSources(workflow: string, rows: TimelineEvidence[], now = new Date(), enrolled?: string[]): string[] {
+  const known = sourcesFor(workflow);
+  const sources = enrolled ? [...new Set(enrolled)].map((key) =>
+    known.find((source) => source.key === key) ?? { key, label: key, operations: ["acts", "publicaciones", "estados"] }) : known;
+  return sources.filter((source) => {
     const row = rows.find((r) => {
       const providers = canonicalizeProvider(r.providers?.length ? r.providers.join("+") : r.provider).providers;
       if (!isProviderAttributable(providers) || !providers.includes(source.key) || !source.operations.includes(r.operation)) return false;
@@ -55,20 +58,30 @@ export function MonitoringEvidenceBanner({ workItemId, workflow, enabled, radica
   const {data, isLoading, error} = useQuery({
     queryKey:["monitoring-evidence-banner",workItemId], enabled:active, staleTime:60_000, refetchInterval:60_000,
     queryFn:async()=>{
-      const {data, error} = await supabase.from("work_item_sync_timeline")
-        .select("provider,providers,operation,status,error_code,metadata").eq("work_item_id",workItemId)
-        .order("finished_at",{ascending:false}).limit(200);
-      if(error) throw error;
-      return (data ?? []) as TimelineEvidence[];
+      const [timeline, enrollment] = await Promise.all([
+        supabase.from("work_item_sync_timeline")
+          .select("provider,providers,operation,status,error_code,metadata").eq("work_item_id",workItemId)
+          .order("created_at",{ascending:false}).order("id",{ascending:false}).limit(200),
+        supabase.from("work_item_provider_enrollment").select("provider_key")
+          .eq("work_item_id", workItemId).eq("enabled", true).order("provider_key").limit(501),
+      ]);
+      if (timeline.error) throw timeline.error;
+      const enrolled = enrollment.error || !enrollment.data || enrollment.data.length > 500
+        ? null : enrollment.data.map((row) => row.provider_key);
+      return { rows: (timeline.data ?? []) as TimelineEvidence[], enrolled };
     },
   });
   if (!active || isLoading) return null;
-  const uncertain = error ? [] : unverifiedSources(workflow,data ?? []);
-  if (!error && !uncertain.length) return null;
+  const enrolled = data?.enrolled ?? null;
+  const uncertain = enrolled ? unverifiedSources(workflow, data?.rows ?? [], new Date(), enrolled) : [];
+  if (!error && enrolled?.length && !uncertain.length) return null;
+  const message = error ? "No se pudo consultar el historial de vigilancia."
+    : enrolled === null ? "No se pudo verificar la configuración de fuentes de este asunto."
+    : enrolled.length === 0 ? "El asunto está habilitado y aún no tiene fuentes inscritas."
+    : `No hay una consulta completa de hoy acreditada para ${uncertain.join(", ")}.`;
   return <div role="alert" className="rounded-md border border-amber-500/50 bg-amber-50 p-4 text-sm text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
     <p className="font-semibold">Vigilancia sin confirmar</p>
-    <p>{error ? "No se pudo consultar el historial de vigilancia." :
-      `No hay una consulta completa de hoy acreditada para ${uncertain.join(", ")}.`}{" "}
+    <p>{message}{" "}
       Los registros pueden estar incompletos. Revise la pestaña Sync y las fuentes oficiales.</p>
   </div>;
 }

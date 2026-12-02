@@ -843,11 +843,53 @@ function withSamaiReading(row) {
   return { ...publicRow, samai };
 }
 
+// src/lib/institutional-monitoring.ts
+function latestMonitoringEvidence(rows) {
+  const seen = /* @__PURE__ */ new Set();
+  return rows.filter((row) => {
+    if (row.status === "skipped" || row.status === "deduplicated" && row.error_code !== "PP_STORED_READ_INCOMPLETE") {
+      return false;
+    }
+    const key = `${row.provider}:${row.operation}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+function institutionalMonitoring(item, configuredProviders, checks) {
+  const lifecycle = item.lifecycle_state ?? item.status;
+  const enabled = item.monitoring_enabled === true && item.scraping_enabled !== false && (lifecycle == null || lifecycle === "ACTIVE");
+  const providers = configuredProviders === null ? null : [...new Set(configuredProviders)].sort();
+  const bySource = (providers ?? []).map((provider) => {
+    const observed = checks.filter((check) => check.provider === provider && check.id);
+    const verified = observed.filter((check) => check.verified_success === true && !check.error_code && check.evidencia_fuente?.fuente_observada_en);
+    const dates = observed.map((check) => check.evidencia_fuente?.fuente_observada_en ?? check.finished_at ?? "").filter((value) => Number.isFinite(Date.parse(value)));
+    dates.sort((first, second) => Date.parse(second) - Date.parse(first));
+    const state2 = observed.length === 0 ? "SIN_COMPROBANTE" : verified.length === observed.length ? "VERIFICADA" : "PENDIENTE";
+    return {
+      proveedor: provider,
+      estado: state2,
+      ultima_consulta: dates[0] ?? null,
+      recibos: observed.map((check) => check.id),
+      errores: [...new Set(observed.flatMap((check) => check.error_code ? [check.error_code] : []))]
+    };
+  });
+  const completed = bySource.filter((source) => source.estado === "VERIFICADA").length;
+  const state = !enabled ? "DESHABILITADA" : providers === null ? "CONFIGURACION_PENDIENTE" : providers.length === 0 ? "POR_CONFIGURAR" : completed === providers.length ? "ACTIVA_VERIFICADA" : completed > 0 ? "PARCIAL" : "POR_VERIFICAR";
+  return {
+    estado: state,
+    habilitada: enabled,
+    fuentes_aplicables: providers,
+    por_fuente: bySource,
+    proxima_consulta: null
+  };
+}
+
 // src/lib/mcp/tools/get-work-item.ts
 var get_work_item_default = defineTool2({
   name: "get_work_item",
   title: "Detalle de asunto",
-  description: "Fetches one legal matter with recent actuaciones and estados. The latest actuaci\xF3n in the summary comes from the dated stored rows when available, with its origin and the matter's original summary shown separately. Per-source verified_success requires a complete scope observed today in Bogot\xE1 and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
+  description: "Fetches one legal matter with recent actuaciones and estados. The latest actuaci\xF3n in the summary comes from the dated stored rows when available, with its origin and the matter's original summary shown separately. Per-source verified_success requires a complete scope observed today in Bogot\xE1 and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. vigilancia_institucional distinguishes enabled monitoring, actual source enrollment and verified coverage with observation IDs. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
   inputSchema: {
     id: z3.string().uuid().optional().describe("work_item UUID."),
     radicado: z3.string().trim().optional().describe(
@@ -886,11 +928,12 @@ var get_work_item_default = defineTool2({
         evidencia_fuente: sourceEvidence(c)
       };
     });
-    const [actsResult, estadosResult, deadlinesResult, hearingsResult] = await Promise.all([
+    const [actsResult, estadosResult, deadlinesResult, hearingsResult, enrolled] = await Promise.all([
       sb.from("work_item_acts").select(`id, act_date, act_type, description, despacho, source, detected_at, ${SAMAI_ACT_SELECT}`).eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("act_date", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(20),
       sb.from("work_item_publicaciones").select(`id, fecha_fijacion, fecha_desfijacion, fecha_providencia, tipo_publicacion, title, annotation, despacho, source, pdf_available, detected_at, ${PUBLICATION_ASSOCIATION_SELECT}`).eq("work_item_id", item.id).or("is_archived.is.null,is_archived.eq.false").order("fecha_fijacion", { ascending: false }).order("id", { ascending: false }).limit(20),
       sb.from("work_item_deadlines").select("id, deadline_type, label, trigger_date, deadline_date, business_days_count, status").eq("work_item_id", item.id).eq("status", "PENDING").order("deadline_date", { ascending: true }).limit(20),
-      sb.from("work_item_hearings").select("id, custom_name, status, scheduled_at, modality, location").eq("work_item_id", item.id).order("scheduled_at", { ascending: true }).limit(10)
+      sb.from("work_item_hearings").select("id, custom_name, status, scheduled_at, modality, location").eq("work_item_id", item.id).order("scheduled_at", { ascending: true }).limit(10),
+      sb.from("work_item_provider_enrollment").select("provider_key").eq("work_item_id", item.id).eq("enabled", true).order("provider_key").limit(501)
     ]);
     const failedRead = [actsResult, estadosResult, deadlinesResult, hearingsResult].find((r) => r.error);
     if (failedRead?.error) return errorResult(`No se pudo leer el detalle del asunto: ${failedRead.error.message}`);
@@ -909,6 +952,16 @@ var get_work_item_default = defineTool2({
     const estados = (estadosResult.data ?? []).map((r) => publicationAssociation(r, item.radicado));
     const deadlines = deadlinesResult.data;
     const hearings = hearingsResult.data;
+    const providers = enrolled.error || !enrolled.data || enrolled.data.length > 500 ? null : enrolled.data.map((row) => row.provider_key);
+    const monitoringChecks = latestMonitoringEvidence(checks ?? []).map((row) => ({
+      id: row.id,
+      provider: row.provider,
+      estado: syncCheckState(item.radicado, row).state,
+      finished_at: row.finished_at,
+      error_code: row.error_code,
+      verified_success: isVerifiedSuccess(row),
+      evidencia_fuente: sourceEvidence(row)
+    }));
     const resumen = {
       radicado: item.radicado ?? null,
       titulo: item.title ?? null,
@@ -982,7 +1035,8 @@ var get_work_item_default = defineTool2({
         ...item.workflow_type === "PETICION" ? { peticion } : {},
         audiencias: hearings ?? [],
         consultas: queryStates,
-        consulta_estado: queryStates.length ? null : JUDICIAL_QUERY_LABELS[judicialQueryState({ compatible: hasUsableRadicado(item.radicado) })]
+        consulta_estado: queryStates.length ? null : JUDICIAL_QUERY_LABELS[judicialQueryState({ compatible: hasUsableRadicado(item.radicado) })],
+        vigilancia_institucional: institutionalMonitoring(item, providers, monitoringChecks)
       }
     );
   }
@@ -4490,7 +4544,7 @@ var mcp_default = defineMcp({
     "WhatsApp a clientes: `whatsapp_notices` (consentimientos, borradores, enviados) y `whatsapp_prepare` (registrar/revocar consentimiento, preparar, editar o descartar borradores). NINGUNA herramienta aprueba ni env\xEDa mensajes: eso solo ocurre en la pantalla Avisos WhatsApp, uno por uno.",
     "Permisos: `get_capabilities` verifica la sesi\xF3n, el permiso y la disponibilidad efectiva de cada acci\xF3n. Gestionar exige que el usuario lo active \xE9l mismo desde su sesi\xF3n en Andromeda \u2192 Configuraci\xF3n \u2192 Conexiones, y puede revocarlo en cualquier momento; ning\xFAn argumento de herramienta (confirm, user_id, client_id) lo sustituye, y la base de datos verifica el permiso en cada escritura.",
     "Escritura (solo con instrucci\xF3n expl\xEDcita del usuario y permiso de gesti\xF3n): `add_note`, `add_hearing`, `update_work_item`, `manage_deadline`, `manage_task`, `create_work_item`, `create_peticion` (petici\xF3n + fecha de presentaci\xF3n + t\xE9rminos en una sola operaci\xF3n; sin fecha queda FECHA_PRESENTACION_PENDIENTE), `change_work_item_lifecycle` (archivar, papelera recuperable 10 d\xEDas, restaurar), `move_work_item_stage` y `resolve_stage_suggestion` (con `list_workflow_stages` y `list_stage_suggestions`), `resolve_alert` (alertas de `list_alerts`) y `set_notification_state` (notificaciones de `list_notifications`), `resolve_email_question` y `add_email_association`, `resolve_detected_process`, `create_client` y `update_client` (directorio de clientes: nunca fusiona por nombre; identificaci\xF3n repetida devuelve conflicto). Cada escritura exige `idempotency_key`; las de etapa y ciclo de vida exigen `expected_updated_at`. Nunca hay borrado definitivo, cambio de radicado o tipo de proceso, administraci\xF3n de cuentas ni env\xEDo de correos; asociar un correo o descartar una alerta nunca cambia etapas ni cumple t\xE9rminos.",
-    "Continuaci\xF3n de creaci\xF3n: `assign_work_item_radicado` asigna exactamente 23 d\xEDgitos solo a un asunto propio ACTIVE sin radicado, con revisi\xF3n e idempotencia; nunca reemplaza identidad ni restaura. Guarda sin consultar proveedores; sincronizaci\xF3n programada pendiente. `get_capabilities` verifica disponibilidad de ejecuci\xF3n y permiso de gesti\xF3n en tiempo de consulta. `list_notifications` filtra descartadas antes de paginar con next_cursor/has_more.",
+    "Continuaci\xF3n de creaci\xF3n: `assign_work_item_radicado` asigna exactamente 23 d\xEDgitos solo a un asunto propio ACTIVE sin radicado, con revisi\xF3n e idempotencia; nunca reemplaza identidad ni restaura. Guarda sin consultar proveedores; sincronizaci\xF3n programada pendiente. Cuando Windows coordina el expediente, usa su cola de alta autorizada y coteja la identidad persistida. `get_work_item` distingue alta, habilitaci\xF3n, fuentes configuradas y vigilancia con evidencia por fuente. `get_capabilities` verifica disponibilidad de ejecuci\xF3n y permiso de gesti\xF3n en tiempo de consulta. `list_notifications` filtra descartadas antes de paginar con next_cursor/has_more.",
     "Novedades: `list_updates` entrega actuaciones, estados y ciclo de vida por revisi\xF3n; deduplica por dedupe_key y consulta freshness. freshness.issues identifica asuntos con fallos o sin consulta reciente incluso sin eventos; contin\xFAa su p\xE1gina con `list_freshness_issues` y next_after. reconcile_since relee filas actuales hasta 400 d\xEDas, no historial completo ni purgas; commits tard\xEDos de m\xE1s de 15 minutos pueden perderse.",
     "Correcciones expl\xEDcitas: add_hearing con hearing_id conserva identidad, exige revisi\xF3n, motivo y clave; update_work_item admite authority_email:null y, separadamente, reclasificaci\xF3n workflow_type+stage con cat\xE1logo vivo, motivo y revisi\xF3n. get_capabilities.correction_availability determina si esas variantes est\xE1n liberadas; nunca presumas disponibilidad de una variante por el permiso de la herramienta base. La remisi\xF3n no acredita terminaci\xF3n. No inventes plazos ni cifras: si una herramienta no devuelve el dato, dilo expl\xEDcitamente.",
     "Protocolo de alta tras radicaci\xF3n (no es un disparador autom\xE1tico: Andromeda no observa otros conectores; t\xFA debes ejecutarlo): solo cuando T\xDA hayas hecho y confirmado una presentaci\xF3n externa REAL de una petici\xF3n, demanda o tutela NUEVA por correo oficial o portal, o el abogado asumi\xF3 apoderamiento en un asunto NUEVO, (1) conserva fecha y soporte de salida; (2) busca el asunto con `search`/`list_work_items`/`get_work_item` por radicado o referencia, cliente y autoridad (incluida la papelera); (3) si existe, NO crees otro: la correspondencia se vincula con los mecanismos de correo existentes (`list_email_links`, `add_email_association`); (4) si no existe, crea UNA ficha con `create_peticion` (fecha de presentaci\xF3n, soporte y componentes; 10/15/30 d\xEDas h\xE1biles sin exigir acuse) o `create_work_item` (judicial o administrativo); (5) relee con `get_work_item` y verifica ficha, t\xE9rminos y tareas; (6) informa al abogado ambas gestiones: la presentaci\xF3n externa y el registro en Andromeda. Nunca trates un borrador, un poder o un escrito no presentado como radicaci\xF3n; nunca crees una ficha por cada memorial, recurso, reiteraci\xF3n, respuesta o correo de un asunto existente. Si una notificaci\xF3n recibida confirma vinculaci\xF3n a un procedimiento no registrado, crea una sola ficha de ese asunto. Clasificaci\xF3n: CPACA = proceso judicial contencioso (SAMAI); GOV_PROCEDURE = tr\xE1mite ante la administraci\xF3n, incluido sancionatorio de tr\xE1nsito o ambiental (seguimiento por correo/manual, sin SAMAI); una superintendencia en funci\xF3n jurisdiccional no es sancionatorio. Presentar una demanda no inicia el t\xE9rmino de contestaci\xF3n sin notificaci\xF3n o traslado acreditado.",
@@ -4501,7 +4555,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-9"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-10"
   }),
   tools: [
     get_user_context_default,

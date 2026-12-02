@@ -5,12 +5,13 @@ import { hasUsableRadicado, judicialQueryState, JUDICIAL_QUERY_LABELS } from "..
 import { isVerifiedSuccess, publicCheckStatus, sourceEvidence, syncCheckState } from "../sync-check-state";
 import { PUBLICATION_ASSOCIATION_SELECT, publicationAssociation, publicationPageSummary } from "../publication-association";
 import { SAMAI_ACT_SELECT, withSamaiReading } from "../samai-act-projection";
+import { institutionalMonitoring, latestMonitoringEvidence } from "../../institutional-monitoring";
 
 export default defineTool({
   name: "get_work_item",
   title: "Detalle de asunto",
   description:
-    "Fetches one legal matter with recent actuaciones and estados. The latest actuación in the summary comes from the dated stored rows when available, with its origin and the matter's original summary shown separately. Per-source verified_success requires a complete scope observed today in Bogotá and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
+    "Fetches one legal matter with recent actuaciones and estados. The latest actuación in the summary comes from the dated stored rows when available, with its origin and the matter's original summary shown separately. Per-source verified_success requires a complete scope observed today in Bogotá and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. vigilancia_institucional distinguishes enabled monitoring, actual source enrollment and verified coverage with observation IDs. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
   inputSchema: {
     id: z.string().uuid().optional().describe("work_item UUID."),
     radicado: z
@@ -52,7 +53,7 @@ export default defineTool({
         verified_success: isVerifiedSuccess(c), evidencia_fuente: sourceEvidence(c) };
     });
 
-    const [actsResult, estadosResult, deadlinesResult, hearingsResult] = await Promise.all([
+    const [actsResult, estadosResult, deadlinesResult, hearingsResult, enrolled] = await Promise.all([
       sb.from("work_item_acts")
         .select(`id, act_date, act_type, description, despacho, source, detected_at, ${SAMAI_ACT_SELECT}`)
         .eq("work_item_id", item.id)
@@ -78,6 +79,12 @@ export default defineTool({
         .eq("work_item_id", item.id)
         .order("scheduled_at", { ascending: true })
         .limit(10),
+      sb.from("work_item_provider_enrollment")
+        .select("provider_key")
+        .eq("work_item_id", item.id)
+        .eq("enabled", true)
+        .order("provider_key")
+        .limit(501),
     ]);
     const failedRead = [actsResult, estadosResult, deadlinesResult, hearingsResult].find((r) => r.error);
     if (failedRead?.error) return errorResult(`No se pudo leer el detalle del asunto: ${failedRead.error.message}`);
@@ -97,6 +104,13 @@ export default defineTool({
     const estados = (estadosResult.data ?? []).map((r) => publicationAssociation(r, item.radicado));
     const deadlines = deadlinesResult.data;
     const hearings = hearingsResult.data;
+    const providers = enrolled.error || !enrolled.data || enrolled.data.length > 500
+      ? null : enrolled.data.map((row) => row.provider_key);
+    const monitoringChecks = latestMonitoringEvidence(checks ?? []).map((row) => ({
+      id: row.id, provider: row.provider, estado: syncCheckState(item.radicado, row).state,
+      finished_at: row.finished_at, error_code: row.error_code,
+      verified_success: isVerifiedSuccess(row), evidencia_fuente: sourceEvidence(row),
+    }));
 
     const resumen = {
       radicado: item.radicado ?? null,
@@ -154,6 +168,7 @@ export default defineTool({
         audiencias: hearings ?? [],
         consultas: queryStates,
         consulta_estado: queryStates.length ? null : JUDICIAL_QUERY_LABELS[judicialQueryState({ compatible: hasUsableRadicado(item.radicado) })],
+        vigilancia_institucional: institutionalMonitoring(item, providers, monitoringChecks),
       },
     );
   },
