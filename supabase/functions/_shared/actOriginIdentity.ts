@@ -265,6 +265,18 @@ export function resolveActIdentity(input: {
     if (input.provider === 'samai' && stable.length > 1 && semanticKey) {
       const sameEvent = stable.filter(row => row.semantic_key === semanticKey);
       if (sameEvent.length === 1) return { kind: 'match', row: sameEvent[0], relation: 'equivalent', via: 'semantic' };
+      // Legacy imports can omit the registration date on the correct row.
+      // Only prefer that row when the other copies are on the exact official
+      // registration day for this same act and instance.
+      const [eventDay, title, registrationDay, instance, extra] = semanticKey.split('|');
+      const day = /^\d{4}-\d{2}-\d{2}$/;
+      if (extra === undefined && day.test(eventDay) && day.test(registrationDay) && eventDay !== registrationDay) {
+        const legacy = stable.filter(row => row.semantic_key === `${eventDay}|${title}||${instance}`);
+        if (legacy.length === 1 && stable.every(row => row === legacy[0]
+          || row.semantic_key === `${registrationDay}|${title}|${registrationDay}|${instance}`)) {
+          return { kind: 'match', row: legacy[0], relation: 'equivalent', via: 'semantic' };
+        }
+      }
     }
     const indexed = stable.filter(r => incoming.indice && origin(r).indice === incoming.indice);
     const candidate = indexed.length === 1 ? indexed[0] : stable.length === 1 ? stable[0] : null;

@@ -386,3 +386,20 @@ Deno.test("unchanged stored act in jsonb key order is not rewritten; a real chan
   assertEquals(planEnrichment(stored, inc, "equivalent", "t"), null);
   assert(planEnrichment(stored, { ...inc, anexos: 1 }, "equivalent", "t"));
 });
+Deno.test("SAMAI stable request can identify the correct legacy date without a saved registration date", () => {
+  const evidence = `${TITLE} - ${A}`;
+  const legacy = { id: "legacy", source: "samai", hash_fingerprint: "legacy",
+    semantic_key: "2024-02-02|RECIBE MEMORIALES ONLINE||01", description: evidence, raw_data: {} };
+  const registrationCopy = { ...legacy, id: "registered", hash_fingerprint: "registered",
+    semantic_key: "2024-02-07|RECIBE MEMORIALES ONLINE|2024-02-07|01", raw_data: { origen_indice: "42" } };
+  const input = { provider: "samai", v1: "incoming", evidence,
+    semanticKey: "2024-02-02|RECIBE MEMORIALES ONLINE|2024-02-07|01",
+    incoming: extractActOrigin({ indice: 42, anotacion: A }) };
+  for (const rows of [[registrationCopy, legacy], [legacy, registrationCopy]]) {
+    const decision = resolveActIdentity({ ...input, rows });
+    assertEquals(decision.kind === "match" && decision.row.id, "legacy");
+  }
+  const otherInstance = { ...legacy, semantic_key: "2024-02-02|RECIBE MEMORIALES ONLINE||00" };
+  const ambiguous = resolveActIdentity({ ...input, rows: [registrationCopy, otherInstance] });
+  assertEquals(ambiguous.kind === "match" && ambiguous.row.id, "registered");
+});
