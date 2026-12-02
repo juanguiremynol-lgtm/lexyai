@@ -7,7 +7,7 @@ DO $migration$
 DECLARE
   routine oid := 'public.read_samai_stored_act_documents(uuid,uuid,text,date,text,text,text,jsonb)'::regprocedure;
   baseline constant text := 'f64e49ea2be78c8b53bbfbf1c5dab98e';
-  target constant text := '00a4deb87d29bd15198835ab988e3ca2';
+  target constant text := 'd241d7aad0e60b77f230a2e08c64ea38';
   body_hash text;
   definition text;
 BEGIN
