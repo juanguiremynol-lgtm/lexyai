@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useOrganization } from "@/contexts/OrganizationContext";
 import { useDisabledDocTypes } from "@/hooks/useDisabledDocTypes";
+import { useCatalogStages } from "@/hooks/use-workflow-catalog-board";
 import { supabase } from "@/integrations/supabase/client";
 import { AuthoritySelector } from "@/components/authorities/AuthoritySelector";
 import { PETICION_COMPONENTS, validatePresentation, buildPresentationRpcArgs, friendlyRpcError } from "@/lib/peticion-admin";
@@ -71,6 +72,7 @@ import { MEDIOS_DE_CONTROL, type MedioDeControl } from "@/lib/cpaca-constants";
 import { useCreateWorkItem, type CreateWorkItemData } from "@/hooks/use-create-work-item";
 import { useRadicadoLookup } from "@/hooks/use-radicado-lookup";
 import { normalizeRadicadoInput, formatRadicadoDisplay } from "@/lib/radicado-utils";
+import { isCatalogGoverned } from "@/lib/workflow/invariants";
 import { WizardProcessPreview } from "./WizardProcessPreview";
 import { deriveFromRadicado } from "@/lib/radicado-derivation";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -121,6 +123,8 @@ export function CreateWorkItemWizard({
   const [workflowType, setWorkflowType] = useState<WorkflowType | null>(defaultWorkflowType || null);
   const [cgpPhase, setCgpPhase] = useState<CGPPhase>('FILING');
   const [stage, setStage] = useState<string>('');
+  const catalogWorkflow = workflowType && isCatalogGoverned(workflowType) ? workflowType : undefined;
+  const stageCatalog = useCatalogStages(open ? catalogWorkflow : undefined);
   
   // Radicado lookup
   const [radicadoRaw, setRadicadoRaw] = useState('');
@@ -206,6 +210,7 @@ export function CreateWorkItemWizard({
   const [clientTab, setClientTab] = useState<'existing' | 'new'>('existing');
   const [newClientName, setNewClientName] = useState('');
   const [newClientIdNumber, setNewClientIdNumber] = useState('');
+  const [creatingClient, setCreatingClient] = useState(false);
   
   const createWorkItem = useCreateWorkItem();
   
@@ -229,7 +234,9 @@ export function CreateWorkItemWizard({
   // Reset form when dialog opens
   useEffect(() => {
     if (open) {
-      setStep(defaultWorkflowType || defaultRadicado ? 'radicado' : 'workflow');
+      setStep(defaultWorkflowType
+        ? (workflowUsesRadicado(defaultWorkflowType) ? 'radicado' : 'details')
+        : defaultRadicado ? 'radicado' : 'workflow');
       setWorkflowType(defaultWorkflowType || null);
       setCgpPhase('FILING');
       setStage('');
@@ -262,10 +269,9 @@ export function CreateWorkItemWizard({
   
   // Set default stage when workflow changes
   useEffect(() => {
-    if (workflowType) {
-      const phase = workflowType === 'CGP' ? cgpPhase : undefined;
-      setStage(getDefaultStage(workflowType, phase));
-    }
+    if (!workflowType) return;
+    const phase = workflowType === 'CGP' ? cgpPhase : undefined;
+    setStage(isCatalogGoverned(workflowType) ? '' : getDefaultStage(workflowType, phase));
   }, [workflowType, cgpPhase]);
   
   // Apply lookup data to form fields (expanded autopopulation)
@@ -482,24 +488,34 @@ export function CreateWorkItemWizard({
         name: newClientName.trim(),
         id_number: newClientIdNumber.trim() || null,
       })
-      .select()
+      .select("id, name, id_number")
       .single();
     
     if (error) throw error;
-    return data.id;
+    return data;
   };
   
   const handleSubmit = async () => {
-    if (!workflowType || !clientId && clientTab === 'existing') {
+    if (!workflowType || !canSubmit() || creatingClient || createWorkItem.isPending) {
       return;
     }
     
     let finalClientId = clientId;
     
     // Create new client if needed
-    if (clientTab === 'new' && newClientName.trim()) {
+    if (clientTab === 'new') {
+      setCreatingClient(true);
       try {
-        finalClientId = await handleCreateClient() || '';
+        const client = await handleCreateClient();
+        if (!client) return;
+        finalClientId = client.id;
+        // Keep the confirmed client selected if creating the matter fails.
+        queryClient.setQueryData<typeof clients>(["clients-list"], (current) =>
+          [...(current ?? []).filter((entry) => entry.id !== client.id), client]
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        );
+        setClientId(client.id);
+        setClientTab('existing');
       } catch (e: any) {
         console.error("Error creating client:", e);
         const msg = e?.message || String(e);
@@ -513,6 +529,8 @@ export function CreateWorkItemWizard({
           toast.error("Error al crear cliente: " + msg);
         }
         return;
+      } finally {
+        setCreatingClient(false);
       }
     }
     
@@ -520,7 +538,7 @@ export function CreateWorkItemWizard({
     
     const data: CreateWorkItemData = {
       workflow_type: workflowType,
-      stage,
+      stage: selectedStage,
       client_id: finalClientId,
       title: title || undefined,
       radicado: radicado || undefined,
@@ -613,9 +631,16 @@ export function CreateWorkItemWizard({
   const stages = workflowType 
     ? getStagesForWorkflow(workflowType, workflowType === 'CGP' ? cgpPhase : undefined)
     : {};
-  const stageOrder = workflowType 
-    ? getStageOrderForWorkflow(workflowType, workflowType === 'CGP' ? cgpPhase : undefined)
-    : [];
+  const stageOptions = catalogWorkflow
+    ? stageCatalog.data ?? []
+    : workflowType
+      ? getStageOrderForWorkflow(workflowType, workflowType === 'CGP' ? cgpPhase : undefined)
+          .map((code) => ({ code, label: stages[code]?.label ?? code }))
+      : [];
+  const selectedStage = stage || stageOptions[0]?.code || '';
+  const catalogUnavailable = Boolean(catalogWorkflow && (stageCatalog.isError || stageOptions.length === 0));
+  const stageUnavailable = catalogUnavailable ||
+    Boolean(catalogWorkflow && !stageOptions.some((option) => option.code === selectedStage));
   
   const canProceedFromRadicado = () => {
     if (lookupStatus === 'loading') return false;
@@ -640,11 +665,11 @@ export function CreateWorkItemWizard({
   };
   
   const canProceedFromDetails = () => {
-    if (!workflowType) return false;
+    if (!workflowType || stageUnavailable) return false;
     
     switch (workflowType) {
       case 'CGP':
-        return !!stage;
+        return !!selectedStage;
       case 'PETICION':
         return !!entityName || !!authorityName;
       case 'TUTELA':
@@ -659,7 +684,7 @@ export function CreateWorkItemWizard({
   };
   
   const canSubmit = () => {
-    if (!workflowType) return false;
+    if (!workflowType || stageUnavailable) return false;
     if (clientTab === 'existing' && !clientId) return false;
     if (clientTab === 'new' && !newClientName.trim()) return false;
     return true;
@@ -1116,14 +1141,14 @@ export function CreateWorkItemWizard({
                 {/* Stage selection */}
                 <div className="space-y-2">
                   <Label>Etapa Inicial</Label>
-                  <Select value={stage} onValueChange={setStage}>
-                    <SelectTrigger>
+                  <Select value={stageUnavailable ? '' : selectedStage} onValueChange={setStage} disabled={catalogUnavailable}>
+                    <SelectTrigger aria-label="Etapa inicial">
                       <SelectValue placeholder="Selecciona la etapa" />
                     </SelectTrigger>
                     <SelectContent>
-                      {stageOrder.map((stageKey) => (
-                        <SelectItem key={stageKey} value={stageKey}>
-                          {stages[stageKey]?.label}
+                      {stageOptions.map(({ code, label }) => (
+                        <SelectItem key={code} value={code}>
+                          {label}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -1526,6 +1551,19 @@ export function CreateWorkItemWizard({
           )}
         </ScrollArea>
         
+        {stageUnavailable && (step === 'details' || step === 'client') && (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+            {stageCatalog.isError ? (
+              <>
+                <span>No se pudieron consultar las etapas vigentes.</span>
+                <Button variant="outline" size="sm" onClick={() => void stageCatalog.refetch()}
+                  disabled={stageCatalog.isFetching}>
+                  Reintentar
+                </Button>
+              </>
+            ) : catalogUnavailable ? 'Consultando las etapas vigentes…' : 'Seleccione una etapa vigente.'}
+          </div>
+        )}
         <DialogFooter className="flex justify-between gap-2 pt-4 border-t">
           <div>
             {step !== 'workflow' && (
@@ -1558,9 +1596,9 @@ export function CreateWorkItemWizard({
             {step === 'client' && (
               <Button 
                 onClick={handleSubmit} 
-                disabled={!canSubmit() || createWorkItem.isPending}
+                disabled={!canSubmit() || creatingClient || createWorkItem.isPending}
               >
-                {createWorkItem.isPending ? (
+                {creatingClient || createWorkItem.isPending ? (
                   <>
                     <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                     Creando...

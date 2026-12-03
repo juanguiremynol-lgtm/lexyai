@@ -662,9 +662,6 @@ export default function WorkItemDetail() {
                   );
                 })];
               })()}
-              <p className="text-xs text-muted-foreground pt-2 border-t">
-                La vigilancia está programada; una consulta parcial o fallida no acredita que el expediente esté actualizado.
-              </p>
             </CardContent>
           </Card>
 
