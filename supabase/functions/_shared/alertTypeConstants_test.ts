@@ -88,9 +88,11 @@ Deno.test("isEstadoType groups correctly (not PUBLICACION)", () => {
   assertEquals(isEstadoType("ACTUACION_NUEVA"), false);
 });
 
-// ── 4. All 4 canonical types are present ──
-Deno.test("Exactly 4 judicial alert types defined", () => {
-  assertEquals(JUDICIAL_ALERT_TYPES.length, 4);
+// ── 4. All canonical types are present, including recovered older acts ──
+Deno.test("Judicial alert types include retroactive acts", () => {
+  assertEquals([...JUDICIAL_ALERT_TYPES].sort(), [
+    "ACTUACION_MODIFIED", "ACTUACION_NUEVA", "ACTUACION_RETROACTIVA", "ESTADO_MODIFIED", "ESTADO_NUEVO",
+  ]);
 });
 
 // ── 5. Payload validation catches missing fields ──

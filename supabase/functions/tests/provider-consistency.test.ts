@@ -17,8 +17,9 @@ import {
   normalizeSources,
 } from "../_shared/providerRegistry.ts";
 
-Deno.test("exactly 5 canonical providers exist", () => {
-  assertEquals(ALL_PROVIDER_KEYS.length, 5);
+Deno.test("the four canonical providers cover tutela through its assigned sources", () => {
+  assertEquals(ALL_PROVIDER_KEYS.length, 4);
+  assertEquals(normalizeProviderKey("tutelas"), "cpnu");
   assert(ALL_PROVIDER_KEYS.includes("cpnu"));
   assert(ALL_PROVIDER_KEYS.includes("samai"));
   assert(ALL_PROVIDER_KEYS.includes("publicaciones"));

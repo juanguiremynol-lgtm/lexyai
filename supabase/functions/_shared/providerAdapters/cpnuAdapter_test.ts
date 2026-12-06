@@ -117,11 +117,10 @@ Deno.test("computeCpnuFingerprint: different inputs produce different fingerprin
   if (fp1 === fp2) throw new Error("Expected different fingerprints");
 });
 
-Deno.test("computeCpnuFingerprint: cross-provider mode uses ACT prefix", () => {
+Deno.test("computeCpnuFingerprint: both ingestion modes use the canonical fact identity", () => {
   const fpDefault = computeCpnuFingerprint("05001400300220250105400", "2025-06-01", "AUTO", "Juzgado 1", undefined, false, "2025-06-01", "", "00");
   const fpCross = computeCpnuFingerprint("05001400300220250105400", "2025-06-01", "AUTO", "Juzgado 1", undefined, true, "2025-06-01", "", "00");
-  // Different because prefix is 'cpnu' vs 'ACT'
-  if (fpDefault === fpCross) throw new Error("Expected different fingerprints for cross-provider mode");
+  assertEquals(fpDefault, fpCross);
 });
 
 // ═══════════════════════════════════════════

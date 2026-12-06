@@ -25,21 +25,18 @@ Deno.test("CPACA ACTUACIONES: primary is SAMAI", () => {
   const result = getProviderCoverage("CPACA", "ACTUACIONES");
   assertEquals(result.compatible, true);
   assertEquals(result.providers.length, 1);
-  assertEquals(result.providers[0].key, "samai");
+  assertEquals(result.providers[0].key, "SAMAI");
   assertEquals(result.providers[0].role, "PRIMARY");
   assertEquals(result.providers[0].type, "BUILTIN");
 });
 
-Deno.test("CPACA ESTADOS: SAMAI_ESTADOS primary + publicaciones fallback", () => {
+Deno.test("CPACA ESTADOS: SAMAI_ESTADOS is exclusive", () => {
   const result = getProviderCoverage("CPACA", "ESTADOS");
   assertEquals(result.compatible, true);
-  assertEquals(result.providers.length, 2);
+  assertEquals(result.providers.length, 1);
   assertEquals(result.providers[0].key, "SAMAI_ESTADOS");
   assertEquals(result.providers[0].role, "PRIMARY");
   assertEquals(result.providers[0].type, "EXTERNAL");
-  assertEquals(result.providers[1].key, "publicaciones");
-  assertEquals(result.providers[1].role, "FALLBACK");
-  assertEquals(result.providers[1].type, "BUILTIN");
 });
 
 // ── 2. CGP coverage ──
@@ -47,30 +44,28 @@ Deno.test("CPACA ESTADOS: SAMAI_ESTADOS primary + publicaciones fallback", () =>
 Deno.test("CGP ACTUACIONES: primary is CPNU", () => {
   const result = getProviderCoverage("CGP", "ACTUACIONES");
   assertEquals(result.compatible, true);
-  assertEquals(result.providers[0].key, "cpnu");
+  assertEquals(result.providers[0].key, "CPNU");
   assertEquals(result.providers[0].role, "PRIMARY");
 });
 
 Deno.test("CGP ESTADOS: primary is publicaciones", () => {
   const result = getProviderCoverage("CGP", "ESTADOS");
   assertEquals(result.compatible, true);
-  assertEquals(result.providers[0].key, "publicaciones");
+  assertEquals(result.providers[0].key, "PUBLICACIONES");
 });
 
 // ── 3. TUTELA coverage ──
 
-Deno.test("TUTELA ACTUACIONES: CPNU primary, SAMAI + tutelas-api fallback", () => {
+Deno.test("TUTELA ACTUACIONES: CPNU and SAMAI are both primary", () => {
   const result = getProviderCoverage("TUTELA", "ACTUACIONES");
   assertEquals(result.compatible, true);
-  assertEquals(result.providers.length, 3);
-  assertEquals(result.providers[0].role, "PRIMARY");
-  assertEquals(result.providers[1].role, "FALLBACK");
-  assertEquals(result.providers[2].role, "FALLBACK");
+  assertEquals(result.executionMode, "FANOUT");
+  assertEquals(result.providers.map(p => [p.key, p.role]), [["CPNU", "PRIMARY"], ["SAMAI", "PRIMARY"]]);
 });
 
 Deno.test("TUTELA ESTADOS: has publicaciones provider", () => {
   const result = getProviderCoverage("TUTELA", "ESTADOS");
-  // Per canonical policy: TUTELA estados uses publicaciones
+  assertEquals(result.providers.map(p => p.key), ["PUBLICACIONES", "SAMAI_ESTADOS"]);
   assertEquals(result.compatible, true);
 });
 
@@ -147,7 +142,7 @@ Deno.test("SAMAI_ESTADOS (uppercase underscores) matches compatibility", () => {
 Deno.test("CGP ACTS chain: CPNU is primary, no SAMAI_ESTADOS", () => {
   const actsResult = getProviderCoverage("CGP", "ACTUACIONES");
   assertEquals(actsResult.compatible, true);
-  assertEquals(actsResult.providers[0].key, "cpnu");
+  assertEquals(actsResult.providers[0].key, "CPNU");
   assertEquals(actsResult.providers[0].role, "PRIMARY");
   // SAMAI_ESTADOS must NOT appear in CGP ACTUACIONES
   const hasSamaiEstados = actsResult.providers.some(p => p.key === "SAMAI_ESTADOS");
@@ -157,25 +152,24 @@ Deno.test("CGP ACTS chain: CPNU is primary, no SAMAI_ESTADOS", () => {
 Deno.test("CGP PUBS chain: Publicaciones is primary", () => {
   const pubsResult = getProviderCoverage("CGP", "ESTADOS");
   assertEquals(pubsResult.compatible, true);
-  assertEquals(pubsResult.providers[0].key, "publicaciones");
+  assertEquals(pubsResult.providers[0].key, "PUBLICACIONES");
   assertEquals(pubsResult.providers[0].role, "PRIMARY");
 });
 
 Deno.test("CPACA ACTS chain: SAMAI is primary, no Publicaciones", () => {
   const actsResult = getProviderCoverage("CPACA", "ACTUACIONES");
   assertEquals(actsResult.compatible, true);
-  assertEquals(actsResult.providers[0].key, "samai");
-  const hasPubs = actsResult.providers.some(p => p.key === "publicaciones");
+  assertEquals(actsResult.providers[0].key, "SAMAI");
+  const hasPubs = actsResult.providers.some(p => p.key === "PUBLICACIONES");
   assertEquals(hasPubs, false);
 });
 
-Deno.test("CPACA PUBS chain: SAMAI_ESTADOS primary, publicaciones fallback, no CPNU", () => {
+Deno.test("CPACA PUBS chain: only SAMAI_ESTADOS", () => {
   const pubsResult = getProviderCoverage("CPACA", "ESTADOS");
   assertEquals(pubsResult.compatible, true);
   assertEquals(pubsResult.providers[0].key, "SAMAI_ESTADOS");
-  assertEquals(pubsResult.providers[1].key, "publicaciones");
-  assertEquals(pubsResult.providers[1].role, "FALLBACK");
-  const hasCpnu = pubsResult.providers.some(p => p.key === "cpnu");
+  assertEquals(pubsResult.providers.length, 1);
+  const hasCpnu = pubsResult.providers.some(p => p.key === "CPNU");
   assertEquals(hasCpnu, false);
 });
 
@@ -202,9 +196,9 @@ Deno.test("PUBS-scope never maps to ACTUACIONES", () => {
 
 // ── 10. Cross-contamination prevention ──
 
-Deno.test("publicaciones provider IS compatible with CPACA/ESTADOS (fallback)", () => {
+Deno.test("publicaciones provider is excluded from CPACA/ESTADOS", () => {
   const result = isProviderCompatible("publicaciones", "CPACA", "ESTADOS");
-  assertEquals(result.compatible, true);
+  assertEquals(result.compatible, false);
 });
 
 Deno.test("publicaciones provider IS compatible with CGP/ESTADOS", () => {
@@ -212,20 +206,19 @@ Deno.test("publicaciones provider IS compatible with CGP/ESTADOS", () => {
   assertEquals(result.compatible, true);
 });
 
-Deno.test("PENAL_906 ACTUACIONES: CPNU primary, SAMAI fallback", () => {
+Deno.test("PENAL_906 ACTUACIONES: CPNU is exclusive", () => {
   const result = getProviderCoverage("PENAL_906", "ACTUACIONES");
   assertEquals(result.compatible, true);
-  assertEquals(result.providers[0].key, "cpnu");
+  assertEquals(result.providers[0].key, "CPNU");
   assertEquals(result.providers[0].role, "PRIMARY");
-  assertEquals(result.providers[1].key, "samai");
-  assertEquals(result.providers[1].role, "FALLBACK");
+  assertEquals(result.providers.length, 1);
 });
 
 Deno.test("LABORAL mirrors CGP: CPNU for ACTS, publicaciones for ESTADOS", () => {
   const acts = getProviderCoverage("LABORAL", "ACTUACIONES");
-  assertEquals(acts.providers[0].key, "cpnu");
+  assertEquals(acts.providers[0].key, "CPNU");
   const pubs = getProviderCoverage("LABORAL", "ESTADOS");
-  assertEquals(pubs.providers[0].key, "publicaciones");
+  assertEquals(pubs.providers[0].key, "PUBLICACIONES");
 });
 
 // ── 11. Invariant: Required provider attempts per workflow/subchain ──
@@ -234,31 +227,31 @@ Deno.test("LABORAL mirrors CGP: CPNU for ACTS, publicaciones for ESTADOS", () =>
 Deno.test("INVARIANT: CGP ACTUACIONES requires CPNU attempt", () => {
   const result = getProviderCoverage("CGP", "ACTUACIONES");
   assertEquals(result.compatible, true);
-  const hasCpnu = result.providers.some(p => p.key === "cpnu");
+  const hasCpnu = result.providers.some(p => p.key === "CPNU");
   assertEquals(hasCpnu, true, "CGP ACTUACIONES must include CPNU");
 });
 
 Deno.test("INVARIANT: CGP ESTADOS requires publicaciones attempt", () => {
   const result = getProviderCoverage("CGP", "ESTADOS");
   assertEquals(result.compatible, true);
-  const hasPubs = result.providers.some(p => p.key === "publicaciones");
+  const hasPubs = result.providers.some(p => p.key === "PUBLICACIONES");
   assertEquals(hasPubs, true, "CGP ESTADOS must include publicaciones");
 });
 
 Deno.test("INVARIANT: CPACA ACTUACIONES requires SAMAI attempt", () => {
   const result = getProviderCoverage("CPACA", "ACTUACIONES");
   assertEquals(result.compatible, true);
-  const hasSamai = result.providers.some(p => p.key === "samai");
+  const hasSamai = result.providers.some(p => p.key === "SAMAI");
   assertEquals(hasSamai, true, "CPACA ACTUACIONES must include SAMAI");
 });
 
-Deno.test("INVARIANT: CPACA ESTADOS requires SAMAI_ESTADOS and publicaciones", () => {
+Deno.test("INVARIANT: CPACA ESTADOS requires SAMAI_ESTADOS and excludes publicaciones", () => {
   const result = getProviderCoverage("CPACA", "ESTADOS");
   assertEquals(result.compatible, true);
   const hasSamaiEstados = result.providers.some(p => p.key === "SAMAI_ESTADOS");
-  const hasPubs = result.providers.some(p => p.key === "publicaciones");
+  const hasPubs = result.providers.some(p => p.key === "PUBLICACIONES");
   assertEquals(hasSamaiEstados, true, "CPACA ESTADOS must include SAMAI_ESTADOS");
-  assertEquals(hasPubs, true, "CPACA ESTADOS must include publicaciones as fallback");
+  assertEquals(hasPubs, false, "CPACA ESTADOS must exclude publicaciones");
 });
 
 // ── 12. PUBS providers must NOT appear in ACTUACIONES compatibility ──
@@ -295,7 +288,7 @@ Deno.test("CPNU is NOT compatible with CPACA/ESTADOS", () => {
 Deno.test("INVARIANT: PENAL_906 ESTADOS requires publicaciones", () => {
   const result = getProviderCoverage("PENAL_906", "ESTADOS");
   assertEquals(result.compatible, true);
-  assertEquals(result.providers[0].key, "publicaciones");
+  assertEquals(result.providers[0].key, "PUBLICACIONES");
 });
 
 // ── 15. PETICION and GOV_PROCEDURE have no providers ──

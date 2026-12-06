@@ -10,6 +10,7 @@
 
 import { assert, assertEquals } from "https://deno.land/std@0.208.0/assert/mod.ts";
 import { validateDynamicProviderConfig, IMMUTABLE_BUILT_IN_KEYS } from "./contractValidator.ts";
+import { ALL_PROVIDER_KEYS, normalizeProviderKey } from "../providerRegistry.ts";
 
 Deno.test("orchestrator imports shared adapters, not inline fetch functions", () => {
   let source: string;
@@ -28,12 +29,15 @@ Deno.test("orchestrator imports shared adapters, not inline fetch functions", ()
 
   // Must NOT have inline fetch functions for canonical providers
   const inlineFetchPatterns = [
-    "async function fetchFromCpnu(",
-    "async function fetchFromSamai(",
     "async function fetchFromTutelasApi(",
     "async function fetchPublicaciones(",
     "async function fetchSamaiEstados(",
   ];
+  for (const name of ["Cpnu", "Samai"]) {
+    const wrapper = source.split("async function fetchFrom" + name + "(")[1]?.split("\n}")[0];
+    assert(wrapper?.includes("sharedFetchFrom" + name + "("), "Monitoring must call the shared " + name + " adapter");
+    assert(!/\bfetch\s*\(/.test(wrapper), "A monitor wrapper must not issue a second source request");
+  }
 
   for (const pattern of inlineFetchPatterns) {
     assert(
@@ -43,20 +47,10 @@ Deno.test("orchestrator imports shared adapters, not inline fetch functions", ()
   }
 });
 
-Deno.test("providerRegistry has exactly 5 built-in providers", () => {
-  let source: string;
-  try {
-    source = Deno.readTextFileSync("./supabase/functions/_shared/providerRegistry.ts");
-  } catch {
-    return;
-  }
-
-  for (const key of IMMUTABLE_BUILT_IN_KEYS) {
-    assert(
-      source.includes(`"${key}"`) || source.includes(`'${key}'`),
-      `providerRegistry must contain built-in provider "${key}"`,
-    );
-  }
+Deno.test("dynamic adapters cannot claim a current provider key or the retired tutela alias", () => {
+  assertEquals([...ALL_PROVIDER_KEYS].sort(), ["cpnu","publicaciones","samai","samai_estados"]);
+  assertEquals([...IMMUTABLE_BUILT_IN_KEYS].sort(), [...ALL_PROVIDER_KEYS,"tutelas"].sort());
+  assertEquals(normalizeProviderKey("tutelas"), "cpnu");
 });
 
 Deno.test("no entry point has direct fetch to external provider domains", () => {

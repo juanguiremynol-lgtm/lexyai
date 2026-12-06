@@ -57,6 +57,7 @@ Deno.test("email: .ics principal + Google/Outlook; dry run no inserta nada", asy
   assertEquals(calendarActionsHtml(null), "");
   const src = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
   const dry = src.indexOf("continue; // dry run");
-  assert(dry > 0 && dry < src.indexOf('from("calendar_event_tokens").insert') && dry < src.indexOf('from("email_outbox")\n          .insert'));
-  assert(src.includes("if (!dryRun) {\n        const outcome = await upsertHearingAlert"), "alert upsert skipped in dry run");
+  assert(dry > 0 && dry < src.search(/from\("calendar_event_tokens"\)\s*\.insert/) &&
+    dry < src.search(/from\("email_outbox"\)\s*\.insert/));
+  assert(/if \(!dryRun\) \{\s*const outcome = await upsertHearingAlert/.test(src), "alert upsert skipped in dry run");
 });

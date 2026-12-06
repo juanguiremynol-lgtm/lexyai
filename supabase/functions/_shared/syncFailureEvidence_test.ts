@@ -10,7 +10,8 @@ Deno.test('pre-bucket failures retain correlation and zero known counts without 
 Deno.test('interrupted ledger preserves committed counts and never logs source bodies', () => {
   const row = failureBucket({ workItemId: 'matter', organizationId: null, runId: null, traceId: 'trace', provider: 'cpnu', code: 'PERSISTENCE_UNKNOWN', phase: 'ACT_PERSISTENCE', ledger: { parsed: 4, inserted: 1, updated: 0, skippedDuplicate: 1, skippedStructural: 0, rejected: 0, errored: 1, outcomes: [{ bucket: 'ERROR', fingerprint: 'fp', reason: 'private judicial body' }] } });
   assertEquals(row.unaccounted_count, 1);
-  assertEquals(row.outcomes[0].retry_policy, 'VERIFY_COMMIT_BEFORE_RETRY');
+  const control = row.outcomes[0];
+  assertEquals('retry_policy' in control && control.retry_policy, 'VERIFY_COMMIT_BEFORE_RETRY');
   assertEquals(JSON.stringify(row).includes('private judicial body'), false);
 });
 Deno.test('only two redundant successful progress traces are omitted; every failure/provider/terminal trace remains', () => {

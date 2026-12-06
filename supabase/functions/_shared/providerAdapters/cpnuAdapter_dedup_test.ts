@@ -56,7 +56,7 @@ Deno.test("dedup: same fecha_registro but different fecha_actuacion → distinct
 // Test: Same date+title, different anotacion → distinct fingerprints
 // ═══════════════════════════════════════════
 
-Deno.test("dedup: same date+title but different anotacion → distinct fingerprints", () => {
+Deno.test("dedup: differing annotations retain one fact fingerprint and distinct original observations", () => {
   const fp1 = computeCpnuFingerprint(
     "05088400300520230119400", "2026-02-20", "FIJACION ESTADO", "Juzgado",
     undefined, false, "2026-02-20", "", "00",
@@ -65,9 +65,13 @@ Deno.test("dedup: same date+title but different anotacion → distinct fingerpri
     "05088400300520230119400", "2026-02-20", "FIJACION ESTADO", "Juzgado",
     undefined, false, "2026-02-20", "Alguna anotación diferente", "00",
   );
-  if (fp1 === fp2) {
-    throw new Error(`DEDUP COLLISION: Same date+title with different anotacion produced same fingerprint`);
-  }
+  if (fp1 !== fp2) throw new Error("Annotation drift split the same fact");
+  const observations = normalizeCpnuActuaciones([
+    { fechaActuacion: "2026-02-20", actuacion: "FIJACION ESTADO", anotacion: "Primera", consActuacion: "10" },
+    { fechaActuacion: "2026-02-20", actuacion: "FIJACION ESTADO", anotacion: "Segunda", consActuacion: "11" },
+  ], "05088400300520230119400", "Juzgado");
+  if (observations.length !== 2 || observations[0].indice === observations[1].indice ||
+      observations[0].anotacion === observations[1].anotacion) throw new Error("Lost native observations");
 });
 
 // ═══════════════════════════════════════════
@@ -95,7 +99,7 @@ Deno.test("dedup: idempotency — same input produces same fingerprint", () => {
 // Test: Different instancia → different fingerprints
 // ═══════════════════════════════════════════
 
-Deno.test("dedup: different instancia → different fingerprints", () => {
+Deno.test("dedup: a changing instancia label preserves the fact fingerprint", () => {
   const fp1 = computeCpnuFingerprint(
     "05088400300520230119400", "2026-02-20", "AUTO", "Juzgado",
     undefined, false, "2026-02-20", "", "00",
@@ -104,9 +108,7 @@ Deno.test("dedup: different instancia → different fingerprints", () => {
     "05088400300520230119400", "2026-02-20", "AUTO", "Juzgado",
     undefined, false, "2026-02-20", "", "01",
   );
-  if (fp1 === fp2) {
-    throw new Error(`DEDUP COLLISION: Different instancia produced same fingerprint`);
-  }
+  if (fp1 !== fp2) throw new Error("An instance label split the same juridical fact");
 });
 
 // ═══════════════════════════════════════════

@@ -180,12 +180,12 @@ Deno.test({ name: 'actual PP handler prevents duplicates on legacy article confl
         assert.equal(result.skipped_count,outcome==='SUCCESS_EMPTY'?0:1); assert.equal(result.result_code,outcome);
         assert.equal(calls.filter(c=>c.path==='/rest/v1/rpc/rpc_upsert_work_item_publicaciones').length,
           outcome==='SUCCESS_EMPTY'?0:1);
-        assert.deepEqual(result.pp_window,{outcome,from:windowDate(-14),to:windowDate(0),daily_plan_complete:false,documents_complete:false});
+        assert.deepEqual(result.pp_window,{outcome,from:windowDate(-14),to:windowDate(0),daily_plan_complete:false,daily_plan_reason:null,documents_complete:false});
         const attempt=writes['/rest/v1/external_sync_runs'].provider_attempts[0];
         assert.equal(attempt.outcome,`RUN_${outcome}`); assert.deepEqual(attempt.pp_window,result.pp_window);
         assert.equal(attempt.backend_trace.consulta_completa_plan_diario,false);
         const timeline=writes['/rest/v1/work_item_sync_timeline'];
-        assert.equal(timeline.status,outcome==='SUCCESS_EMPTY'?'empty':'success');
+        assert.equal(timeline.status,'partial');
         assert.deepEqual(timeline.metadata.pp_window,result.pp_window);
       });
     }
@@ -200,7 +200,7 @@ Deno.test({ name: 'actual PP handler prevents duplicates on legacy article confl
         assert.equal(result.result_code,absent?'SUCCESS_EMPTY':'PENDING_UPSTREAM');
         if (!absent) assert.equal(result.error_code,'PP_WINDOW_ROWS_UNAVAILABLE');
         const timeline = writes['/rest/v1/work_item_sync_timeline'];
-        assert.equal(timeline.status,absent?'empty':'pending_upstream');
+        assert.equal(timeline.status,absent?'partial':'pending_upstream');
         assert.equal(calls.some(c=>c.path==='/rest/v1/work_item_coverage_gaps'),false);
       });
     }
@@ -218,7 +218,7 @@ Deno.test({ name: 'actual PP handler prevents duplicates on legacy article confl
           assert.equal(result.source_observed_at,observedAt);
           assert.equal(result.pp_window.daily_plan_complete,false);
           assert.equal(result.backend_trace.stored_receipt_id,receiptId);
-          assert.equal(writes['/rest/v1/work_item_sync_timeline'].status,'empty');
+          assert.equal(writes['/rest/v1/work_item_sync_timeline'].status,'partial');
         }
       }
     });
