@@ -280,3 +280,8 @@ Pendientes de plataforma (no trabajo jurídico):
 - [x] Aplicar/verificar 0114–0116 y desplegar process-retry-queue, sync-publicaciones-by-work-item y sync-by-work-item; revisión en vivo retry-pp-cause-20261206.
 - [x] Control POST_INGEST_EFFECTS_PENDING sigue abierto en REQUIERE_REVISION_MANUAL; 0 términos/audiencias modificados, sin comunicaciones.
 - [ ] Pendientes externos: 38 lecturas almacenadas incompletas, 20 planes diarios no acreditados y 3 consultas deshabilitadas; no certificar cobertura completa.
+
+## Final scoped production acceptance — 2026-12-06
+- [ ] Verify stored-only CPNU/Publicaciones recovery for 5dd8f2fd and preserve the two explicit pauses.
+- [ ] Inspect authoritative source evidence for the mapping exceptions; fix only uniquely proven internal defects.
+- [ ] Record per-item receipts, actual database definitions, next eligible recovery entries and current cron schedules; run focused tests.
