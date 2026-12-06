@@ -205,7 +205,7 @@ Deno.serve(async (req) => {
     // Fetch signature record
     const { data: sig, error: sigErr } = await adminClient
       .from("document_signatures")
-      .select("id, document_id, signer_name, signer_email, signer_cedula, status, otp_verified_at, organization_id, created_by, consumed_at, identity_confirmed_at")
+      .select("id, document_id, signer_name, signer_email, signer_cedula, status, otp_verified_at, organization_id, created_by, consumed_at, identity_confirmed_at, expires_at")
       .eq("signing_token", signing_token)
       .single();
 
@@ -298,7 +298,7 @@ Deno.serve(async (req) => {
     }, sig.document_id);
 
     // Mask cedula for display
-    const maskedCedula = sig.signer_cedula
+    const maskedCedula = typeof sig.signer_cedula === "string" && sig.signer_cedula
       ? sig.signer_cedula.replace(/^(.{2})(.*)(.{3})$/, (_, start, mid, end) => start + "*".repeat(mid.length) + end)
       : null;
 
@@ -309,7 +309,7 @@ Deno.serve(async (req) => {
       ok: true,
       signature_id: sig.id,
       signer_name: sig.signer_name,
-      signer_email_masked: sig.signer_email.replace(/^(.{2})(.*)(@.*)$/, (_, s, m, e) => s + "*".repeat(m.length) + e),
+      signer_email_masked: String(sig.signer_email ?? "").replace(/^(.{2})(.*)(@.*)$/, (_, s, m, e) => s + "*".repeat(m.length) + e),
       signer_cedula_masked: maskedCedula,
       otp_verified: !!sig.otp_verified_at,
       identity_confirmed: !!sig.identity_confirmed_at,
