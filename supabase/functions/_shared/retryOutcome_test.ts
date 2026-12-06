@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { breakerDeferral, ppDurableDeferral, retryOutcome, samaiStoredBatchDeferral } from "./retryOutcome.ts";
+import { breakerDeferral, dailyLimitCode, ppDurableDeferral, retryOutcome, samaiStoredBatchDeferral } from "./retryOutcome.ts";
 
 Deno.test('stored SAMAI pages defer the existing queue without spending provider retries',()=>{
   const now=Date.parse('2026-01-01T12:00:00Z');
@@ -29,6 +29,23 @@ Deno.test("HTTP failures retain the callee's bounded source cause", () => {
   assertEquals(retryOutcome(500, null), { outcome: "RETRY", code: "INVOCATION_FAILED" });
   assertEquals(retryOutcome(401, { ok: false, code: "SAMAI_STORED_SOURCE_INCOMPLETE" }),
     { outcome: "RETRY", code: "CALLER_UNAUTHORIZED" });
+});
+
+Deno.test("PP plan completeness gates queue success and stored causes survive daily dedupe", () => {
+  assertEquals(retryOutcome(200, { ok: true, status: "EMPTY", errors: [], pp_window: { daily_plan_complete: false } }),
+    { outcome: "RETRY", code: "PP_DAILY_PLAN_UNVERIFIED" });
+  assertEquals(retryOutcome(200, { ok: true, status: "EMPTY", errors: [], pp_window: { daily_plan_complete: null } }),
+    { outcome: "RETRY", code: "PP_DAILY_PLAN_UNVERIFIED" });
+  assertEquals(retryOutcome(200, { ok: true, status: "EMPTY", errors: [], pp_window: { daily_plan_complete: true } }),
+    { outcome: "SUCCESS", code: null });
+  assertEquals(retryOutcome(200, { ok: true, errors: [] }), { outcome: "SUCCESS", code: null });
+  assertEquals(dailyLimitCode({ code: "DAILY_UPDATE_ALREADY_STARTED", error_code: "PP_STORED_READ_INCOMPLETE" }),
+    "PP_STORED_READ_INCOMPLETE");
+  assertEquals(dailyLimitCode({ code: "DAILY_UPDATE_ALREADY_STARTED", error_code: "unsafe detail" }),
+    "DAILY_UPDATE_ALREADY_STARTED");
+  assertEquals(dailyLimitCode({ code: "DAILY_UPDATE_ALREADY_STARTED", daily_update: { existing: {
+    error_code: "PP_RUN_PARCIAL: ENUMERACION_CON_PUBLICACIONES_PARCIAL" } } }),
+    "PP_RUN_PARCIAL: ENUMERACION_CON_PUBLICACIONES_PARCIAL");
 });
 
 Deno.test("source disabled after the queue check is excluded without a provider retry", () => {

@@ -25,6 +25,14 @@ Deno.test("duplicate reply is never success nor a consumed retry outcome", () =>
   assertEquals(retryOutcome(200, body as any).outcome === "SUCCESS", false);
 });
 
+Deno.test("daily dedupe preserves only the bounded source cause", () => {
+  const body = dailyDuplicateBody("wi", "t", { admitted: false, reason: "STORED_PP_READ_NOT_DUE",
+    existing: { error_code: "PP_RUN_PARCIAL: ENUMERACION_CON_PUBLICACIONES_PARCIAL" } });
+  assertEquals(body.error_code, "PP_RUN_PARCIAL: ENUMERACION_CON_PUBLICACIONES_PARCIAL");
+  assertEquals(dailyDuplicateBody("wi", "t", { admitted: false, reason: "STORED_PP_READ_NOT_DUE",
+    existing: { error_code: "unsafe detail" } }).error_code, undefined);
+});
+
 Deno.test("deferral lasts until the next Bogotá day", () => {
   const next = new Date(Date.now() + 3600_000).toISOString();
   const s = secondsUntil(next);

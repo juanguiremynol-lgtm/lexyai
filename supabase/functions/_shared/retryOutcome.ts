@@ -1,3 +1,5 @@
+import { boundedSourceErrorCode } from "./dailyUpdateGate.ts";
+
 /** Transport acceptance is not completed ingestion; retained rows prove nothing. */
 export function retryOutcome(httpStatus: number, payload: Record<string, unknown> | null): {
   outcome: "SUCCESS" | "RETRY" | "INELIGIBLE"; code: string | null;
@@ -19,6 +21,11 @@ export function retryOutcome(httpStatus: number, payload: Record<string, unknown
   if (payload.pending_upstream || payload.scraping_initiated || payload.code === "SCRAPING_INITIATED" || payload.result_code === "PENDING_UPSTREAM") {
     return { outcome: "RETRY", code: "PENDING_UPSTREAM" };
   }
+  const ppWindow = payload.pp_window;
+  if (ppWindow && typeof ppWindow === "object" && !Array.isArray(ppWindow)
+      && (ppWindow as Record<string, unknown>).daily_plan_complete !== true) {
+    return { outcome: "RETRY", code: "PP_DAILY_PLAN_UNVERIFIED" };
+  }
   // A source-complete, fully persisted act whose only remaining effect is an
   // unverified hearing handoff cannot be resolved by another identical read.
   // Match the supervisor's explicit review outcome instead of consuming every
@@ -36,6 +43,21 @@ export function retryOutcome(httpStatus: number, payload: Record<string, unknown
     return { outcome: "SUCCESS", code: null };
   }
   return { outcome: "RETRY", code: typeof payload.code === "string" ? payload.code : "INGESTION_INCOMPLETE" };
+}
+
+/** A duplicate daily admission is the scheduling outcome; the bounded source
+ * error remains the durable reason that the deferred recovery must retain. */
+export function dailyLimitCode(payload: Record<string, unknown>): string {
+  const daily = payload.daily_update;
+  const existing = daily && typeof daily === "object" && !Array.isArray(daily)
+    ? (daily as Record<string, unknown>).existing : null;
+  const prior = existing && typeof existing === "object" && !Array.isArray(existing)
+    ? (existing as Record<string, unknown>).error_code : null;
+  for (const value of [payload.error_code, prior, payload.code]) {
+    const code = boundedSourceErrorCode(value);
+    if (code) return code;
+  }
+  return "DAILY_UPDATE_ALREADY_STARTED";
 }
 
 /** The shared provider breaker rejects a permit before any source call. */

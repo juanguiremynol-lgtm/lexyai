@@ -272,3 +272,11 @@ Pendientes de plataforma (no trabajo jurídico):
 - [x] Desplegar sync-by-work-item/process-retry-queue y ejecutar 21 lecturas almacenadas sin /buscar ni nuevas extracciones; 0 eventos nuevos.
 - [x] Verificar 4 recuperaciones SAMAI previas (42 actuaciones verificadas, 0 altas) y el control humano de audiencia pendiente sin cambios jurídicos.
 - [ ] Fuentes externas pendientes: 11 SAMAI incompletas, 7 CPNU no encontrados y 4 procesos privados; una audiencia exige revisión humana. No reintentar hoy ni marcar consultado.
+
+## Publicaciones y asignación institucional — continuación 2026-12-06
+- [x] Descomponer 72 excepciones: 61 con incidencia PP; las 11 sin traza PP son CPACA con SAMAI exclusivo. Cinco bloqueos institucionales conservan causa upstream.
+- [x] Corregir cola: plan incompleto no es éxito, terminal permite stored read, ausencia de gate no bloquea, estado desconocido difiere y causa sobrevive al límite horario.
+- [x] Ejecutar 61 recuperaciones almacenadas sin POST/nueva consulta; 0 altas, 0 publicaciones nuevas y 2 duplicados omitidos; recibos CSV/JSON por asunto.
+- [x] Aplicar/verificar 0114–0116 y desplegar process-retry-queue, sync-publicaciones-by-work-item y sync-by-work-item; revisión en vivo retry-pp-cause-20261206.
+- [x] Control POST_INGEST_EFFECTS_PENDING sigue abierto en REQUIERE_REVISION_MANUAL; 0 términos/audiencias modificados, sin comunicaciones.
+- [ ] Pendientes externos: 38 lecturas almacenadas incompletas, 20 planes diarios no acreditados y 3 consultas deshabilitadas; no certificar cobertura completa.

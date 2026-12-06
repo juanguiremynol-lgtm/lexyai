@@ -6,8 +6,9 @@ import { requirePrivilegedCaller } from "../_shared/privilegedCaller.ts";
 import { resolveRetryTargets, retrySlots } from "./slots.ts";
 import { claimRetrySlot } from "./claimSlot.ts";
 import { dispatchRetry } from "../_shared/retryDispatch.ts";
-import { breakerDeferral, ppDurableDeferral, retryOutcome, samaiStoredBatchDeferral } from "../_shared/retryOutcome.ts";
+import { breakerDeferral, dailyLimitCode, ppDurableDeferral, retryOutcome, samaiStoredBatchDeferral } from "../_shared/retryOutcome.ts";
 import { isExclusiveSamaiPublication, retryItemDisposition, samaiEnrollmentDecision } from "../_shared/retryEligibility.ts";
+import { publicationDailyDeferral } from "./dailyPublication.ts";
 
 Deno.serve(async req => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -84,8 +85,13 @@ Deno.serve(async req => {
           if (outcome === "RETRY" && initial !== "pp_poll" && kind !== "ACT_SCRAPE_RETRY") {
             const { data: peek, error: peekError } = await db.rpc("peek_daily_update", {
               _work_item_id: task.work_item_id, _channel: "pubs" });
-            if (!peekError && peek?.started) {
-              outcome = "DEFERRED"; code = "DAILY_UPDATE_ALREADY_STARTED"; delaySeconds = secondsUntil(peek.next_eligible_at);
+            if (peekError) {
+              outcome = "DEFERRED"; code = "DAILY_ADMISSION_UNAVAILABLE"; delaySeconds = 300;
+            } else {
+              const dailyDeferral = publicationDailyDeferral(peek);
+              if (dailyDeferral) {
+                outcome = "DEFERRED"; code = dailyDeferral.code; delaySeconds = secondsUntil(dailyDeferral.nextEligibleAt);
+              }
             }
           }
           if (outcome === "INELIGIBLE" || outcome === "DEFERRED") {
@@ -110,7 +116,7 @@ Deno.serve(async req => {
           else if(samaiDeferred){outcome='DEFERRED';code=samaiDeferred.code;delaySeconds=samaiDeferred.delaySeconds;}
           // Race with another caller: the function's atomic barrier refused it.
           if (payload?.status === "DAILY_LIMIT") {
-            outcome = "DEFERRED"; code = String(payload.code ?? "DAILY_UPDATE_ALREADY_STARTED");
+            outcome = "DEFERRED"; code = dailyLimitCode(payload);
             delaySeconds = secondsUntil(payload?.daily_update?.next_eligible_at);
           }
           result = { trace_id: traceId, http_status: response.status, response: payload };
@@ -128,7 +134,7 @@ Deno.serve(async req => {
       if (!committed) throw new Error("RETRY_LEASE_LOST");
       results.push({ task_id: task.id, work_item_id: task.work_item_id, trace_id: traceId, slot: initial === "pp_poll" ? "pp_poll" : kind, attempt_before: task.attempt, outcome, code });
     }
-    if (followupOnly) return json({ ok: true, revision: "retry-pp-poll-20261028b", mode: "followup", processed: results.length, results });
+    if (followupOnly) return json({ ok: true, revision: "retry-pp-cause-20261206", mode: "followup", processed: results.length, results });
     // No synthetic work-item SUCCESS timestamp: the provider ingestion owns it.
     const queueAgeTargetHours = 48;
     const { count: overdueInitial, error: slaError } = await db.from("sync_retry_queue")
@@ -136,7 +142,7 @@ Deno.serve(async req => {
       .lt("created_at", new Date(Date.now() - queueAgeTargetHours * 3600_000).toISOString());
     if (slaError) throw slaError;
     return json({
-      ok: true, revision: "retry-queue-age-20261120", processed: results.length, results,
+      ok: true, revision: "retry-pp-cause-20261206", processed: results.length, results,
       queue_age: {
         target_hours: queueAgeTargetHours,
         open_tasks_with_zero_counted_attempts_over_target: overdueInitial,

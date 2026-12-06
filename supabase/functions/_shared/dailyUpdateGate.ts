@@ -9,6 +9,12 @@
 export type DailyChannel = 'acts' | 'pubs';
 export const DAILY_DUPLICATE_CODE = 'DAILY_UPDATE_ALREADY_STARTED';
 
+/** Only bounded canonical source codes cross the daily-dedupe boundary. */
+export function boundedSourceErrorCode(value: unknown): string | null {
+  return typeof value === 'string'
+    && /^[A-Z][A-Z0-9_]{0,99}(?:: [A-Z][A-Z0-9_]{0,99})?$/.test(value) ? value : null;
+}
+
 export interface DailyAdmission {
   admitted: boolean;
   mode?: 'new' | 'continuation';
@@ -58,8 +64,10 @@ export function samaiContinuationProviders(enabled: Set<string>): Set<string> {
  *  callers must defer without consuming attempts. */
 export function dailyDuplicateBody(workItemId: string, traceId: string, a: DailyAdmission) {
   const unavailable = a.reason === 'DAILY_ADMISSION_UNAVAILABLE';
+  const sourceError = boundedSourceErrorCode(a.existing?.error_code);
   return {
     ok: false, deduplicated: !unavailable, status: 'DAILY_LIMIT', work_item_id: workItemId,
+    ...(sourceError ? { error_code: sourceError } : {}),
     code: unavailable ? 'DAILY_ADMISSION_UNAVAILABLE' : DAILY_DUPLICATE_CODE,
     result_code: unavailable ? 'DAILY_ADMISSION_UNAVAILABLE' : DAILY_DUPLICATE_CODE,
     daily_update: { admitted: false, reason: a.reason, run_date: a.run_date, channel: a.channel,
