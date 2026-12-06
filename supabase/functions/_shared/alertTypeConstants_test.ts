@@ -23,10 +23,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
  */
 const CANONICAL_ALERT_TYPES = new Set<string>([
   // Judicial (must match alertTypeConstants.ts exactly)
-  "ACTUACION_NUEVA",
-  "ACTUACION_MODIFIED",
-  "ESTADO_NUEVO",
-  "ESTADO_MODIFIED",
+  ...JUDICIAL_ALERT_TYPES,
   // Términos
   "TERMINO_CRITICO",
   "TERMINO_VENCIDO",
@@ -126,7 +123,7 @@ Deno.test({
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-      { auth: { persistSession: false } },
+      { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } },
     );
 
     // Read trigger-function bodies via a SECURITY DEFINER read-only RPC if
