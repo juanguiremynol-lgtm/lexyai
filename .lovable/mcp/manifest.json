@@ -5,7 +5,7 @@
   "auth": {
     "type": "oauth",
     "issuer": "https://qvuukbqcvlnvmcvcruji.supabase.co/auth/v1",
-    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-9",
+    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-10",
     "accepted_audiences": [
       "authenticated"
     ]
@@ -131,7 +131,7 @@
       {
         "name": "get_work_item",
         "title": "Detalle de asunto",
-        "description": "Fetches one legal matter with recent actuaciones and estados. The latest actuación in the summary comes from the dated stored rows when available, with its origin and the matter's original summary shown separately. Per-source verified_success requires a complete scope observed today in Bogotá and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
+        "description": "Fetches one legal matter with recent actuaciones and estados. The latest actuación in the summary comes from the dated stored rows when available, with its origin and the matter's original summary shown separately. Per-source verified_success requires a complete scope observed today in Bogotá and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. vigilancia_institucional distinguishes enabled monitoring, actual source enrollment and verified coverage with observation IDs. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
         "annotations": {
           "readOnlyHint": true,
           "idempotentHint": true,
