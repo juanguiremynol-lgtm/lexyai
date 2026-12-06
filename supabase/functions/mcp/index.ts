@@ -3594,6 +3594,7 @@ var MANAGE_TOOLS = [
   "whatsapp_prepare",
   "create_work_item",
   "create_peticion",
+  "register_peticion_presentation",
   "change_work_item_lifecycle",
   "move_work_item_stage",
   "resolve_stage_suggestion",
@@ -3633,6 +3634,12 @@ var get_capabilities_default = defineTool36({
     const c = caller ?? {};
     const a = availability;
     if (a?.verified !== true || !a.tools) return errorResult("Disponibilidad no verificada; no se autoriza proponer cambios.");
+    const peticion = await settleQuery(() => sb.rpc("mcp_peticion_presentation_availability"));
+    const peticionTool = peticion.ok ? peticion.data : null;
+    a.tools.register_peticion_presentation = {
+      available: peticionTool?.available === true,
+      execution_available: peticionTool?.execution_available === true
+    };
     const verified = level !== "none" && c.authenticated === true;
     const hasGrant = verified && (level === "manage" || level === "first_party");
     const available = MANAGE_TOOLS.filter((name) => hasGrant && a.tools?.[name]?.available === true);
@@ -4033,19 +4040,62 @@ var create_peticion_default = defineTool39({
   }
 });
 
-// src/lib/mcp/tools/change-work-item-lifecycle.ts
+// src/lib/mcp/tools/register-peticion-presentation.ts
 import { defineTool as defineTool40 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z35 } from "npm:zod@^3.25.76";
-var change_work_item_lifecycle_default = defineTool40({
+var register_peticion_presentation_default = defineTool40({
+  name: "register_peticion_presentation",
+  title: "Registrar la presentaci\xF3n documentada de una petici\xF3n existente",
+  description: "Registers an initial presentation on an existing, owned, active PETICION and computes authority terms using Andromeda's native calendar. Requires a verified exact original, its date and each applicable component plus the user's instruction and manage grant. No new matter is opened. An existing different anchor requires review in the app.",
+  inputSchema: {
+    work_item_id: z35.string().uuid(),
+    expected_client_id: z35.string().uuid(),
+    fecha_presentacion: z35.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    fuente: z35.enum(["PLATAFORMA", "OUTLOOK", "USUARIO_DECLARADO"]),
+    soporte: z35.string().trim().min(1).max(820),
+    componentes: z35.array(z35.enum(PETICION_COMPONENTS)).min(1).max(4),
+    evidence_id: z35.string().uuid(),
+    evidence_sha256: z35.string().regex(/^[a-fA-F0-9]{64}$/),
+    email_link_id: z35.string().uuid().optional(),
+    idempotency_key: z35.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
+  },
+  annotations: { ...MANAGE_ANNOTATIONS },
+  handler: async (args, ctx) => {
+    const denied = await requireWriteScope(ctx);
+    if (denied) return errorResult(denied);
+    if (args.fuente === "OUTLOOK" !== Boolean(args.email_link_id)) {
+      return errorResult("Outlook requiere el identificador de correo confirmado de la misma petici\xF3n.");
+    }
+    const { data, error } = await sbForUser(ctx).rpc("mcp_register_peticion_presentation", {
+      p_work_item_id: args.work_item_id,
+      p_expected_client_id: args.expected_client_id,
+      p_presented_on: args.fecha_presentacion,
+      p_source: args.fuente,
+      p_support: args.soporte,
+      p_components: args.componentes,
+      p_evidence_id: args.evidence_id,
+      p_evidence_sha256: args.evidence_sha256,
+      p_email_link_id: args.email_link_id ?? null,
+      p_idempotency_key: args.idempotency_key
+    });
+    if (error) return errorResult(rpcErrorText(error));
+    return textResult("Presentaci\xF3n y t\xE9rminos cotejados en la petici\xF3n existente.", data);
+  }
+});
+
+// src/lib/mcp/tools/change-work-item-lifecycle.ts
+import { defineTool as defineTool41 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z36 } from "npm:zod@^3.25.76";
+var change_work_item_lifecycle_default = defineTool41({
   name: "change_work_item_lifecycle",
   title: "Archivar, enviar a papelera o restaurar un asunto",
   description: "Recoverable lifecycle changes only: archive (kept indefinitely, monitoring off), trash (soft delete, recoverable until recovery_deadline \u2014 10 days \u2014 then purged by retention) or restore. Permanent deletion is never available here. Requires expected_updated_at from get_work_item, the user's explicit instruction and a manage grant.",
   inputSchema: {
-    work_item_id: z35.string().uuid(),
-    action: z35.enum(["archive", "trash", "restore"]),
-    expected_updated_at: z35.string().min(10).describe("updated_at del asunto tal como lo le\xEDste; si cambi\xF3, no se modifica nada."),
-    reason: z35.string().trim().max(500).optional(),
-    idempotency_key: z35.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
+    work_item_id: z36.string().uuid(),
+    action: z36.enum(["archive", "trash", "restore"]),
+    expected_updated_at: z36.string().min(10).describe("updated_at del asunto tal como lo le\xEDste; si cambi\xF3, no se modifica nada."),
+    reason: z36.string().trim().max(500).optional(),
+    idempotency_key: z36.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
   },
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   handler: async (args, ctx) => {
@@ -4065,18 +4115,18 @@ var change_work_item_lifecycle_default = defineTool40({
 });
 
 // src/lib/mcp/tools/move-work-item-stage.ts
-import { defineTool as defineTool41 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z36 } from "npm:zod@^3.25.76";
-var move_work_item_stage_default = defineTool41({
+import { defineTool as defineTool42 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z37 } from "npm:zod@^3.25.76";
+var move_work_item_stage_default = defineTool42({
   name: "move_work_item_stage",
   title: "Mover la etapa procesal de un asunto",
   description: "Moves an active matter to another valid stage of its workflow (see list_workflow_stages), validated server-side like the app boards: governed workflows follow configured transitions (including allowed regressions); backward or cross-phase moves require the user's reason. Unknown stages and stale revisions are rejected; inference settings are untouched. Only on the user's explicit instruction; requires a manage grant.",
   inputSchema: {
-    work_item_id: z36.string().uuid(),
-    to_stage: z36.string().trim().min(1).describe("C\xF3digo de etapa del cat\xE1logo."),
-    expected_updated_at: z36.string().min(10).describe("updated_at del asunto tal como lo le\xEDste."),
-    reason: z36.string().trim().max(500).optional().describe("Motivo del usuario; obligatorio (m\xEDn. 5 caracteres) para retrocesos o cambios de fase."),
-    idempotency_key: z36.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
+    work_item_id: z37.string().uuid(),
+    to_stage: z37.string().trim().min(1).describe("C\xF3digo de etapa del cat\xE1logo."),
+    expected_updated_at: z37.string().min(10).describe("updated_at del asunto tal como lo le\xEDste."),
+    reason: z37.string().trim().max(500).optional().describe("Motivo del usuario; obligatorio (m\xEDn. 5 caracteres) para retrocesos o cambios de fase."),
+    idempotency_key: z37.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
   },
   annotations: { ...MANAGE_ANNOTATIONS },
   handler: async (args, ctx) => {
@@ -4099,15 +4149,15 @@ var move_work_item_stage_default = defineTool41({
 });
 
 // src/lib/mcp/tools/list-stage-suggestions.ts
-import { defineTool as defineTool42 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z37 } from "npm:zod@^3.25.76";
-var list_stage_suggestions_default = defineTool42({
+import { defineTool as defineTool43 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z38 } from "npm:zod@^3.25.76";
+var list_stage_suggestions_default = defineTool43({
   name: "list_stage_suggestions",
   title: "Sugerencias de etapa pendientes",
   description: "Read-only. Lists PENDING stage suggestions (with the evidence that produced them) for the user's matters.",
   inputSchema: {
-    work_item_id: z37.string().uuid().optional(),
-    limit: z37.number().int().min(1).max(100).optional()
+    work_item_id: z38.string().uuid().optional(),
+    limit: z38.number().int().min(1).max(100).optional()
   },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   handler: async ({ work_item_id, limit }, ctx) => {
@@ -4122,18 +4172,18 @@ var list_stage_suggestions_default = defineTool42({
 });
 
 // src/lib/mcp/tools/resolve-stage-suggestion.ts
-import { defineTool as defineTool43 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z38 } from "npm:zod@^3.25.76";
-var resolve_stage_suggestion_default = defineTool43({
+import { defineTool as defineTool44 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z39 } from "npm:zod@^3.25.76";
+var resolve_stage_suggestion_default = defineTool44({
   name: "resolve_stage_suggestion",
   title: "Aplicar o descartar una sugerencia de etapa",
   description: "Applies (moves the stage) or dismisses one PENDING stage suggestion. Apply checks the matter revision and the workflow catalogue; regressions are rejected. A suggestion already resolved by someone else returns a conflict. Only on the user's explicit decision; requires a manage grant.",
   inputSchema: {
-    suggestion_id: z38.string().uuid(),
-    decision: z38.enum(["apply", "dismiss"]),
-    expected_updated_at: z38.string().min(10).optional().describe("Obligatorio para apply: updated_at del asunto tal como lo le\xEDste."),
-    reason: z38.string().trim().max(500).optional(),
-    idempotency_key: z38.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
+    suggestion_id: z39.string().uuid(),
+    decision: z39.enum(["apply", "dismiss"]),
+    expected_updated_at: z39.string().min(10).optional().describe("Obligatorio para apply: updated_at del asunto tal como lo le\xEDste."),
+    reason: z39.string().trim().max(500).optional(),
+    idempotency_key: z39.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
   },
   annotations: { ...MANAGE_ANNOTATIONS },
   handler: async (args, ctx) => {
@@ -4158,17 +4208,17 @@ var resolve_stage_suggestion_default = defineTool43({
 });
 
 // src/lib/mcp/tools/resolve-alert.ts
-import { defineTool as defineTool44 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z39 } from "npm:zod@^3.25.76";
-var resolve_alert_default = defineTool44({
+import { defineTool as defineTool45 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z40 } from "npm:zod@^3.25.76";
+var resolve_alert_default = defineTool45({
   name: "resolve_alert",
   title: "Marcar vista o descartar una alerta",
   description: "Acts on an alert returned by list_alerts (never a notification ID). acknowledge marks it seen; dismiss closes it only when its allowed_actions include dismiss (alerts that clear automatically with their cause cannot be dismissed). Personal: never completes or closes a legal deadline. Requires a manage grant.",
   inputSchema: {
-    alert_id: z39.string().uuid(),
-    action: z39.enum(["acknowledge", "dismiss"]),
-    reason: z39.string().trim().max(300).optional(),
-    idempotency_key: z39.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
+    alert_id: z40.string().uuid(),
+    action: z40.enum(["acknowledge", "dismiss"]),
+    reason: z40.string().trim().max(300).optional(),
+    idempotency_key: z40.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
   },
   annotations: { ...MANAGE_ANNOTATIONS },
   handler: async (args, ctx) => {
@@ -4186,16 +4236,16 @@ var resolve_alert_default = defineTool44({
 });
 
 // src/lib/mcp/tools/list-notifications.ts
-import { defineTool as defineTool45 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z40 } from "npm:zod@^3.25.76";
-var list_notifications_default = defineTool45({
+import { defineTool as defineTool46 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z41 } from "npm:zod@^3.25.76";
+var list_notifications_default = defineTool46({
   name: "list_notifications",
   title: "Centro de notificaciones",
   description: "Read-only. Lists notification-center items (not alert_instances) with only the caller's personal state. Filters dismissed rows before stable created_at/id cursor pagination, so newest dismissed items never hide older unread items. State-query errors fail the entire call. Return next_cursor/has_more; cursor is a read position, not authorization. State changes during traversal may require a fresh first page.",
   inputSchema: {
-    limit: z40.number().int().min(1).max(100).optional(),
-    include_dismissed: z40.boolean().optional(),
-    cursor: z40.string().max(2e3).optional()
+    limit: z41.number().int().min(1).max(100).optional(),
+    include_dismissed: z41.boolean().optional(),
+    cursor: z41.string().max(2e3).optional()
   },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   handler: async ({ limit, include_dismissed, cursor }, ctx) => {
@@ -4212,17 +4262,17 @@ var list_notifications_default = defineTool45({
 });
 
 // src/lib/mcp/tools/set-notification-state.ts
-import { defineTool as defineTool46 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z41 } from "npm:zod@^3.25.76";
-var set_notification_state_default = defineTool46({
+import { defineTool as defineTool47 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z42 } from "npm:zod@^3.25.76";
+var set_notification_state_default = defineTool47({
   name: "set_notification_state",
   title: "Marcar le\xEDdas, descartar o posponer notificaciones",
   description: "Changes the user's personal state for notification-center items from list_notifications (never alert IDs \u2014 use resolve_alert). Requires a manage grant.",
   inputSchema: {
-    notification_ids: z41.array(z41.string().uuid()).min(1).max(200),
-    action: z41.enum(["read", "dismiss", "snooze"]),
-    snooze_until: z41.string().min(10).optional().describe("Obligatorio para snooze (fecha futura ISO)."),
-    idempotency_key: z41.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
+    notification_ids: z42.array(z42.string().uuid()).min(1).max(200),
+    action: z42.enum(["read", "dismiss", "snooze"]),
+    snooze_until: z42.string().min(10).optional().describe("Obligatorio para snooze (fecha futura ISO)."),
+    idempotency_key: z42.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
   },
   annotations: { ...MANAGE_ANNOTATIONS },
   handler: async (args, ctx) => {
@@ -4240,16 +4290,16 @@ var set_notification_state_default = defineTool46({
 });
 
 // src/lib/mcp/tools/resolve-email-question.ts
-import { defineTool as defineTool47 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z42 } from "npm:zod@^3.25.76";
-var resolve_email_question_default = defineTool47({
+import { defineTool as defineTool48 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z43 } from "npm:zod@^3.25.76";
+var resolve_email_question_default = defineTool48({
   name: "resolve_email_question",
   title: "Responder una pregunta de asociaci\xF3n de correo",
   description: "Resolves one pending email-association question (discover globally with list_email_questions, or per matter with list_email_links), decided per message: confirm the chosen link (other suggestions dismissed) or dismiss every suggestion. Confirm is blocked on radicado conflicts; use add_email_association for a deliberate choice. Never changes a stage, completes a deadline or sends mail. Requires manage permission.",
   inputSchema: {
-    link_id: z42.string().uuid().describe("ID del v\xEDnculo sugerido elegido."),
-    decision: z42.enum(["confirm", "dismiss"]),
-    idempotency_key: z42.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
+    link_id: z43.string().uuid().describe("ID del v\xEDnculo sugerido elegido."),
+    decision: z43.enum(["confirm", "dismiss"]),
+    idempotency_key: z43.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
   },
   annotations: { ...MANAGE_ANNOTATIONS },
   handler: async (args, ctx) => {
@@ -4266,16 +4316,16 @@ var resolve_email_question_default = defineTool47({
 });
 
 // src/lib/mcp/tools/add-email-association.ts
-import { defineTool as defineTool48 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z43 } from "npm:zod@^3.25.76";
-var add_email_association_default = defineTool48({
+import { defineTool as defineTool49 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z44 } from "npm:zod@^3.25.76";
+var add_email_association_default = defineTool49({
   name: "add_email_association",
   title: "Asociar deliberadamente un correo a otro asunto",
   description: "Adds a confirmed manual association of an email (identified by one of its link IDs) to a matter the user manages, dismissing pending suggestions for that message and recording the manual override (including radicado conflicts). Existing confirmed associations are kept: this is not an exclusive move. Never changes stages or deadlines. Requires a manage grant.",
   inputSchema: {
-    link_id: z43.string().uuid().describe("Cualquier v\xEDnculo existente del correo."),
-    work_item_id: z43.string().uuid().describe("Asunto destino."),
-    idempotency_key: z43.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
+    link_id: z44.string().uuid().describe("Cualquier v\xEDnculo existente del correo."),
+    work_item_id: z44.string().uuid().describe("Asunto destino."),
+    idempotency_key: z44.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
   },
   annotations: { ...MANAGE_ANNOTATIONS },
   handler: async (args, ctx) => {
@@ -4292,17 +4342,17 @@ var add_email_association_default = defineTool48({
 });
 
 // src/lib/mcp/tools/resolve-detected-process.ts
-import { defineTool as defineTool49 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z44 } from "npm:zod@^3.25.76";
-var resolve_detected_process_default = defineTool49({
+import { defineTool as defineTool50 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z45 } from "npm:zod@^3.25.76";
+var resolve_detected_process_default = defineTool50({
   name: "resolve_detected_process",
   title: "Resolver un proceso detectado",
   description: "Resolves a PENDING detected process (list_detected_processes): dismiss, matched_existing (link to an existing matter with the same radicado base) or created (link to a matter created after the detection, e.g. with create_work_item). Requires a manage grant.",
   inputSchema: {
-    detected_process_id: z44.string().uuid(),
-    decision: z44.enum(["dismiss", "matched_existing", "created"]),
-    work_item_id: z44.string().uuid().optional().describe("Obligatorio salvo para dismiss."),
-    idempotency_key: z44.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
+    detected_process_id: z45.string().uuid(),
+    decision: z45.enum(["dismiss", "matched_existing", "created"]),
+    work_item_id: z45.string().uuid().optional().describe("Obligatorio salvo para dismiss."),
+    idempotency_key: z45.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
   },
   annotations: { ...MANAGE_ANNOTATIONS },
   handler: async (args, ctx) => {
@@ -4320,17 +4370,17 @@ var resolve_detected_process_default = defineTool49({
 });
 
 // src/lib/mcp/tools/list-updates.ts
-import { defineTool as defineTool50 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z45 } from "npm:zod@^3.25.76";
-var list_updates_default = defineTool50({
+import { defineTool as defineTool51 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z46 } from "npm:zod@^3.25.76";
+var list_updates_default = defineTool51({
   name: "list_updates",
   title: "Novedades incrementales (actuaciones, estados y ciclo de vida)",
   description: "Read-only resumable feed of changes selected by row revision (updated_at), so corrections and archivals of older actuaciones/estados and new matters appear; detected_at is immutable and only for display. Kinds stay separate; court dates are distinct from detection/change times. next_cursor is an opaque server-stored token bound to the user, the AI connection and the work_item_id filter (expires after 30 days; an expired cursor returns CURSOR_EXPIRED with the reconcile_since to use \u2014 it is never silently reset). Each pass has a fixed upper watermark; when has_more=false the durable checkpoint advances to that watermark and the next pass re-reads 15 minutes before it: deduplicate by dedupe_key (kind:id:revision), never by id alone. Each event shows the row's CURRENT state (intermediate revisions between polls collapse); permanent purges emit no event; a transaction committing more than 15 minutes after it started may be missed, so periodically run reconcile_since. Without cursor: last 3 days. Freshness summarizes checks on visible matters over 30 days. A Publicaciones Procesales check qualifies only with a complete source and daily plan, including a certified empty result. Last success uses the original source observation. Use get_work_item for today's verified_success. An empty page never means providers were checked.",
   inputSchema: {
-    cursor: z45.string().max(200).optional().describe("next_cursor de la llamada anterior (c1.<id>). Sin cursor: \xFAltimos 3 d\xEDas."),
-    reconcile_since: z45.string().datetime().optional().describe("Relectura de filas actuales revisadas desde esta fecha ISO (m\xE1x. 400 d\xEDas), no historial ni instant\xE1nea completa; contin\xFAa con next_cursor. Ignora cursor."),
-    work_item_id: z45.string().uuid().optional(),
-    limit: z45.number().int().min(1).max(500).optional()
+    cursor: z46.string().max(200).optional().describe("next_cursor de la llamada anterior (c1.<id>). Sin cursor: \xFAltimos 3 d\xEDas."),
+    reconcile_since: z46.string().datetime().optional().describe("Relectura de filas actuales revisadas desde esta fecha ISO (m\xE1x. 400 d\xEDas), no historial ni instant\xE1nea completa; contin\xFAa con next_cursor. Ignora cursor."),
+    work_item_id: z46.string().uuid().optional(),
+    limit: z46.number().int().min(1).max(500).optional()
   },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   handler: async ({ cursor, reconcile_since, work_item_id, limit }, ctx) => {
@@ -4345,13 +4395,13 @@ var list_updates_default = defineTool50({
 });
 
 // src/lib/mcp/tools/list-email-questions.ts
-import { defineTool as defineTool51 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z46 } from "npm:zod@^3.25.76";
-var list_email_questions_default = defineTool51({
+import { defineTool as defineTool52 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z47 } from "npm:zod@^3.25.76";
+var list_email_questions_default = defineTool52({
   name: "list_email_questions",
   title: "Preguntas pendientes de asociaci\xF3n de correo",
   description: "Read-only global pending inbox questions, grouped by internet_message_id (fallback message_id), with all RLS-visible candidate siblings, source metadata, radicado conflicts and allowed actions. Separates owned writable links from organization-view-only links. Bounded cursor pagination; no message bodies or mail sending. Use resolve_email_question only for explicit user decisions.",
-  inputSchema: { cursor: z46.string().max(2e3).optional(), limit: z46.number().int().min(1).max(50).optional() },
+  inputSchema: { cursor: z47.string().max(2e3).optional(), limit: z47.number().int().min(1).max(50).optional() },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   handler: async ({ cursor, limit }, ctx) => {
     const denied = requireAuth(ctx);
@@ -4363,8 +4413,8 @@ var list_email_questions_default = defineTool51({
 });
 
 // src/lib/mcp/tools/assign-work-item-radicado.ts
-import { defineTool as defineTool52 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z47 } from "npm:zod@^3.25.76";
+import { defineTool as defineTool53 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z48 } from "npm:zod@^3.25.76";
 
 // src/lib/radicado-utils.ts
 function normalizeRadicadoInput(input) {
@@ -4419,15 +4469,15 @@ function normalizeRadicado(input) {
 }
 
 // src/lib/mcp/tools/assign-work-item-radicado.ts
-var assign_work_item_radicado_default = defineTool52({
+var assign_work_item_radicado_default = defineTool53({
   name: "assign_work_item_radicado",
   title: "Asignar radicado a un asunto sin radicaci\xF3n",
   description: "Assigns a normalized exactly 23-digit string once to an ACTIVE owned matter with empty radicado, preserving leading zeros, stage, workflow and history. Requires explicit user instruction, manage permission, expected revision and idempotency key. Rejects existing identity, archived/deleted matters, duplicates including trash and monitored plan cap. Saved with scheduled synchronization pending; never calls providers, restores a matter or purges it. User EXECUTE remains review-gated.",
   inputSchema: {
-    work_item_id: z47.string().uuid(),
-    radicado: z47.string().min(1).max(200).describe("23 d\xEDgitos, con o sin separadores. No admite bases parciales ni n\xFAmeros."),
-    expected_updated_at: z47.string().datetime({ offset: true }).describe("Revisi\xF3n exacta de get_work_item; una revisi\xF3n antigua se rechaza."),
-    idempotency_key: z47.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
+    work_item_id: z48.string().uuid(),
+    radicado: z48.string().min(1).max(200).describe("23 d\xEDgitos, con o sin separadores. No admite bases parciales ni n\xFAmeros."),
+    expected_updated_at: z48.string().datetime({ offset: true }).describe("Revisi\xF3n exacta de get_work_item; una revisi\xF3n antigua se rechaza."),
+    idempotency_key: z48.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
   },
   annotations: { ...MANAGE_ANNOTATIONS },
   handler: async (args, ctx) => {
@@ -4447,13 +4497,13 @@ var assign_work_item_radicado_default = defineTool52({
 });
 
 // src/lib/mcp/tools/list-freshness-issues.ts
-import { defineTool as defineTool53 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z48 } from "npm:zod@^3.25.76";
-var list_freshness_issues_default = defineTool53({
+import { defineTool as defineTool54 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z49 } from "npm:zod@^3.25.76";
+var list_freshness_issues_default = defineTool54({
   name: "list_freshness_issues",
   title: "Asuntos con consultas fallidas o sin consulta reciente",
   description: "Read-only RLS-scoped keyset page of identifiable matters with latest provider/operation failure or monitored matters without a recent check. Publicaciones Procesales can qualify with a certified empty result when the source and daily plan are complete. Includes IDs, 30-day checks and 90-day last successes dated by source observation. Use get_work_item for today's verified_success. Pass next_after as after until has_more=false; position is not authorization. Makes no provider calls.",
-  inputSchema: { after: z48.string().uuid().optional(), limit: z48.number().int().min(1).max(200).optional(), work_item_id: z48.string().uuid().optional() },
+  inputSchema: { after: z49.string().uuid().optional(), limit: z49.number().int().min(1).max(200).optional(), work_item_id: z49.string().uuid().optional() },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   handler: async ({ after, limit, work_item_id }, ctx) => {
     const denied = requireAuth(ctx);
@@ -4465,15 +4515,15 @@ var list_freshness_issues_default = defineTool53({
 });
 
 // src/lib/mcp/tools/list-deadline-reviews.ts
-import { defineTool as defineTool54 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z49 } from "npm:zod@^3.25.76";
-var list_deadline_reviews_default = defineTool54({
+import { defineTool as defineTool55 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z50 } from "npm:zod@^3.25.76";
+var list_deadline_reviews_default = defineTool55({
   name: "list_deadline_reviews",
   title: "Bandeja de revisi\xF3n manual de t\xE9rminos",
   description: "Lists unacknowledged, unsnoozed manual reviews grouped by source event, including the case, attribution, trigger and allowed actions. These are proposals to verify. Consult list_deadlines for the distinct procedural obligations. Follow next_cursor until has_more is false.",
   inputSchema: {
-    cursor: z49.string().regex(/^[a-f0-9]{64}$/).optional(),
-    limit: z49.number().int().min(1).max(50).optional()
+    cursor: z50.string().regex(/^[a-f0-9]{64}$/).optional(),
+    limit: z50.number().int().min(1).max(50).optional()
   },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   handler: async ({ cursor, limit }, ctx) => {
@@ -4489,17 +4539,17 @@ var list_deadline_reviews_default = defineTool54({
 });
 
 // src/lib/mcp/tools/resolve-deadline-reviews.ts
-import { defineTool as defineTool55 } from "npm:@lovable.dev/mcp-js@0.20.1";
-import { z as z50 } from "npm:zod@^3.25.76";
-var resolve_deadline_reviews_default = defineTool55({
+import { defineTool as defineTool56 } from "npm:@lovable.dev/mcp-js@0.20.1";
+import { z as z51 } from "npm:zod@^3.25.76";
+var resolve_deadline_reviews_default = defineTool56({
   name: "resolve_deadline_reviews",
   title: "Marcar revisadas o aplazar revisiones manuales",
   description: "Updates the user's private review queue in batches of up to 25 events from list_deadline_reviews. Acknowledge only events already reviewed and communicated with evidence under the user's instruction. Snooze uses a specific future timestamp. A procedural deadline can only be changed separately using manage_deadline with explicit authorization.",
   inputSchema: {
-    event_ids: z50.array(z50.string().regex(/^[a-f0-9]{64}$/)).min(1).max(25),
-    action: z50.enum(["acknowledge", "snooze"]),
-    snoozed_until: z50.string().datetime({ offset: true }).optional(),
-    idempotency_key: z50.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
+    event_ids: z51.array(z51.string().regex(/^[a-f0-9]{64}$/)).min(1).max(25),
+    action: z51.enum(["acknowledge", "snooze"]),
+    snoozed_until: z51.string().datetime({ offset: true }).optional(),
+    idempotency_key: z51.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
   },
   annotations: { ...MANAGE_ANNOTATIONS },
   handler: async (args, ctx) => {
@@ -4545,6 +4595,7 @@ var mcp_default = defineMcp({
     "Permisos: `get_capabilities` verifica la sesi\xF3n, el permiso y la disponibilidad efectiva de cada acci\xF3n. Gestionar exige que el usuario lo active \xE9l mismo desde su sesi\xF3n en Andromeda \u2192 Configuraci\xF3n \u2192 Conexiones, y puede revocarlo en cualquier momento; ning\xFAn argumento de herramienta (confirm, user_id, client_id) lo sustituye, y la base de datos verifica el permiso en cada escritura.",
     "Escritura (solo con instrucci\xF3n expl\xEDcita del usuario y permiso de gesti\xF3n): `add_note`, `add_hearing`, `update_work_item`, `manage_deadline`, `manage_task`, `create_work_item`, `create_peticion` (petici\xF3n + fecha de presentaci\xF3n + t\xE9rminos en una sola operaci\xF3n; sin fecha queda FECHA_PRESENTACION_PENDIENTE), `change_work_item_lifecycle` (archivar, papelera recuperable 10 d\xEDas, restaurar), `move_work_item_stage` y `resolve_stage_suggestion` (con `list_workflow_stages` y `list_stage_suggestions`), `resolve_alert` (alertas de `list_alerts`) y `set_notification_state` (notificaciones de `list_notifications`), `resolve_email_question` y `add_email_association`, `resolve_detected_process`, `create_client` y `update_client` (directorio de clientes: nunca fusiona por nombre; identificaci\xF3n repetida devuelve conflicto). Cada escritura exige `idempotency_key`; las de etapa y ciclo de vida exigen `expected_updated_at`. Nunca hay borrado definitivo, cambio de radicado o tipo de proceso, administraci\xF3n de cuentas ni env\xEDo de correos; asociar un correo o descartar una alerta nunca cambia etapas ni cumple t\xE9rminos.",
     "Continuaci\xF3n de creaci\xF3n: `assign_work_item_radicado` asigna exactamente 23 d\xEDgitos solo a un asunto propio ACTIVE sin radicado, con revisi\xF3n e idempotencia; nunca reemplaza identidad ni restaura. Guarda sin consultar proveedores; sincronizaci\xF3n programada pendiente. Cuando Windows coordina el expediente, usa su cola de alta autorizada y coteja la identidad persistida. `get_work_item` distingue alta, habilitaci\xF3n, fuentes configuradas y vigilancia con evidencia por fuente. `get_capabilities` verifica disponibilidad de ejecuci\xF3n y permiso de gesti\xF3n en tiempo de consulta. `list_notifications` filtra descartadas antes de paginar con next_cursor/has_more.",
+    "Petici\xF3n existente: con instrucci\xF3n del titular y soporte cotejado, usa `register_peticion_presentation` para fijar por primera vez la fecha real de presentaci\xF3n y calcular sus componentes. Conserva huella, recibo e idempotencia. La operaci\xF3n protege bases previas y no acredita recepci\xF3n por s\xED sola.",
     "Novedades: `list_updates` entrega actuaciones, estados y ciclo de vida por revisi\xF3n; deduplica por dedupe_key y consulta freshness. freshness.issues identifica asuntos con fallos o sin consulta reciente incluso sin eventos; contin\xFAa su p\xE1gina con `list_freshness_issues` y next_after. reconcile_since relee filas actuales hasta 400 d\xEDas, no historial completo ni purgas; commits tard\xEDos de m\xE1s de 15 minutos pueden perderse.",
     "Correcciones expl\xEDcitas: add_hearing con hearing_id conserva identidad, exige revisi\xF3n, motivo y clave; update_work_item admite authority_email:null y, separadamente, reclasificaci\xF3n workflow_type+stage con cat\xE1logo vivo, motivo y revisi\xF3n. get_capabilities.correction_availability determina si esas variantes est\xE1n liberadas; nunca presumas disponibilidad de una variante por el permiso de la herramienta base. La remisi\xF3n no acredita terminaci\xF3n. No inventes plazos ni cifras: si una herramienta no devuelve el dato, dilo expl\xEDcitamente.",
     "Protocolo de alta tras radicaci\xF3n (no es un disparador autom\xE1tico: Andromeda no observa otros conectores; t\xFA debes ejecutarlo): solo cuando T\xDA hayas hecho y confirmado una presentaci\xF3n externa REAL de una petici\xF3n, demanda o tutela NUEVA por correo oficial o portal, o el abogado asumi\xF3 apoderamiento en un asunto NUEVO, (1) conserva fecha y soporte de salida; (2) busca el asunto con `search`/`list_work_items`/`get_work_item` por radicado o referencia, cliente y autoridad (incluida la papelera); (3) si existe, NO crees otro: la correspondencia se vincula con los mecanismos de correo existentes (`list_email_links`, `add_email_association`); (4) si no existe, crea UNA ficha con `create_peticion` (fecha de presentaci\xF3n, soporte y componentes; 10/15/30 d\xEDas h\xE1biles sin exigir acuse) o `create_work_item` (judicial o administrativo); (5) relee con `get_work_item` y verifica ficha, t\xE9rminos y tareas; (6) informa al abogado ambas gestiones: la presentaci\xF3n externa y el registro en Andromeda. Nunca trates un borrador, un poder o un escrito no presentado como radicaci\xF3n; nunca crees una ficha por cada memorial, recurso, reiteraci\xF3n, respuesta o correo de un asunto existente. Si una notificaci\xF3n recibida confirma vinculaci\xF3n a un procedimiento no registrado, crea una sola ficha de ese asunto. Clasificaci\xF3n: CPACA = proceso judicial contencioso (SAMAI); GOV_PROCEDURE = tr\xE1mite ante la administraci\xF3n, incluido sancionatorio de tr\xE1nsito o ambiental (seguimiento por correo/manual, sin SAMAI); una superintendencia en funci\xF3n jurisdiccional no es sancionatorio. Presentar una demanda no inicia el t\xE9rmino de contestaci\xF3n sin notificaci\xF3n o traslado acreditado.",
@@ -4555,7 +4606,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-10"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-11"
   }),
   tools: [
     get_user_context_default,
@@ -4595,6 +4646,7 @@ var mcp_default = defineMcp({
     list_workflow_stages_default,
     create_work_item_default,
     create_peticion_default,
+    register_peticion_presentation_default,
     change_work_item_lifecycle_default,
     move_work_item_stage_default,
     list_stage_suggestions_default,
