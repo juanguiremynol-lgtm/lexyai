@@ -3,7 +3,14 @@ export function retryOutcome(httpStatus: number, payload: Record<string, unknown
   outcome: "SUCCESS" | "RETRY" | "INELIGIBLE"; code: string | null;
 } {
   if (httpStatus === 401 || httpStatus === 403) return { outcome: "RETRY", code: "CALLER_UNAUTHORIZED" };
-  if (httpStatus < 200 || httpStatus >= 300 || !payload) return { outcome: "RETRY", code: "INVOCATION_FAILED" };
+  if (httpStatus < 200 || httpStatus >= 300 || !payload) {
+    // The callee's bounded code is the durable source diagnosis. HTTP only
+    // explains transport; replacing both with INVOCATION_FAILED hides whether
+    // the stored source was incomplete, stale or changed between pages.
+    const code = typeof payload?.code === "string" && /^[A-Z0-9_]{1,100}$/.test(payload.code)
+      ? payload.code : "INVOCATION_FAILED";
+    return { outcome: "RETRY", code };
+  }
   // The source may be disabled after the queue's precheck and before the
   // dispatcher checks it. This is a terminal exclusion, not a failed query.
   if (payload.result_code === "ROUTING_SKIP_SOURCE_DISABLED" && payload.status === "SKIPPED") {

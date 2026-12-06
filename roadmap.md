@@ -265,3 +265,10 @@ Pendientes de plataforma (no trabajo jurídico):
 - [ ] Olga article 272173949 PP_NATIVE_DATE_CONFLICT diario — requiere fijación impresa u original (GCS/CODEX)
 - [ ] SAMAI EDU/CORNARE WORKER_RESOURCE_LIMIT y run 160922c7 huérfano RUNNING — pendiente diagnóstico de recursos
 - [ ] Luca/Amagá: correspondencia documental pendiente (provisional por título/fecha)
+
+## Vigilancia producción — corte 2026-12-05
+- [x] Conciliar los 22 intentos fallidos y la frescura por causa, sin tocar otros tenants; 72 excepciones vigentes tras retirar un vacío CPNU verificado.
+- [x] Conservar causas HTTP acotadas en reintentos, atribuir fallos SAMAI almacenados y aceptar solo lecturas vacías verificadas; migración 0113 con guarda de versión.
+- [x] Desplegar sync-by-work-item/process-retry-queue y ejecutar 21 lecturas almacenadas sin /buscar ni nuevas extracciones; 0 eventos nuevos.
+- [x] Verificar 4 recuperaciones SAMAI previas (42 actuaciones verificadas, 0 altas) y el control humano de audiencia pendiente sin cambios jurídicos.
+- [ ] Fuentes externas pendientes: 11 SAMAI incompletas, 7 CPNU no encontrados y 4 procesos privados; una audiencia exige revisión humana. No reintentar hoy ni marcar consultado.

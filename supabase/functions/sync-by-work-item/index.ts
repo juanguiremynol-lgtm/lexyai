@@ -1613,6 +1613,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       .eq('id', work_item_id)
       .maybeSingle();
 
+    if (!workItemError && workItem) failureOrganizationId = workItem.organization_id;
     if (workItemError || !workItem) {
       console.log(`[sync-by-work-item] Work item not found: ${work_item_id}`);
       await logTrace(supabase, {
@@ -4994,8 +4995,10 @@ Deno.serve(withSyncTimeline(async (req) => {
         await logTrace(supabaseForTrace, {
           trace_id: traceId,
           work_item_id: traceWorkItemId,
+          organization_id: failureOrganizationId,
+          workflow_type: failureResult?.workflow_type,
           step: 'SYNC_FAILED',
-          provider: failureResult?.provider_used || 'unknown',
+          provider: storedPageError ? 'samai' : failureResult?.provider_used || 'unknown',
           http_status: errorDetail.httpStatus,
           success: false,
           error_code: errorCode,
@@ -5031,6 +5034,19 @@ Deno.serve(withSyncTimeline(async (req) => {
         if (error) console.warn('[sync-by-work-item] Failed to record work item persistence status', error.code);
       } catch (recordError) { console.warn('[sync-by-work-item] Persistence status unavailable', recordError); }
       return jsonResponse({ ...failureResult, partial: true, source_complete: false, ok: false, code: errorCode, trace_id: traceId, message: errorDetail.message }, 500);
+    }
+    if (storedPageError) {
+      // A stored SAMAI refusal is source evidence, not an unattributed
+      // invocation failure. It never claims a live provider query or success.
+      return jsonResponse({
+        ok: false, partial: true, code: storedPageError, message: errorDetail.message,
+        work_item_id: traceWorkItemId, workflow_type: failureResult?.workflow_type ?? null,
+        provider_used: 'samai', source_complete: false, source_query_attempted: false,
+        inserted_count: failureResult?.inserted_count ?? 0,
+        skipped_count: failureResult?.skipped_count ?? 0,
+        errors: failureResult?.errors ?? [], warnings: failureResult?.warnings ?? [],
+        trace_id: traceId,
+      }, 500);
     }
     return errorResponse(
       errorCode,

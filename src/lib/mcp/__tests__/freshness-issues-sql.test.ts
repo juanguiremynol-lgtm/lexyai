@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 const install = readFileSync("supabase/release/mcp_freshness_issues_install_20261114.sql", "utf8");
 const rollback = readFileSync("supabase/release/mcp_freshness_issues_rollback_20261114.sql", "utf8");
+const verifiedEmptyMigration = readFileSync("drizzle/migrations/0113_freshness_verified_empty_acts.sql", "utf8");
 const body = install.split("$body$")[1];
 
 describe("mcp_list_freshness_issues versioned definition", () => {
@@ -34,5 +35,13 @@ describe("mcp_list_freshness_issues versioned definition", () => {
   it("lists success with incomplete PP daily plan and never marks it full", () => {
     expect(body).toContain("l.provider='publicaciones' AND l.status='success' AND (l.metadata->'pp_window'->>'daily_plan_complete') IS DISTINCT FROM 'true'");
     expect(body).toContain("l.metadata->'pp_window'->>'daily_plan_complete'='true') ELSE NULL END");
+  });
+  it("accepts verified empty act reads without weakening provider, error or PP-plan guards", () => {
+    expect(verifiedEmptyMigration).toContain("unknown mcp_list_freshness_issues version");
+    expect(verifiedEmptyMigration).toContain("t.status IN ('success','empty')");
+    expect(verifiedEmptyMigration).toContain("l.status IN ('success','empty')");
+    expect(verifiedEmptyMigration).toContain("PP daily-plan guards preserved");
+    expect(verifiedEmptyMigration).toContain("unexpected verified-empty predicate layout");
+    expect(verifiedEmptyMigration).toContain("d := replace(d, old_l");
   });
 });
