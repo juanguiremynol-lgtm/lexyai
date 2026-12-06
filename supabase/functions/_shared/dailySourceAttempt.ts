@@ -1,5 +1,18 @@
 import { publicReadVerdict } from './publicReadVerdict.ts';
 
+const recordedOutcomes = new WeakSet<Error>();
+
+/** The durable attempt owns its next step or has an unconfirmed transition. */
+export class DailySourceDeferred extends Error {
+  constructor(readonly state: string, readonly sourceCode: string) {
+    super(`DAILY_SOURCE_${state}: ${sourceCode}`);
+  }
+}
+
+export function dailyRoundCanRetry(error: unknown): boolean {
+  return !(error instanceof DailySourceDeferred) && !(error instanceof Error && recordedOutcomes.has(error));
+}
+
 /** An HTTP response was received but its judicial-source result is incomplete.
  * Keep its stable code distinct from a transport failure in the durable ledger. */
 export class DailySourceIncomplete extends Error {
@@ -85,10 +98,14 @@ export function dailyIngestionVerdict(response: any, failed = false) {
 export async function runDailySourceAttempt(db: any, item: { id: string; workflow_type: string }, invoke: () => Promise<any>) {
   const source = item.workflow_type === 'CPACA' ? 'samai' : item.workflow_type === 'TUTELA' ? 'tutelas' : 'cpnu';
   const { data: claim, error } = await db.rpc('claim_daily_source_attempt', { _work_item_id: item.id, _source: source });
-  if (error || !claim) throw error ?? new Error('DAILY_CLAIM_MISSING');
+  if (error || !claim) {
+    throw new DailySourceDeferred('UNCONFIRMED', /^[0-9A-Z]{5}$/.test(error?.code ?? '') ? error.code : 'DAILY_CLAIM_MISSING');
+  }
   if (!claim.acquired) {
     if (claim.status === 'SUCCESS') return claim.result;
-    throw new Error(`DAILY_SOURCE_${claim.status}: ${claim.error_code ?? 'lease or retry pending'}`);
+    const state = ['PENDING', 'CLAIMED', 'FAILED'].includes(claim.status) ? claim.status : 'UNCONFIRMED';
+    const code = /^[A-Z0-9_]{1,80}$/.test(claim.error_code ?? '') ? claim.error_code : 'DAILY_LEASE_NOT_ACQUIRED';
+    throw new DailySourceDeferred(state, code);
   }
   let response: any;
   let failure: unknown;
@@ -103,7 +120,13 @@ export async function runDailySourceAttempt(db: any, item: { id: string; workflo
     _success: verdict.success, _retryable: verdict.retryable,
     _error_code: verdict.code, _result: response ?? { ok: false, error: String(failure) },
   });
-  if (finishError || finished !== true) throw finishError ?? new Error('DAILY_ATTEMPT_FENCED');
-  if (!verdict.success) throw failure ?? new Error(`PUBLIC_READ_INCOMPLETE: ${verdict.code}`);
+  if (finishError || finished !== true) {
+    throw new DailySourceDeferred('UNCONFIRMED', /^[0-9A-Z]{5}$/.test(finishError?.code ?? '') ? finishError.code : 'DAILY_ATTEMPT_FENCED');
+  }
+  if (!verdict.success) {
+    const unsuccessful = failure instanceof Error ? failure : new Error(`PUBLIC_READ_INCOMPLETE: ${verdict.code}`);
+    recordedOutcomes.add(unsuccessful);
+    throw unsuccessful;
+  }
   return response;
 }

@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { classifyDailyInvocationError, DailySourceIncomplete, dailyIngestionVerdict, runDailySourceAttempt } from './dailySourceAttempt.ts';
+import { classifyDailyInvocationError, dailyRoundCanRetry, DailySourceDeferred, DailySourceIncomplete, dailyIngestionVerdict, runDailySourceAttempt } from './dailySourceAttempt.ts';
 
 Deno.test('HTTP acceptance needs confirmed ingestion, without persistence errors', () => {
   assertEquals(dailyIngestionVerdict({ ok: true }).success, false);
@@ -18,6 +18,22 @@ Deno.test('successful source is reused; late fenced completion is never success'
   await assertRejects(() => runDailySourceAttempt(fenced, { id: 'item', workflow_type: 'CGP' }, async () => result), Error, 'DAILY_ATTEMPT_FENCED');
 });
 
+Deno.test('a fenced backoff or active lease cannot cause another inline provider attempt', async () => {
+  for (const claim of [
+    { acquired: false, status: 'PENDING', error_code: 'RETRY_NOT_DUE' },
+    { acquired: false, status: 'CLAIMED' },
+    { acquired: false, status: 'FAILED', error_code: 'ATTEMPTS_EXHAUSTED' },
+  ]) {
+    const calls: string[] = [];
+    const db = { rpc: (name: string) => { calls.push(name); return Promise.resolve({ data: claim }); } };
+    const deferred = await assertRejects(() => runDailySourceAttempt(db, {id: 'synthetic', workflow_type: 'CPACA'},
+      () => Promise.reject(new Error('Provider must not be invoked during a backoff.'))), DailySourceDeferred);
+    assertEquals(dailyRoundCanRetry(deferred), false);
+    assertEquals(calls, ['claim_daily_source_attempt']);
+  }
+  assertEquals(dailyRoundCanRetry(new Error('ITEM_TIMEOUT outside a durable transition')), true);
+});
+
 Deno.test('a partially ingested multi-provider read cannot seal the daily attempt as success', async () => {
   const writes: Record<string, unknown>[] = [];
   const db = { rpc: (name: string, args: Record<string, unknown>) => {
@@ -31,7 +47,8 @@ Deno.test('a partially ingested multi-provider read cannot seal the daily attemp
     inserted_count: 0, skipped_count: 10, errors: [],
     provider_attempts: [{provider: 'cpnu', status: 'success'}, {provider: 'samai', status: 'timeout'}],
   };
-  await assertRejects(() => runDailySourceAttempt(db, {id: 'synthetic-item', workflow_type: 'TUTELA'}, async () => partial));
+  const incomplete = await assertRejects(() => runDailySourceAttempt(db, {id: 'synthetic-item', workflow_type: 'TUTELA'}, async () => partial));
+  assertEquals(dailyRoundCanRetry(incomplete), false);
   assertEquals(writes.length, 1);
   assertEquals(writes[0]._success, false);
   assertEquals(writes[0]._retryable, true);

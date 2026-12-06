@@ -31,7 +31,7 @@ import {
 import { bulkSetLifecycle } from "../_shared/lifecycle.ts";
 import { requirePrivilegedCaller } from "../_shared/privilegedCaller.ts";
 import { bogotaDay, dailyWindowDue, dailyCompletion } from "../_shared/dailyCompletion.ts";
-import { classifyDailyInvocationError, runDailySourceAttempt } from "../_shared/dailySourceAttempt.ts";
+import { classifyDailyInvocationError, dailyRoundCanRetry, DailySourceDeferred, runDailySourceAttempt } from "../_shared/dailySourceAttempt.ts";
 import { monitoredOrganizations, summarizeDryRun } from "./inventory.ts";
 import { bindDailySourceManifestIdentity, ensureDailySourceManifest } from "../_shared/dailySourceManifest.ts";
 
@@ -91,7 +91,7 @@ Deno.serve(async (req) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-      return new Response(JSON.stringify({ status: "OK", function: "scheduled-daily-sync", revision: "daily-includes-prior-failures-20261120" }), {
+      return new Response(JSON.stringify({ status: "OK", function: "scheduled-daily-sync", revision: "daily-durable-retry-20261206" }), {
         status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -950,6 +950,16 @@ async function syncOrganization(
           // Reset timeout count on success
           delete itemTimeoutCounts[item.id];
         } catch (err: any) {
+          if (err instanceof DailySourceDeferred) {
+            // Keep the unfinished item visible. Replays cannot consume another
+            // attempt or age the failure counter while the source owns its lease.
+            itemsFailed++;
+            errorSummary.push({
+              work_item_id: item.id, radicado: item.radicado, error: err.message,
+              ts: new Date().toISOString(), skip_reason: "DAILY_SOURCE_DEFERRED",
+            });
+            continue;
+          }
 
           const isTimeout = err.message?.includes("ITEM_TIMEOUT");
           if (isTimeout) {
@@ -981,12 +991,14 @@ async function syncOrganization(
           }
 
           // Collect for intra-round retry
-          roundFailures.push({
-            item,
-            error: (err.message || String(err)).substring(0, 200),
-            isTimeout,
-            attemptCount: attemptNum,
-          });
+          if (dailyRoundCanRetry(err)) {
+            roundFailures.push({
+              item,
+              error: (err.message || String(err)).substring(0, 200),
+              isTimeout,
+              attemptCount: attemptNum,
+            });
+          }
 
           itemsFailed++;
           errorSummary.push({
@@ -1074,6 +1086,11 @@ async function syncOrganization(
               if (skipIdx >= 0) skippedRadicados.splice(skipIdx, 1);
               console.log(`[daily-sync] org=${orgId} retry SUCCESS for ${item.radicado}`);
             } catch (retryErr: any) {
+              if (retryErr instanceof DailySourceDeferred) {
+                // A source attempt was sealed or claimed while the scheduler
+                // was waiting. Its first unresolved outcome remains in the ledger.
+                continue;
+              }
               const isRetryTimeout = retryErr.message?.includes("ITEM_TIMEOUT");
               if (isRetryTimeout) {
                 timeoutCount++;
