@@ -4,7 +4,7 @@ import { backendFailureResult, classifyBackendFailure, settleQuery, worstFailure
 
 const MANAGE_TOOLS = [
   "add_note", "add_hearing", "update_work_item", "manage_deadline", "manage_task", "whatsapp_prepare",
-  "create_work_item", "create_peticion", "change_work_item_lifecycle", "move_work_item_stage", "resolve_stage_suggestion",
+  "create_work_item", "create_peticion", "register_peticion_presentation", "change_work_item_lifecycle", "move_work_item_stage", "resolve_stage_suggestion",
   "resolve_alert", "set_notification_state", "resolve_email_question", "add_email_association", "resolve_deadline_reviews",
   "resolve_detected_process",
   "assign_work_item_radicado",
@@ -35,6 +35,12 @@ export default defineTool({
     const c = (caller ?? {}) as Record<string, unknown>;
     const a = availability as { verified?: boolean; tools?: Record<string, { available?: boolean; execution_available?: boolean }> } | null;
     if (a?.verified !== true || !a.tools) return errorResult("Disponibilidad no verificada; no se autoriza proponer cambios.");
+    const peticion = await settleQuery<unknown>(() => sb.rpc("mcp_peticion_presentation_availability" as never));
+    const peticionTool = peticion.ok ? peticion.data as { available?: boolean; execution_available?: boolean } | null : null;
+    a.tools.register_peticion_presentation = {
+      available: peticionTool?.available === true,
+      execution_available: peticionTool?.execution_available === true,
+    };
     const verified = level !== "none" && c.authenticated === true;
     const hasGrant = verified && (level === "manage" || level === "first_party");
     const available = MANAGE_TOOLS.filter((name) => hasGrant && a.tools?.[name]?.available === true);
