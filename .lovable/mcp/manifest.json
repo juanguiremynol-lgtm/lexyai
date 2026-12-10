@@ -5,7 +5,7 @@
   "auth": {
     "type": "oauth",
     "issuer": "https://qvuukbqcvlnvmcvcruji.supabase.co/auth/v1",
-    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-10",
+    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-11",
     "accepted_audiences": [
       "authenticated"
     ]
@@ -1779,6 +1779,93 @@
           },
           "required": [
             "presented",
+            "idempotency_key"
+          ],
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "outputSchema": null
+      },
+      {
+        "name": "register_peticion_presentation",
+        "title": "Registrar la presentación documentada de una petición existente",
+        "description": "Registers an initial presentation on an existing, owned, active PETICION and computes authority terms using Andromeda's native calendar. Requires a verified exact original, its date and each applicable component plus the user's instruction and manage grant. No new matter is opened. An existing different anchor requires review in the app.",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "work_item_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "expected_client_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "fecha_presentacion": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "fuente": {
+              "type": "string",
+              "enum": [
+                "PLATAFORMA",
+                "OUTLOOK",
+                "USUARIO_DECLARADO"
+              ]
+            },
+            "soporte": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 820
+            },
+            "componentes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "DOCUMENTOS_INFORMACION",
+                  "GENERAL_INTERVENCION",
+                  "CONSULTA",
+                  "ESPECIAL"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 4
+            },
+            "evidence_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "evidence_sha256": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            },
+            "email_link_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "idempotency_key": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 200,
+              "description": "Clave única (8-200 caracteres) para esta acción concreta. Si la respuesta se pierde, repite la llamada con la MISMA clave y los mismos datos: se devuelve el resultado ya confirmado sin repetir el cambio. Reusar la clave con otros datos es un error."
+            }
+          },
+          "required": [
+            "work_item_id",
+            "expected_client_id",
+            "fecha_presentacion",
+            "fuente",
+            "soporte",
+            "componentes",
+            "evidence_id",
+            "evidence_sha256",
             "idempotency_key"
           ],
           "additionalProperties": false,
