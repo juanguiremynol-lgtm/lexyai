@@ -2,17 +2,84 @@
 // To take ownership, delete this banner line; the plugin then leaves the file alone.
 // supabase function: mcp
 // Bundled from src/lib/mcp/index.ts by @lovable.dev/mcp-js.
+var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __esm = (fn, res) => function __init() {
+  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+};
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
+// <define:import.meta.env>
+var init_define_import_meta_env = __esm({
+  "<define:import.meta.env>"() {
+  }
+});
+
+// supabase/functions/_shared/estadoPdfReading.ts
+var estadoPdfReading_exports = {};
+__export(estadoPdfReading_exports, {
+  readEstadoPdf: () => readEstadoPdf
+});
+async function sha256(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", Uint8Array.from(bytes).buffer);
+  return [...new Uint8Array(digest)].map((v) => v.toString(16).padStart(2, "0")).join("");
+}
+async function readEstadoPdf(bytes, onlyPages) {
+  if (!bytes.length || bytes.length > 40 * 1024 * 1024) throw new Error("pdf_size_outside_worker_limit");
+  if (!new TextDecoder().decode(bytes.slice(0, 1024)).includes("%PDF-")) throw new Error("pdf_header_missing");
+  if (!new TextDecoder().decode(bytes.slice(-2048)).includes("%%EOF")) throw new Error("pdf_end_missing");
+  const { getDocument } = await import("npm:pdfjs-dist@4.10.38/legacy/build/pdf.mjs");
+  const task = getDocument({ data: Uint8Array.from(bytes), useSystemFonts: false, isEvalSupported: false, disableFontFace: true, stopAtErrors: true });
+  const timer = setTimeout(() => void task.destroy(), 3e4);
+  try {
+    const pdf = await task.promise;
+    if (pdf.numPages < 1 || pdf.numPages > 1e3) throw new Error("pdf_page_count_outside_worker_limit");
+    const pageTexts = [];
+    const subset = onlyPages?.length ? new Set(onlyPages.filter((p) => p >= 1 && p <= pdf.numPages)) : null;
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+      if (subset && !subset.has(pageNumber)) {
+        pageTexts.push("");
+        continue;
+      }
+      const page = await pdf.getPage(pageNumber);
+      const text = await page.getTextContent();
+      await page.getOperatorList();
+      pageTexts.push(text.items.map((item) => typeof item.str === "string" ? item.str : "").join(" "));
+      page.cleanup();
+    }
+    return { sha256: await sha256(bytes), bytes: bytes.length, pages: pdf.numPages, pagesRead: subset ? subset.size : pageTexts.length, textSha256: await sha256(new TextEncoder().encode(pageTexts.join("\n"))), method: subset ? `pdfjs-4.10.38-text-and-operators-declared-pages:${[...subset].join(",")}; no-render-or-signature-check` : "pdfjs-4.10.38-text-and-operators-every-page; no-render-or-signature-check", pageTexts };
+  } finally {
+    clearTimeout(timer);
+    await task.destroy();
+  }
+}
+var init_estadoPdfReading = __esm({
+  "supabase/functions/_shared/estadoPdfReading.ts"() {
+    init_define_import_meta_env();
+  }
+});
+
+// lovable-mcp-supabase-entry.ts
+init_define_import_meta_env();
+
 // src/lib/mcp/index.ts
+init_define_import_meta_env();
 import { auth, defineMcp } from "npm:@lovable.dev/mcp-js@0.20.1";
 
 // src/lib/mcp/tools/list-work-items.ts
+init_define_import_meta_env();
 import { defineTool } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z2 } from "npm:zod@^3.25.76";
 
 // src/lib/mcp/shared.ts
+init_define_import_meta_env();
 import { createClient } from "npm:@supabase/supabase-js@^2.89.0";
 
 // src/lib/search/normalized-search.ts
+init_define_import_meta_env();
 var MIN_PARTIAL_DIGITS = 4;
 function digitsOf(value) {
   return String(value ?? "").replace(/\D/g, "");
@@ -39,6 +106,7 @@ function radicadoQueryVariants(query) {
 }
 
 // src/lib/mcp/backend-failure.ts
+init_define_import_meta_env();
 var SAFE_CODE_RX = /^(?:PGRST\d{3}|[0-9A-Z]{5})$/;
 var PGRST_UNAVAILABLE = /* @__PURE__ */ new Set(["PGRST000", "PGRST001", "PGRST002", "PGRST003"]);
 var PGRST_AUTH = /* @__PURE__ */ new Set(["PGRST300", "PGRST301", "PGRST302", "PGRST303"]);
@@ -191,9 +259,9 @@ function textResult(text, structuredContent) {
   if (!structuredContent) {
     return { content: [{ type: "text", text }] };
   }
-  let json = JSON.stringify(structuredContent, null, 2);
-  if (json.length > MAX_JSON_CHARS) json = JSON.stringify(structuredContent);
-  if (json.length > MAX_JSON_CHARS) {
+  let json2 = JSON.stringify(structuredContent, null, 2);
+  if (json2.length > MAX_JSON_CHARS) json2 = JSON.stringify(structuredContent);
+  if (json2.length > MAX_JSON_CHARS) {
     return {
       content: [
         {
@@ -210,7 +278,7 @@ La respuesta es demasiado extensa para incluirla completa. Reduce el par\xE1metr
     content: [{ type: "text", text: `${text}
 
 \`\`\`json
-${json}
+${json2}
 \`\`\`` }],
     structuredContent
   };
@@ -300,26 +368,26 @@ async function resolveWorkItem(sb, args, columns = "id, radicado, title, workflo
   const raw = (args.radicado ?? "").trim();
   if (!raw) return { item: null, error: "Indica el id o el radicado del asunto." };
   const v = radicadoQueryVariants(raw);
-  let rows = [];
+  let rows2 = [];
   if (v.base21) {
     const { data, error } = await sb.from("work_items").select(select).is("deleted_at", null).like("radicado_digits", `${v.base21}%`).limit(20);
     if (error) return { item: null, error: error.message };
-    rows = data ?? [];
+    rows2 = data ?? [];
   } else if (v.partial) {
     const { data, error } = await sb.from("work_items").select(select).is("deleted_at", null).like("radicado_digits", `%${v.digits}%`).limit(20);
     if (error) return { item: null, error: error.message };
-    rows = data ?? [];
+    rows2 = data ?? [];
   } else {
     const { data, error } = await sb.from("work_items").select(select).is("deleted_at", null).eq("radicado", raw).limit(1);
     if (error) return { item: null, error: error.message };
-    rows = data ?? [];
+    rows2 = data ?? [];
   }
-  if (rows.length === 0) {
+  if (rows2.length === 0) {
     return { item: null, error: "Asunto no encontrado (o no pertenece a tu cuenta)." };
   }
-  if (rows.length === 1) return { item: rows[0], error: null, note: null };
-  const exact = v.canonical23 ? rows.find((r) => digitsOf(String(r.radicado ?? "")) === v.canonical23) : void 0;
-  const ranked = [...rows].sort((a, b) => {
+  if (rows2.length === 1) return { item: rows2[0], error: null, note: null };
+  const exact = v.canonical23 ? rows2.find((r) => digitsOf(String(r.radicado ?? "")) === v.canonical23) : void 0;
+  const ranked = [...rows2].sort((a, b) => {
     const aInactive = INACTIVE_LIFECYCLE.has(String(a.lifecycle_state ?? "ACTIVE").toUpperCase());
     const bInactive = INACTIVE_LIFECYCLE.has(String(b.lifecycle_state ?? "ACTIVE").toUpperCase());
     if (aInactive !== bInactive) return aInactive ? 1 : -1;
@@ -328,11 +396,11 @@ async function resolveWorkItem(sb, args, columns = "id, radicado, title, workflo
     return String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? ""));
   });
   const chosen = exact ?? ranked[0];
-  const candidates = rows.map((r) => ({
+  const candidates = rows2.map((r) => ({
     id: String(r.id),
     radicado: r.radicado ?? null
   }));
-  const note = exact ? `El radicado "${raw}" coincide con ${rows.length} instancias; se us\xF3 la coincidencia exacta ${chosen.radicado}.` : `El radicado "${raw}" coincide con ${rows.length} instancias (${candidates.map((c) => c.radicado ?? c.id).join(", ")}); se resolvi\xF3 a la instancia activa ${chosen.radicado}.`;
+  const note = exact ? `El radicado "${raw}" coincide con ${rows2.length} instancias; se us\xF3 la coincidencia exacta ${chosen.radicado}.` : `El radicado "${raw}" coincide con ${rows2.length} instancias (${candidates.map((c) => c.radicado ?? c.id).join(", ")}); se resolvi\xF3 a la instancia activa ${chosen.radicado}.`;
   return { item: chosen, error: null, note, candidates };
 }
 function canonicalWorkflowType(raw) {
@@ -343,6 +411,7 @@ function canonicalWorkflowType(raw) {
 }
 
 // src/lib/mcp/keyset-page.ts
+init_define_import_meta_env();
 import { z } from "npm:zod@^3.25.76";
 var cursorSchema = z.object({
   v: z.literal(1),
@@ -364,9 +433,9 @@ function readPageCursor(cursor, scope) {
 function pageBoundary(column, cursor) {
   return cursor.value === null ? `and(${column}.is.null,id.lt.${cursor.id})` : `${column}.lt.${cursor.value},and(${column}.eq.${cursor.value},id.lt.${cursor.id}),${column}.is.null`;
 }
-function finishPage(rows, limit, column, scope) {
-  const items = rows.slice(0, limit);
-  const has_more = rows.length > limit;
+function finishPage(rows2, limit, column, scope) {
+  const items = rows2.slice(0, limit);
+  const has_more = rows2.length > limit;
   const last = items[items.length - 1];
   const next_cursor = has_more && last ? btoa(Array.from(new TextEncoder().encode(JSON.stringify({ v: 1, scope, value: last[column] ?? null, id: last.id })), (b) => String.fromCharCode(b)).join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : null;
   return { items, has_more, next_cursor };
@@ -426,8 +495,15 @@ var list_work_items_default = defineTool({
 });
 
 // src/lib/mcp/tools/get-work-item.ts
+init_define_import_meta_env();
 import { defineTool as defineTool2 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z3 } from "npm:zod@^3.25.76";
+
+// src/lib/monitoring-reason.ts
+init_define_import_meta_env();
+
+// src/lib/externalSyncDisplay.ts
+init_define_import_meta_env();
 
 // src/lib/monitoring-reason.ts
 function radDigits(radicado) {
@@ -455,7 +531,11 @@ var JUDICIAL_QUERY_LABELS = {
   RESTRINGIDA: "Fuente restringida o privada"
 };
 
+// src/lib/mcp/sync-check-state.ts
+init_define_import_meta_env();
+
 // src/lib/syncVocabulary.ts
+init_define_import_meta_env();
 var DECLARED_PROVIDERS = [
   "cpnu",
   "samai",
@@ -505,6 +585,7 @@ function isProviderAttributable(providers) {
 }
 
 // src/lib/monitoring-daily-plan.ts
+init_define_import_meta_env();
 function hasRequiredDailyPlan(providers, metadata) {
   if (!providers.includes("publicaciones")) return true;
   const window = metadata?.pp_window;
@@ -607,12 +688,17 @@ function syncCheckState(radicado, row) {
   return { state, label: JUDICIAL_QUERY_LABELS[state] };
 }
 
+// src/lib/mcp/publication-association.ts
+init_define_import_meta_env();
+
 // src/lib/publication-quality.ts
+init_define_import_meta_env();
 function hasUnaccreditedAssociation(flag) {
   return Boolean(flag);
 }
 
 // src/lib/printed-date-evidence.ts
+init_define_import_meta_env();
 var PRINTED_DATE_SELECT = "printed_observations:publication_printed_date_observations(publication_id,source_article,source_url,original_sha256,first_page,last_page,recorded_fixation,printed_fixation,observed_at)";
 function printedDateEvidence(publicationId, observations) {
   if (!Array.isArray(observations)) return [];
@@ -660,20 +746,33 @@ function publicationAssociation(row, workItemRadicado) {
     }
   };
 }
-function publicationPageSummary(rows) {
-  const flagged = rows.filter((r) => r.asociacion_no_acreditada === true).length;
+function publicationPageSummary(rows2) {
+  const flagged = rows2.filter((r) => r.asociacion_no_acreditada === true).length;
   return {
     alcance: "pagina_devuelta",
-    registros_crudos: rows.length,
+    registros_crudos: rows2.length,
     asociacion_no_acreditada: flagged,
-    sin_alerta_registrada: rows.length - flagged,
+    sin_alerta_registrada: rows2.length - flagged,
     registros_acreditados: null,
     ultimo_estado_acreditado: null,
     acreditacion_estado: "no_determinada_por_ausencia_de_alerta"
   };
 }
 
+// src/lib/mcp/samai-act-projection.ts
+init_define_import_meta_env();
+
+// src/lib/samai-act-reading.ts
+init_define_import_meta_env();
+
+// supabase/functions/_shared/actOriginIdentity.ts
+init_define_import_meta_env();
+
+// supabase/functions/_shared/actDocumentos.ts
+init_define_import_meta_env();
+
 // supabase/functions/_shared/samaiGrantIdentity.ts
+init_define_import_meta_env();
 function sourceGrantToken(doc) {
   if (typeof doc.tokenDocumento === "string" && doc.tokenDocumento) return doc.tokenDocumento;
   for (const key of ["urlDescargaOriginal", "url_origen", "urlDescarga", "url", "urlVerOriginal", "urlVer"]) {
@@ -719,6 +818,9 @@ function samaiGrantIdentity(doc) {
     return null;
   }
 }
+
+// supabase/functions/_shared/actDocumentObservation.ts
+init_define_import_meta_env();
 
 // supabase/functions/_shared/actDocumentos.ts
 var GCS_KEYS = ["gcs_url", "gcsUrl", "public_url", "url_publica"];
@@ -856,9 +958,10 @@ function withSamaiReading(row) {
 }
 
 // src/lib/institutional-monitoring.ts
-function latestMonitoringEvidence(rows) {
+init_define_import_meta_env();
+function latestMonitoringEvidence(rows2) {
   const seen = /* @__PURE__ */ new Set();
-  return rows.filter((row) => {
+  return rows2.filter((row) => {
     if (row.status === "skipped" || row.status === "deduplicated" && row.error_code !== "PP_STORED_READ_INCOMPLETE") {
       return false;
     }
@@ -1055,6 +1158,7 @@ var get_work_item_default = defineTool2({
 });
 
 // src/lib/mcp/tools/list-recent-estados.ts
+init_define_import_meta_env();
 import { defineTool as defineTool3 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z4 } from "npm:zod@^3.25.76";
 var list_recent_estados_default = defineTool3({
@@ -1088,6 +1192,7 @@ var list_recent_estados_default = defineTool3({
 });
 
 // src/lib/mcp/tools/get-user-context.ts
+init_define_import_meta_env();
 import { defineTool as defineTool4 } from "npm:@lovable.dev/mcp-js@0.20.1";
 var get_user_context_default = defineTool4({
   name: "get_user_context",
@@ -1145,6 +1250,7 @@ var get_user_context_default = defineTool4({
 });
 
 // src/lib/mcp/tools/list-actuaciones.ts
+init_define_import_meta_env();
 import { defineTool as defineTool5 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z5 } from "npm:zod@^3.25.76";
 var list_actuaciones_default = defineTool5({
@@ -1191,10 +1297,12 @@ var list_actuaciones_default = defineTool5({
 });
 
 // src/lib/mcp/tools/list-publicaciones.ts
+init_define_import_meta_env();
 import { defineTool as defineTool6 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z6 } from "npm:zod@^3.25.76";
 
 // src/lib/auto-header-date.ts
+init_define_import_meta_env();
 var HEADER_SCAN_CHARS = 600;
 var MIN_YEAR = 2e3;
 var MONTHS = {
@@ -1272,7 +1380,11 @@ function extractAutoHeaderDate(texto) {
   return candidates.length === 1 ? candidates[0] : null;
 }
 
+// src/lib/publication-title-date.ts
+init_define_import_meta_env();
+
 // src/lib/civil-date.ts
+init_define_import_meta_env();
 var MIN_YEAR2 = 2e3;
 function validYmd(y, m, d) {
   if (y < MIN_YEAR2 || y > (/* @__PURE__ */ new Date()).getUTCFullYear() + 1) return false;
@@ -1310,6 +1422,7 @@ function publicationTitleDateDiscrepancy(title, fechaProvidencia) {
 }
 
 // src/lib/reviewed-order-dates.ts
+init_define_import_meta_env();
 async function readOrderDateReviews(ids, read) {
   const distinct = [...new Set(ids)];
   const reviews = [];
@@ -1351,13 +1464,13 @@ var list_publicaciones_default = defineTool6({
     const { data, error: qErr } = await q;
     if (qErr) return errorResult(qErr.message);
     const hasMore = (data?.length ?? 0) > (limit ?? 50);
-    const rows = (data ?? []).slice(0, limit ?? 50);
+    const rows2 = (data ?? []).slice(0, limit ?? 50);
     let headerState = "ok";
     const headerDates = /* @__PURE__ */ new Map();
     const reviewedDates = /* @__PURE__ */ new Map();
     let reviewFailed = false;
-    if (rows.length) {
-      const ids = rows.map((r) => r.id);
+    if (rows2.length) {
+      const ids = rows2.map((r) => r.id);
       const [{ data: prefixes, error: pErr }, reviews] = await Promise.all([
         sb.rpc("publicacion_auto_text_prefix", { p_ids: ids }),
         readOrderDateReviews(ids, (p_ids) => sb.rpc("pp_current_reviewed_order_dates", { p_ids })).catch(() => {
@@ -1374,7 +1487,7 @@ var list_publicaciones_default = defineTool6({
         }
       }
     }
-    const publicaciones = rows.map((r) => {
+    const publicaciones = rows2.map((r) => {
       const review = reviewedDates.get(r.id);
       const candidate = review?.printed_order_date ?? headerDates.get(r.id) ?? null;
       const structured = typeof r.fecha_providencia === "string" ? r.fecha_providencia.slice(0, 10) : null;
@@ -1407,20 +1520,21 @@ var list_publicaciones_default = defineTool6({
     });
     return textResult(
       `${resolved.note ? `${resolved.note}
-` : ""}${rows.length} registros de historial en esta p\xE1gina para ${item.radicado ?? item.id}; no acredita asociaci\xF3n documental.`,
+` : ""}${rows2.length} registros de historial en esta p\xE1gina para ${item.radicado ?? item.id}; no acredita asociaci\xF3n documental.`,
       {
         resolucion: resolved.note ?? null,
         work_item: item,
         publicaciones,
         resumen_publicaciones: publicationPageSummary(publicaciones),
         has_more: hasMore,
-        next_offset: hasMore ? (offset ?? 0) + rows.length : null
+        next_offset: hasMore ? (offset ?? 0) + rows2.length : null
       }
     );
   }
 });
 
 // src/lib/mcp/tools/get-estados-hoy.ts
+init_define_import_meta_env();
 import { defineTool as defineTool7 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z7 } from "npm:zod@^3.25.76";
 var get_estados_hoy_default = defineTool7({
@@ -1445,12 +1559,13 @@ var get_estados_hoy_default = defineTool7({
     const byId = new Map(
       (items ?? []).map((i) => [i.id, i])
     );
-    const rows = (data ?? []).map((r) => ({ ...publicationAssociation(r, byId.get(r.work_item_id)?.radicado), work_item: byId.get(r.work_item_id) ?? null }));
-    return textResult(`${rows.length} registros de historial en la muestra del ${day} (America/Bogota); no acredita asociaci\xF3n documental.`, { date: day, estados: rows, resumen_publicaciones: publicationPageSummary(rows) });
+    const rows2 = (data ?? []).map((r) => ({ ...publicationAssociation(r, byId.get(r.work_item_id)?.radicado), work_item: byId.get(r.work_item_id) ?? null }));
+    return textResult(`${rows2.length} registros de historial en la muestra del ${day} (America/Bogota); no acredita asociaci\xF3n documental.`, { date: day, estados: rows2, resumen_publicaciones: publicationPageSummary(rows2) });
   }
 });
 
 // src/lib/mcp/tools/get-actuaciones-hoy.ts
+init_define_import_meta_env();
 import { defineTool as defineTool8 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z8 } from "npm:zod@^3.25.76";
 var WINDOW_DAYS = { today: 1, "3days": 3, week: 7 };
@@ -1504,7 +1619,7 @@ var get_actuaciones_hoy_default = defineTool8({
     const wiById = new Map(
       (items ?? []).map((i) => [String(i.id), i])
     );
-    const rows = page.map((r) => {
+    const rows2 = page.map((r) => {
       const detMs = r.detected_at ? Date.parse(String(r.detected_at)) : NaN;
       const detectadaEnVentana = Number.isFinite(detMs) && detMs >= startMs && detMs <= endMs;
       const actDate = r.act_date ? String(r.act_date).slice(0, 10) : null;
@@ -1520,12 +1635,12 @@ var get_actuaciones_hoy_default = defineTool8({
       };
       return out;
     });
-    const detectadas = rows.filter((r) => r.detectada_en_ventana).length;
-    const fechadas = rows.filter((r) => r.fechada_en_ventana).length;
-    const tardias = rows.filter((r) => r.deteccion_tardia).length;
-    const sinFecha = rows.filter((r) => !r.act_date).length;
+    const detectadas = rows2.filter((r) => r.detectada_en_ventana).length;
+    const fechadas = rows2.filter((r) => r.fechada_en_ventana).length;
+    const tardias = rows2.filter((r) => r.deteccion_tardia).length;
+    const sinFecha = rows2.filter((r) => !r.act_date).length;
     return textResult(
-      `${rows.length} actuaci\xF3n(es) entre ${from} y ${end} (America/Bogota), criterio "${mode}": ${detectadas} detectada(s) en la ventana, ${fechadas} con fecha del juzgado en la ventana, ${tardias} detecci\xF3n(es) tard\xEDa(s)${hayMas ? ` \u2014 tope de ${cap} alcanzado, los conteos son parciales` : ""}.`,
+      `${rows2.length} actuaci\xF3n(es) entre ${from} y ${end} (America/Bogota), criterio "${mode}": ${detectadas} detectada(s) en la ventana, ${fechadas} con fecha del juzgado en la ventana, ${tardias} detecci\xF3n(es) tard\xEDa(s)${hayMas ? ` \u2014 tope de ${cap} alcanzado, los conteos son parciales` : ""}.`,
       {
         date_from: from,
         date_to: end,
@@ -1534,7 +1649,7 @@ var get_actuaciones_hoy_default = defineTool8({
         hay_mas: hayMas,
         parcial: hayMas,
         conteos: {
-          filas_devueltas: rows.length,
+          filas_devueltas: rows2.length,
           detectadas_en_ventana: detectadas,
           fechadas_en_ventana: fechadas,
           detecciones_tardias: tardias,
@@ -1547,17 +1662,19 @@ var get_actuaciones_hoy_default = defineTool8({
           parcial: "true cuando el tope de filas trunc\xF3 el resultado: los conteos son de la muestra, no del total."
         },
         comparabilidad: "Estas cifras se calculan solo sobre esta ventana y sin los filtros propios del correo diario (asuntos en la vista de monitoreo, novedades notificables y no despachadas por otro canal) ni del contador lateral. Un n\xFAmero distinto al del correo no implica un error: para compararlos hay que igualar ventana y filtros.",
-        actuaciones: rows
+        actuaciones: rows2
       }
     );
   }
 });
 
 // src/lib/mcp/tools/list-deadlines.ts
+init_define_import_meta_env();
 import { defineTool as defineTool9 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z9 } from "npm:zod@^3.25.76";
 
 // src/lib/mcp/deadline-status.ts
+init_define_import_meta_env();
 var ACTIVE_STATUSES = ["PENDING"];
 var MANUAL_REVIEW_STATUSES = [
   "REQUIERE_REVISION_MANUAL",
@@ -1626,21 +1743,21 @@ var list_deadlines_default = defineTool9({
     if (workItem) q = q.eq("work_item_id", workItem.id);
     const { data, error } = await q;
     if (error) return errorResult(error.message);
-    const rows = data ?? [];
+    const rows2 = data ?? [];
     const today = bogotaToday();
-    const ids = [...new Set(rows.map((r) => r.work_item_id))];
+    const ids = [...new Set(rows2.map((r) => r.work_item_id))];
     const { data: items } = ids.length ? await sb.from("work_items").select("id, radicado, title, workflow_type, authority_name, demandantes, demandados").in("id", ids).is("deleted_at", null) : { data: [] };
     const byId = new Map(
       (items ?? []).map(
         (i) => [i.id, i]
       )
     );
-    const dates = rows.map((r) => String(r.deadline_date ?? "")).filter(Boolean).sort();
+    const dates = rows2.map((r) => String(r.deadline_date ?? "")).filter(Boolean).sort();
     const horizonEnd = dates[dates.length - 1] ?? today;
     const { data: holidayRows } = await sb.from("colombian_holidays").select("holiday_date").gte("holiday_date", dates[0] && dates[0] < today ? dates[0] : today).lte("holiday_date", horizonEnd > today ? horizonEnd : today);
     const holidays = new Set((holidayRows ?? []).map((h) => String(h.holiday_date)));
-    const archived = rows.filter((r) => !byId.has(String(r.work_item_id))).length;
-    const deadlines = rows.filter((r) => byId.has(String(r.work_item_id))).map((r) => {
+    const archived = rows2.filter((r) => !byId.has(String(r.work_item_id))).length;
+    const deadlines = rows2.filter((r) => byId.has(String(r.work_item_id))).map((r) => {
       const row = r;
       const wi = byId.get(String(row.work_item_id)) ?? null;
       const titulo = workItemTitle(wi, String(row.work_item_id));
@@ -1684,6 +1801,7 @@ var list_deadlines_default = defineTool9({
 });
 
 // src/lib/mcp/tools/list-clients.ts
+init_define_import_meta_env();
 import { defineTool as defineTool10 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z10 } from "npm:zod@^3.25.76";
 var list_clients_default = defineTool10({
@@ -1710,12 +1828,13 @@ var list_clients_default = defineTool10({
       const cid = it.client_id;
       if (cid) counts[cid] = (counts[cid] ?? 0) + 1;
     }
-    const rows = (data ?? []).map((c) => ({ ...c, active_work_items: counts[c.id] ?? 0 }));
-    return textResult(`${rows.length} clientes.`, { clients: rows });
+    const rows2 = (data ?? []).map((c) => ({ ...c, active_work_items: counts[c.id] ?? 0 }));
+    return textResult(`${rows2.length} clientes.`, { clients: rows2 });
   }
 });
 
 // src/lib/mcp/tools/get-client.ts
+init_define_import_meta_env();
 import { defineTool as defineTool11 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z11 } from "npm:zod@^3.25.76";
 var get_client_default = defineTool11({
@@ -1748,6 +1867,7 @@ var get_client_default = defineTool11({
 });
 
 // src/lib/mcp/tools/create-client.ts
+init_define_import_meta_env();
 import { defineTool as defineTool12 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z12 } from "npm:zod@^3.25.76";
 var create_client_default = defineTool12({
@@ -1785,6 +1905,7 @@ var create_client_default = defineTool12({
 });
 
 // src/lib/mcp/tools/update-client.ts
+init_define_import_meta_env();
 import { defineTool as defineTool13 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z13 } from "npm:zod@^3.25.76";
 var update_client_default = defineTool13({
@@ -1822,6 +1943,7 @@ var update_client_default = defineTool13({
 });
 
 // src/lib/mcp/tools/add-note.ts
+init_define_import_meta_env();
 import { defineTool as defineTool14 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z14 } from "npm:zod@^3.25.76";
 var add_note_default = defineTool14({
@@ -1861,6 +1983,7 @@ var add_note_default = defineTool14({
 });
 
 // src/lib/mcp/tools/search.ts
+init_define_import_meta_env();
 import { defineTool as defineTool15 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z15 } from "npm:zod@^3.25.76";
 var MATCHED_FIELD_KEYS = {
@@ -1915,10 +2038,10 @@ var search_default = defineTool15({
     if (client_id) q = q.eq("client_id", client_id);
     if (status) q = q.eq("status", status.toUpperCase());
     if (city) q = q.ilike("authority_city", `%${city}%`);
-    const { data: rows, error: rowsErr } = await q;
+    const { data: rows2, error: rowsErr } = await q;
     if (rowsErr) return errorResult(rowsErr.message);
     const byId = new Map(
-      (rows ?? []).map((r) => [String(r.id), r])
+      (rows2 ?? []).map((r) => [String(r.id), r])
     );
     const items = hits.filter((h) => byId.has(String(h.id))).slice(0, max).map((h) => {
       const row = byId.get(String(h.id));
@@ -1945,6 +2068,7 @@ var search_default = defineTool15({
 });
 
 // src/lib/mcp/tools/list-alerts.ts
+init_define_import_meta_env();
 import { defineTool as defineTool16 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z16 } from "npm:zod@^3.25.76";
 var list_alerts_default = defineTool16({
@@ -1977,10 +2101,10 @@ var list_alerts_default = defineTool16({
     if (entityId) q = q.eq("entity_id", entityId);
     const { data, error } = await q;
     if (error) return errorResult(error.message);
-    const rows = data ?? [];
+    const rows2 = data ?? [];
     const wiIds = [
       ...new Set(
-        rows.filter((a) => String(a.entity_type ?? "").toUpperCase() === "WORK_ITEM").map((a) => String(a.entity_id ?? "")).filter(Boolean)
+        rows2.filter((a) => String(a.entity_type ?? "").toUpperCase() === "WORK_ITEM").map((a) => String(a.entity_id ?? "")).filter(Boolean)
       )
     ];
     const { data: items } = wiIds.length ? await sb.from("work_items").select("id, radicado, title, workflow_type").in("id", wiIds) : { data: [] };
@@ -1989,7 +2113,7 @@ var list_alerts_default = defineTool16({
         (i) => [i.id, i]
       )
     );
-    const alerts = rows.map((a) => {
+    const alerts = rows2.map((a) => {
       const row = a;
       const wi = byId.get(String(row.entity_id ?? "")) ?? null;
       return {
@@ -2014,6 +2138,7 @@ var list_alerts_default = defineTool16({
 });
 
 // src/lib/mcp/tools/list-hearings.ts
+init_define_import_meta_env();
 import { defineTool as defineTool17 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z17 } from "npm:zod@^3.25.76";
 var list_hearings_default = defineTool17({
@@ -2049,15 +2174,15 @@ var list_hearings_default = defineTool17({
     if (error) return errorResult(error.message);
     const fetched = data ?? [];
     const hayMas = fetched.length > cap;
-    const rows = fetched.slice(0, cap);
-    const ids = [...new Set(rows.map((r) => String(r.work_item_id)))];
+    const rows2 = fetched.slice(0, cap);
+    const ids = [...new Set(rows2.map((r) => String(r.work_item_id)))];
     const { data: items } = ids.length ? await sb.from("work_items").select("id, radicado, title, workflow_type, authority_name").in("id", ids) : { data: [] };
     const byId = new Map(
       (items ?? []).map(
         (i) => [i.id, i]
       )
     );
-    const hearings = rows.map((r) => {
+    const hearings = rows2.map((r) => {
       const row = r;
       const wi = byId.get(String(row.work_item_id)) ?? null;
       const out = {
@@ -2094,6 +2219,7 @@ var list_hearings_default = defineTool17({
 });
 
 // src/lib/mcp/tools/list-tasks.ts
+init_define_import_meta_env();
 import { defineTool as defineTool18 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z18 } from "npm:zod@^3.25.76";
 var list_tasks_default = defineTool18({
@@ -2132,6 +2258,7 @@ var list_tasks_default = defineTool18({
 });
 
 // src/lib/mcp/tools/get-document-url.ts
+init_define_import_meta_env();
 import { defineTool as defineTool19 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z19 } from "npm:zod@^3.25.76";
 var get_document_url_default = defineTool19({
@@ -2195,10 +2322,15 @@ var get_document_url_default = defineTool19({
 });
 
 // src/lib/mcp/tools/list-act-attachments.ts
+init_define_import_meta_env();
 import { defineTool as defineTool20 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z20 } from "npm:zod@^3.25.76";
 
+// src/lib/mcp/act-attachments-core.ts
+init_define_import_meta_env();
+
 // src/lib/act-attachments-inventory.ts
+init_define_import_meta_env();
 var ANDROMEDA_DOCUMENT_BUCKETS = [
   "andromeda-cpnu-documentos-2026",
   "andromeda-samai-documentos-2026"
@@ -2429,10 +2561,191 @@ function summarizeActAttachments(act, verifications = {}) {
   };
 }
 
+// src/lib/mcp/cpnu-act-pdf.ts
+init_define_import_meta_env();
+var CPNU = "https://consultaprocesos.ramajudicial.gov.co:448/api/v2";
+var CPNU_BUCKET = "https://storage.googleapis.com/andromeda-cpnu-documentos-2026/cpnu/";
+var MAX_PDF_BYTES = 8 * 1024 * 1024;
+var MAX_RESPONSE_TEXT = 36e3;
+function rows(value) {
+  const items = Array.isArray(value) ? value : [value];
+  return items.filter((item) => !!item && typeof item === "object" && !Array.isArray(item));
+}
+function nativeId(value) {
+  const string = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : value;
+  return typeof string === "string" && /^[1-9]\d{0,17}$/.test(string) ? string : null;
+}
+async function fetchBounded(fetchImpl, url, limit, headers) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 8e3);
+  try {
+    const response = await fetchImpl(url, { headers, redirect: "error", signal: abort.signal });
+    if (response.status !== 200 || response.headers.has("content-range")) {
+      await response.body?.cancel().catch(() => {
+      });
+      throw new Error("HTTP_" + response.status);
+    }
+    if (!response.body || Number(response.headers.get("content-length")) > limit) {
+      await response.body?.cancel().catch(() => {
+      });
+      throw new Error("RESPUESTA_FUERA_DE_LIMITE");
+    }
+    const chunks = [];
+    const reader = response.body.getReader();
+    let size = 0;
+    try {
+      for (; ; ) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > limit) throw new Error("RESPUESTA_FUERA_DE_LIMITE");
+        chunks.push(value);
+      }
+    } finally {
+      await reader.cancel().catch(() => {
+      });
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return bytes;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function json(bytes) {
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+function matchingCopy(candidate, radicado, nativeAct, id) {
+  const url = candidate.gcs_url ?? candidate.url;
+  return isAndromedaCopyUrl(url) && url.startsWith(CPNU_BUCKET + radicado + "/" + nativeAct + "/" + id + "_") ? url : null;
+}
+async function cpnuDocuments(act, radicado, sequence, fetchImpl, cpnuRead, requestedId) {
+  const stored = json(await fetchBounded(
+    fetchImpl,
+    cpnuRead.baseUrl.replace(/\/+$/, "") + "/work-items/" + encodeURIComponent(act.work_item_id) + "/actuaciones",
+    4 * 1024 * 1024,
+    cpnuRead.apiKey ? { "X-API-Key": cpnuRead.apiKey } : void 0
+  ));
+  const list = rows(stored)[0];
+  if (list?.ok !== true || !Array.isArray(list.actuaciones)) throw new Error("LECTURA_CPNU_INCOMPLETA");
+  const matches = rows(list.actuaciones).filter((item) => (item.radicado_23 ?? item.llave_proceso) === radicado && nativeId(item.cons_actuacion) === sequence && String(item.fecha_actuacion ?? "").slice(0, 10) === act.act_date);
+  if (matches.length !== 1) throw new Error("ACTUACION_CPNU_NO_ATRIBUIDA");
+  const match = matches[0];
+  const nativeAct = nativeId(match.id_reg_actuacion);
+  if (!nativeAct) throw new Error("ID_CPNU_NO_DISPONIBLE");
+  const copies = [...rows(match.documentos), ...rows(act.documentos)];
+  const documents = /* @__PURE__ */ new Map();
+  for (const item of copies) {
+    const id = nativeId(item.id_reg_documento ?? item.id);
+    if (!id || nativeId(item.id_reg_actuacion) !== nativeAct || nativeId(item.cons_actuacion) !== sequence || item.radicado !== radicado) continue;
+    const name = String(item.nombre ?? id);
+    if (String(item.tipo ?? "").toLowerCase() !== "pdf" && !/\.pdf$/i.test(name)) continue;
+    const copy = matchingCopy(item, radicado, nativeAct, id) ?? documents.get(id)?.copia ?? null;
+    documents.set(id, { id, nombre: name.slice(0, 180), copia: copy });
+  }
+  if (match.con_documentos === false && documents.size === 0) return { nativeAct, documents, noAttachments: true };
+  if (documents.size === 0 || requestedId && !documents.has(requestedId)) {
+    const result = json(await fetchBounded(fetchImpl, CPNU + "/Proceso/DocumentosActuacion/" + nativeAct, 512 * 1024));
+    if (!Array.isArray(result)) throw new Error("INVENTARIO_CPNU_NO_VERIFICABLE");
+    let matchedInventory = false;
+    for (const item of rows(result)) {
+      const id = nativeId(item.idRegDocumento);
+      if (!id || nativeId(item.consActuacion) !== sequence) continue;
+      matchedInventory = true;
+      const name = String(item.nombre ?? id);
+      if (String(item.tipo ?? "").toLowerCase() !== "pdf" && !/\.pdf$/i.test(name)) continue;
+      documents.set(id, { id, nombre: name.slice(0, 180), copia: documents.get(id)?.copia ?? null });
+    }
+    if (!matchedInventory) throw new Error("INVENTARIO_CPNU_NO_VERIFICABLE");
+  }
+  return { nativeAct, documents, noAttachments: false };
+}
+async function readCpnuActPdf(args) {
+  const { act, radicado, request, fetchImpl, cpnuRead, readPdf } = args;
+  const sequence = nativeId(act.raw_data?.origen_indice ?? act.raw_data?.indice);
+  if (act.source !== "cpnu" || act.is_archived || !sequence || !act.act_date || typeof radicado !== "string" || !/^\d{23}$/.test(radicado) || act.source_radicado !== radicado) {
+    return { estado: "identidad_cpnu_no_verificada" };
+  }
+  let step = "inventario";
+  try {
+    const { nativeAct, documents, noAttachments } = await cpnuDocuments(
+      act,
+      radicado,
+      sequence,
+      fetchImpl,
+      cpnuRead,
+      request.documento_id
+    );
+    const encontrados = [...documents.values()].map(({ id: id2, nombre }) => ({ documento_id: id2, nombre }));
+    const id = request.documento_id ?? (documents.size === 1 ? encontrados[0].documento_id : void 0);
+    const doc = id ? documents.get(id) : void 0;
+    if (!doc) return {
+      estado: request.documento_id ? "documento_no_asociado" : documents.size ? "seleccione_documento" : noAttachments ? "sin_documentos" : "sin_documentos_pdf",
+      documentos: encontrados
+    };
+    const original = CPNU + "/Descarga/Documento/" + doc.id;
+    let url = doc.copia ?? original;
+    step = "descarga";
+    let bytes;
+    try {
+      bytes = await fetchBounded(fetchImpl, url, MAX_PDF_BYTES);
+    } catch (error) {
+      if (url === original) throw error;
+      url = original;
+      bytes = await fetchBounded(fetchImpl, url, MAX_PDF_BYTES);
+    }
+    step = "lectura";
+    const start = request.pagina ?? 1;
+    const limit = request.limite_paginas ?? 8;
+    const window = Array.from({ length: limit }, (_, i) => start + i);
+    const pdf = await readPdf(bytes, [.../* @__PURE__ */ new Set([1, ...window])]);
+    const texts = pdf.pageTexts ?? [];
+    const pdfHasCase = new RegExp("(?<!\\d)" + radicado.split("").join("[\\s.\\u2010-\\u2015-]*") + "(?!\\d)");
+    if (!texts.slice(0, 1).some((text) => pdfHasCase.test(text))) {
+      return { estado: "radicado_no_cotejado_en_pdf", documento_id: doc.id };
+    }
+    if (start > pdf.pages) return { estado: "pagina_fuera_de_rango", paginas_totales: pdf.pages };
+    const paginas = [];
+    let chars = 0;
+    for (const pagina of window.filter((n) => n <= pdf.pages)) {
+      const text = texts[pagina - 1] ?? "";
+      if (chars + text.length > MAX_RESPONSE_TEXT && paginas.length) break;
+      const texto = text.slice(0, MAX_RESPONSE_TEXT);
+      chars += texto.length;
+      paginas.push({ pagina, texto, texto_truncado: texto.length < text.length });
+    }
+    const next = start + paginas.length;
+    const complete = start === 1 && next > pdf.pages && paginas.every((page) => page.texto.trim() && !page.texto_truncado);
+    return {
+      estado: complete ? "leido" : "lectura_parcial",
+      radicado,
+      id_actuacion_cpnu: nativeAct,
+      documento_id: doc.id,
+      nombre: doc.nombre,
+      enlace_pdf: url,
+      procedencia: url === original ? "original_cpnu" : "copia_andromeda",
+      sha256: pdf.sha256,
+      bytes: pdf.bytes,
+      paginas_totales: pdf.pages,
+      paginas,
+      pagina_siguiente: next <= pdf.pages ? next : null,
+      lectura_completa: complete
+    };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "";
+    const code = /^[A-Z0-9_]{3,90}$/.test(detail) ? detail : "NO_VERIFICADO";
+    return { estado: "lectura_no_disponible", etapa: step, motivo: code };
+  }
+}
+
 // src/lib/mcp/act-attachments-core.ts
 async function getActAttachments(args) {
   const { sb } = args;
-  const { data: act, error } = await sb.from("work_item_acts").select("id, work_item_id, act_date, description, source, documentos, documentos_observados_en, raw_data").eq("id", args.act_id).maybeSingle();
+  const { data: act, error } = await sb.from("work_item_acts").select("id, work_item_id, act_date, description, source, source_radicado, is_archived, documentos, documentos_observados_en, raw_data").eq("id", args.act_id).maybeSingle();
   if (error) return { ok: false, error: error.message };
   if (!act) return { ok: false, error: "Actuaci\xF3n no encontrada (o no pertenece a tu cuenta)." };
   const own = await args.resolveWorkItem(sb, { id: act.work_item_id });
@@ -2450,6 +2763,12 @@ async function getActAttachments(args) {
     verifications[u] = await verifyPdfBytes(u, args.fetchImpl);
   }
   const summary = summarizeActAttachments({ ...act, radicado: own.item.radicado }, verifications);
+  const reading = args.lectura && (act.source === "cpnu" ? await readCpnuActPdf({
+    ...args.lectura,
+    act,
+    radicado: own.item.radicado_digits ?? own.item.radicado,
+    fetchImpl: args.fetchImpl
+  }) : { estado: "lectura_disponible_solo_para_cpnu" });
   return {
     ok: true,
     data: {
@@ -2458,7 +2777,8 @@ async function getActAttachments(args) {
       act_id: act.id,
       act_date: act.act_date ?? null,
       source: act.source ?? null,
-      ...summary
+      ...summary,
+      ...reading ? { lectura_pdf: reading } : {}
     }
   };
 }
@@ -2467,14 +2787,18 @@ async function getActAttachments(args) {
 var list_act_attachments_default = defineTool20({
   name: "list_act_attachments",
   title: "Anexos de una actuaci\xF3n",
-  description: "Attachment inventory for a caller-owned act. For SAMAI, anexos_con_copia_legible_registrada counts native attachments with stored all-page PDF verification. anexos_sin_copia_legible_registrada is its complement only for a fully identified announced inventory, otherwise null. Live requests check headers only. verificados, faltantes and recuperacion_completa refer to full recovery with content attribution, distinct from an archived reading or a reachable link. Act and matter use caller RLS. Read-only; no court fetch.",
+  description: "Inventario de anexos de una actuaci\xF3n visible por RLS. Con leer_pdf=true abre un PDF de CPNU, incluso si a\xFAn falta en el inventario de Andr\xF3meda. Devuelve en lectura_pdf el texto por p\xE1ginas, el enlace y la huella, con cotejo del radicado. Usa documento_id cuando haya varios adjuntos y pagina_siguiente para continuar. Sin leer_pdf, solo informa el inventario y las cabeceras; los contadores del inventario no sustituyen la lectura. Para SAMAI, informa las copias con lectura \xEDntegra registrada. Consulta de solo lectura.",
   inputSchema: {
     act_id: z20.string().uuid().describe("UUID de la actuaci\xF3n."),
     work_item_id: z20.string().uuid().optional().describe("Opcional: UUID del asunto; debe ser el de la actuaci\xF3n."),
-    radicado: z20.string().trim().optional().describe("Opcional: radicado del asunto; debe ser el de la actuaci\xF3n.")
+    radicado: z20.string().trim().optional().describe("Opcional: radicado del asunto; debe ser el de la actuaci\xF3n."),
+    leer_pdf: z20.boolean().optional().describe("Usa true para recuperar y leer el texto de un PDF de CPNU desde el MCP."),
+    documento_id: z20.string().regex(/^[1-9]\d{0,17}$/).optional().describe("Identificador nativo de uno de los documentos devueltos en lectura_pdf.documentos."),
+    pagina: z20.number().int().min(1).max(1e3).optional().describe("Primera p\xE1gina a devolver. Por defecto, 1."),
+    limite_paginas: z20.number().int().min(1).max(8).optional().describe("M\xE1ximo de p\xE1ginas devueltas. Por defecto, 8.")
   },
-  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-  handler: async ({ act_id, work_item_id, radicado }, ctx) => {
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+  handler: async ({ act_id, work_item_id, radicado, leer_pdf, documento_id, pagina, limite_paginas }, ctx) => {
     const unauth = requireAuth(ctx);
     if (unauth) return errorResult(unauth);
     const r = await getActAttachments({
@@ -2483,14 +2807,27 @@ var list_act_attachments_default = defineTool20({
       fetchImpl: fetch,
       act_id,
       work_item_id,
-      radicado
+      radicado,
+      lectura: leer_pdf ? {
+        request: { documento_id, pagina, limite_paginas },
+        cpnuRead: {
+          baseUrl: runtimeEnv("CPNU_READ_BASE_URL") ?? "https://cpnu-read-api-11974381924.us-central1.run.app",
+          apiKey: runtimeEnv("CPNU_X_API_KEY") ?? runtimeEnv("EXTERNAL_X_API_KEY")
+        },
+        readPdf: async (bytes, pages) => {
+          const { readEstadoPdf: readEstadoPdf2 } = await Promise.resolve().then(() => (init_estadoPdfReading(), estadoPdfReading_exports));
+          return readEstadoPdf2(bytes, pages);
+        }
+      } : void 0
     });
     if (r.ok === false) return errorResult(r.error);
-    return textResult(`Anexos: ${r.data.estado} \u2014 ${r.data.causa}`, r.data);
+    const reading = r.data.lectura_pdf;
+    return textResult(reading ? `Lectura PDF: ${reading.estado}` : `Anexos: ${r.data.estado} \u2014 ${r.data.causa}`, r.data);
   }
 });
 
 // src/lib/mcp/tools/add-hearing.ts
+init_define_import_meta_env();
 import { defineTool as defineTool21 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z21 } from "npm:zod@^3.25.76";
 var add_hearing_default = defineTool21({
@@ -2560,6 +2897,7 @@ var add_hearing_default = defineTool21({
 });
 
 // src/lib/mcp/tools/list-email-links.ts
+init_define_import_meta_env();
 import { defineTool as defineTool22 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z22 } from "npm:zod@^3.25.76";
 var list_email_links_default = defineTool22({
@@ -2602,6 +2940,7 @@ var list_email_links_default = defineTool22({
 });
 
 // src/lib/mcp/tools/list-detected-processes.ts
+init_define_import_meta_env();
 import { defineTool as defineTool23 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z23 } from "npm:zod@^3.25.76";
 var list_detected_processes_default = defineTool23({
@@ -2624,13 +2963,13 @@ var list_detected_processes_default = defineTool23({
     if (wanted !== "ALL") q = q.eq("status", wanted);
     const { data, error } = await q;
     if (error) return errorResult(error.message);
-    const rows = data ?? [];
+    const rows2 = data ?? [];
     return textResult(
-      `${rows.length} proceso(s) detectado(s) en el correo con estado ${wanted}.`,
+      `${rows2.length} proceso(s) detectado(s) en el correo con estado ${wanted}.`,
       {
-        total: rows.length,
+        total: rows2.length,
         status: wanted,
-        procesos: rows,
+        procesos: rows2,
         nota: "Andromeda nunca crea expedientes autom\xE1ticamente: el abogado decide en la app."
       }
     );
@@ -2638,6 +2977,7 @@ var list_detected_processes_default = defineTool23({
 });
 
 // src/lib/mcp/tools/atenia-health-overview.ts
+init_define_import_meta_env();
 import { defineTool as defineTool24 } from "npm:@lovable.dev/mcp-js@0.20.1";
 var atenia_health_overview_default = defineTool24({
   name: "atenia_health_overview",
@@ -2678,6 +3018,7 @@ var atenia_health_overview_default = defineTool24({
 });
 
 // src/lib/mcp/tools/atenia-provider-status.ts
+init_define_import_meta_env();
 import { defineTool as defineTool25 } from "npm:@lovable.dev/mcp-js@0.20.1";
 var atenia_provider_status_default = defineTool25({
   name: "atenia_provider_status",
@@ -2740,6 +3081,7 @@ var atenia_provider_status_default = defineTool25({
 });
 
 // src/lib/mcp/tools/atenia-recent-incidents.ts
+init_define_import_meta_env();
 import { defineTool as defineTool26 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z24 } from "npm:zod@^3.25.76";
 var atenia_recent_incidents_default = defineTool26({
@@ -2777,6 +3119,7 @@ var atenia_recent_incidents_default = defineTool26({
 });
 
 // src/lib/mcp/tools/list-app-screens.ts
+init_define_import_meta_env();
 import { defineTool as defineTool27 } from "npm:@lovable.dev/mcp-js@0.20.1";
 var BASE = "https://andromeda.legal";
 var SCREENS = [
@@ -2825,6 +3168,7 @@ var list_app_screens_default = defineTool27({
 });
 
 // src/lib/mcp/tools/describe-data-model.ts
+init_define_import_meta_env();
 import { defineTool as defineTool28 } from "npm:@lovable.dev/mcp-js@0.20.1";
 function entry(_table, que_es, columnas_clave) {
   return { que_es, columnas_clave };
@@ -3021,6 +3365,7 @@ var describe_data_model_default = defineTool28({
 });
 
 // src/lib/mcp/tools/query-table.ts
+init_define_import_meta_env();
 import { defineTool as defineTool29 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z25 } from "npm:zod@^3.25.76";
 var OPERATORS = ["eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "is", "in"];
@@ -3086,17 +3431,18 @@ var query_table_default = defineTool29({
     if (order_by) q = q.order(order_by.trim(), { ascending: descending === false });
     const { data, error } = await q;
     if (error) return errorResult(`Consulta rechazada: ${error.message}`);
-    const rows = Array.isArray(data) ? data : [];
-    return textResult(`${rows.length} fila(s) de ${name}.`, {
+    const rows2 = Array.isArray(data) ? data : [];
+    return textResult(`${rows2.length} fila(s) de ${name}.`, {
       tabla: name,
-      total: rows.length,
-      filas: rows,
+      total: rows2.length,
+      filas: rows2,
       nota: "Resultados limitados por RLS a lo que tu usuario puede ver."
     });
   }
 });
 
 // src/lib/mcp/tools/update-work-item.ts
+init_define_import_meta_env();
 import { defineTool as defineTool30 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z26 } from "npm:zod@^3.25.76";
 var update_work_item_default = defineTool30({
@@ -3194,6 +3540,7 @@ var update_work_item_default = defineTool30({
 });
 
 // src/lib/mcp/tools/manage-deadline.ts
+init_define_import_meta_env();
 import { defineTool as defineTool31 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z27 } from "npm:zod@^3.25.76";
 var CLOSEABLE = ["FULFILLED", "CANCELLED", "DISMISSED"];
@@ -3288,6 +3635,7 @@ var manage_deadline_default = defineTool31({
 });
 
 // src/lib/mcp/tools/manage-task.ts
+init_define_import_meta_env();
 import { defineTool as defineTool32 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z28 } from "npm:zod@^3.25.76";
 var manage_task_default = defineTool32({
@@ -3357,10 +3705,12 @@ var manage_task_default = defineTool32({
 });
 
 // src/lib/mcp/tools/email-integration-status.ts
+init_define_import_meta_env();
 import { defineTool as defineTool33 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z29 } from "npm:zod@^3.25.76";
 
 // src/lib/email-connection-health.ts
+init_define_import_meta_env();
 var EMAIL_HEALTH_POLICY = {
   /** No successful renewal for this long = the channel is down. */
   staleRenewalHours: 24,
@@ -3455,6 +3805,7 @@ var email_integration_status_default = defineTool33({
 });
 
 // src/lib/mcp/tools/whatsapp-notices.ts
+init_define_import_meta_env();
 import { defineTool as defineTool34 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z30 } from "npm:zod@^3.25.76";
 var whatsapp_notices_default = defineTool34({
@@ -3506,6 +3857,7 @@ var whatsapp_notices_default = defineTool34({
 });
 
 // src/lib/mcp/tools/whatsapp-prepare.ts
+init_define_import_meta_env();
 import { defineTool as defineTool35 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z31 } from "npm:zod@^3.25.76";
 var whatsapp_prepare_default = defineTool35({
@@ -3596,6 +3948,7 @@ var whatsapp_prepare_default = defineTool35({
 });
 
 // src/lib/mcp/tools/get-capabilities.ts
+init_define_import_meta_env();
 import { defineTool as defineTool36 } from "npm:@lovable.dev/mcp-js@0.20.1";
 var MANAGE_TOOLS = [
   "add_note",
@@ -3686,6 +4039,7 @@ var get_capabilities_default = defineTool36({
 });
 
 // src/lib/mcp/tools/list-workflow-stages.ts
+init_define_import_meta_env();
 import { defineTool as defineTool37 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z32 } from "npm:zod@^3.25.76";
 var list_workflow_stages_default = defineTool37({
@@ -3708,10 +4062,15 @@ var list_workflow_stages_default = defineTool37({
 });
 
 // src/lib/mcp/tools/create-work-item.ts
+init_define_import_meta_env();
 import { defineTool as defineTool38 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z33 } from "npm:zod@^3.25.76";
 
+// src/lib/workflow-constants.ts
+init_define_import_meta_env();
+
 // src/lib/workflow-phases.ts
+init_define_import_meta_env();
 var WORKFLOW_PHASES = {
   CGP: [
     { key: "PREPARACION", label: "Preparaci\xF3n" },
@@ -3931,6 +4290,7 @@ function getDefaultStage(workflowType, cgpPhase) {
 }
 
 // src/lib/mcp/manage-helpers.ts
+init_define_import_meta_env();
 function appStageOrder(workflowType, cgpPhase) {
   return getStageOrderForWorkflow(workflowType, cgpPhase ?? void 0);
 }
@@ -3989,6 +4349,7 @@ var create_work_item_default = defineTool38({
 });
 
 // src/lib/mcp/tools/create-peticion.ts
+init_define_import_meta_env();
 import { defineTool as defineTool39 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z34 } from "npm:zod@^3.25.76";
 var PETICION_COMPONENTS = ["DOCUMENTOS_INFORMACION", "GENERAL_INTERVENCION", "CONSULTA", "ESPECIAL"];
@@ -4053,6 +4414,7 @@ var create_peticion_default = defineTool39({
 });
 
 // src/lib/mcp/tools/register-peticion-presentation.ts
+init_define_import_meta_env();
 import { defineTool as defineTool40 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z35 } from "npm:zod@^3.25.76";
 var register_peticion_presentation_default = defineTool40({
@@ -4096,6 +4458,7 @@ var register_peticion_presentation_default = defineTool40({
 });
 
 // src/lib/mcp/tools/change-work-item-lifecycle.ts
+init_define_import_meta_env();
 import { defineTool as defineTool41 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z36 } from "npm:zod@^3.25.76";
 var change_work_item_lifecycle_default = defineTool41({
@@ -4127,6 +4490,7 @@ var change_work_item_lifecycle_default = defineTool41({
 });
 
 // src/lib/mcp/tools/move-work-item-stage.ts
+init_define_import_meta_env();
 import { defineTool as defineTool42 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z37 } from "npm:zod@^3.25.76";
 var move_work_item_stage_default = defineTool42({
@@ -4161,6 +4525,7 @@ var move_work_item_stage_default = defineTool42({
 });
 
 // src/lib/mcp/tools/list-stage-suggestions.ts
+init_define_import_meta_env();
 import { defineTool as defineTool43 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z38 } from "npm:zod@^3.25.76";
 var list_stage_suggestions_default = defineTool43({
@@ -4184,6 +4549,7 @@ var list_stage_suggestions_default = defineTool43({
 });
 
 // src/lib/mcp/tools/resolve-stage-suggestion.ts
+init_define_import_meta_env();
 import { defineTool as defineTool44 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z39 } from "npm:zod@^3.25.76";
 var resolve_stage_suggestion_default = defineTool44({
@@ -4220,6 +4586,7 @@ var resolve_stage_suggestion_default = defineTool44({
 });
 
 // src/lib/mcp/tools/resolve-alert.ts
+init_define_import_meta_env();
 import { defineTool as defineTool45 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z40 } from "npm:zod@^3.25.76";
 var resolve_alert_default = defineTool45({
@@ -4248,6 +4615,7 @@ var resolve_alert_default = defineTool45({
 });
 
 // src/lib/mcp/tools/list-notifications.ts
+init_define_import_meta_env();
 import { defineTool as defineTool46 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z41 } from "npm:zod@^3.25.76";
 var list_notifications_default = defineTool46({
@@ -4274,6 +4642,7 @@ var list_notifications_default = defineTool46({
 });
 
 // src/lib/mcp/tools/set-notification-state.ts
+init_define_import_meta_env();
 import { defineTool as defineTool47 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z42 } from "npm:zod@^3.25.76";
 var set_notification_state_default = defineTool47({
@@ -4302,6 +4671,7 @@ var set_notification_state_default = defineTool47({
 });
 
 // src/lib/mcp/tools/resolve-email-question.ts
+init_define_import_meta_env();
 import { defineTool as defineTool48 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z43 } from "npm:zod@^3.25.76";
 var resolve_email_question_default = defineTool48({
@@ -4328,6 +4698,7 @@ var resolve_email_question_default = defineTool48({
 });
 
 // src/lib/mcp/tools/add-email-association.ts
+init_define_import_meta_env();
 import { defineTool as defineTool49 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z44 } from "npm:zod@^3.25.76";
 var add_email_association_default = defineTool49({
@@ -4354,6 +4725,7 @@ var add_email_association_default = defineTool49({
 });
 
 // src/lib/mcp/tools/resolve-detected-process.ts
+init_define_import_meta_env();
 import { defineTool as defineTool50 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z45 } from "npm:zod@^3.25.76";
 var resolve_detected_process_default = defineTool50({
@@ -4382,6 +4754,7 @@ var resolve_detected_process_default = defineTool50({
 });
 
 // src/lib/mcp/tools/list-updates.ts
+init_define_import_meta_env();
 import { defineTool as defineTool51 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z46 } from "npm:zod@^3.25.76";
 var list_updates_default = defineTool51({
@@ -4407,6 +4780,7 @@ var list_updates_default = defineTool51({
 });
 
 // src/lib/mcp/tools/list-email-questions.ts
+init_define_import_meta_env();
 import { defineTool as defineTool52 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z47 } from "npm:zod@^3.25.76";
 var list_email_questions_default = defineTool52({
@@ -4425,10 +4799,12 @@ var list_email_questions_default = defineTool52({
 });
 
 // src/lib/mcp/tools/assign-work-item-radicado.ts
+init_define_import_meta_env();
 import { defineTool as defineTool53 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z48 } from "npm:zod@^3.25.76";
 
 // src/lib/radicado-utils.ts
+init_define_import_meta_env();
 function normalizeRadicadoInput(input) {
   if (!input) return "";
   return input.replace(/\D/g, "");
@@ -4509,6 +4885,7 @@ var assign_work_item_radicado_default = defineTool53({
 });
 
 // src/lib/mcp/tools/list-freshness-issues.ts
+init_define_import_meta_env();
 import { defineTool as defineTool54 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z49 } from "npm:zod@^3.25.76";
 var list_freshness_issues_default = defineTool54({
@@ -4527,6 +4904,7 @@ var list_freshness_issues_default = defineTool54({
 });
 
 // src/lib/mcp/tools/list-deadline-reviews.ts
+init_define_import_meta_env();
 import { defineTool as defineTool55 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z50 } from "npm:zod@^3.25.76";
 var list_deadline_reviews_default = defineTool55({
@@ -4551,6 +4929,7 @@ var list_deadline_reviews_default = defineTool55({
 });
 
 // src/lib/mcp/tools/resolve-deadline-reviews.ts
+init_define_import_meta_env();
 import { defineTool as defineTool56 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z51 } from "npm:zod@^3.25.76";
 var resolve_deadline_reviews_default = defineTool56({
@@ -4586,14 +4965,14 @@ var projectRef = "qvuukbqcvlnvmcvcruji";
 var mcp_default = defineMcp({
   name: "andromeda-mcp",
   title: "Andromeda Legal",
-  version: "0.8.6",
+  version: "0.8.7",
   instructions: [
     "Herramientas de Andromeda para abogados litigantes en Colombia. Todo el acceso est\xE1 restringido por RLS al usuario autenticado.",
     "Empieza por `get_user_context` para saber con qui\xE9n hablas y el tama\xF1o de su cartera.",
     "Cartera: `list_work_items`, `get_work_item`, `list_clients`, `get_client`. Para consultas en lenguaje natural ('el caso contra Bancolombia en Medell\xEDn') usa `search`, que tambi\xE9n acepta radicados con guiones, parciales y correos de despacho.",
     "Radicados: cualquier par\xE1metro `radicado` acepta la forma con guiones, con espacios, la base de 21 d\xEDgitos, 22 d\xEDgitos sin el cero inicial o base+instancia. Si la base coincide con varias instancias se resuelve la activa y se informa en el campo `resolucion`.",
     "Detalle por expediente: `list_actuaciones` (actuaciones) y `list_publicaciones` (estados electr\xF3nicos).",
-    "Documentos: `get_document_url` devuelve un enlace temporal al PDF de una publicaci\xF3n; nunca genera documentos nuevos. `list_act_attachments` (solo exige act_id) da el inventario de anexos de una actuaci\xF3n: estado expl\xEDcito con causa, archivos recuperados y pendientes; una cabecera PDF no acredita lectura completa ni correspondencia documental. Solo declarar disponible con descarga completa, lectura y asociaci\xF3n comprobadas; el hash da trazabilidad. Sin evidencia = desconocido, nunca 'sin anexos'. Distingue ACTUACI\xD3N de ESTADO y conserva sus relaciones sin fusionarlos. Para cautelares distingue solicitud, traslado, negativa y decreto; no infieras concesi\xF3n por palabras aisladas. Comprueba autor, contexto y parte resolutiva del PDF y conserva p\xE1gina y cita. Indica si solo tienes metadatos o falta el documento. Eval\xFAa tareas y t\xE9rminos aparte de la clase del evento.",
+    "Documentos: `get_document_url` da el enlace temporal al PDF de una publicaci\xF3n. `list_act_attachments` da el inventario de una actuaci\xF3n. Para recuperar y leer un PDF CPNU desde el MCP, usa act_id y leer_pdf=true; consulta lectura_pdf, documento_id cuando haya varios, y pagina_siguiente para continuar. Una cabecera no acredita lectura ni correspondencia. Distingue el original consultado en CPNU de una copia de Andr\xF3meda. Comprueba el radicado, el despacho y la parte resolutiva y cita p\xE1ginas. Sin evidencia, indica qu\xE9 qued\xF3 pendiente. Distingue actuaci\xF3n de estado, y eval\xFAa tareas y t\xE9rminos aparte.",
     "Correo: `list_email_questions` descubre preguntas pendientes agrupadas por mensaje, con candidatos, conflictos y acciones permitidas; `list_email_links` consulta un expediente. Solo metadatos, nunca cuerpos ni env\xEDos. `list_detected_processes` consulta radicados del buz\xF3n a\xFAn sin expediente.",
     "Agenda diaria: `get_estados_hoy` y `get_actuaciones_hoy`; 'hoy' siempre es el d\xEDa calendario en America/Bogota.",
     "Agenda y pendientes: `list_hearings` (audiencias), `list_tasks` (tareas) y `list_alerts` (alertas sin resolver).",
@@ -4618,7 +4997,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-11"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-12"
   }),
   tools: [
     get_user_context_default,

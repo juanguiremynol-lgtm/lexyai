@@ -11,6 +11,7 @@ import {
   type FetchLike,
   type VerificationResult,
 } from "../act-attachments-inventory";
+import { readCpnuActPdf } from "./cpnu-act-pdf";
 
 type Resolver = (
   sb: any,
@@ -25,11 +26,12 @@ export async function getActAttachments(args: {
   work_item_id?: string;
   radicado?: string;
   maxVerify?: number;
+  lectura?: Omit<Parameters<typeof readCpnuActPdf>[0], "act" | "radicado" | "fetchImpl">;
 }): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }> {
   const { sb } = args;
   const { data: act, error } = await sb
     .from("work_item_acts")
-    .select("id, work_item_id, act_date, description, source, documentos, documentos_observados_en, raw_data")
+    .select("id, work_item_id, act_date, description, source, source_radicado, is_archived, documentos, documentos_observados_en, raw_data")
     .eq("id", args.act_id)
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
@@ -52,6 +54,11 @@ export async function getActAttachments(args: {
     verifications[u] = await verifyPdfBytes(u, args.fetchImpl);
   }
   const summary = summarizeActAttachments({ ...act, radicado: own.item.radicado }, verifications);
+  const reading = args.lectura && (act.source === "cpnu"
+    ? await readCpnuActPdf({
+      ...args.lectura, act, radicado: own.item.radicado_digits ?? own.item.radicado, fetchImpl: args.fetchImpl,
+    })
+    : { estado: "lectura_disponible_solo_para_cpnu" });
   return {
     ok: true,
     data: {
@@ -61,6 +68,7 @@ export async function getActAttachments(args: {
       act_date: act.act_date ?? null,
       source: act.source ?? null,
       ...summary,
+      ...(reading ? { lectura_pdf: reading } : {}),
     },
   };
 }

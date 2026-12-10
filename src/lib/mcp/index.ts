@@ -65,14 +65,14 @@ const projectRef = import.meta.env.VITE_SUPABASE_PROJECT_ID ?? "project-ref-unse
 export default defineMcp({
   name: "andromeda-mcp",
   title: "Andromeda Legal",
-  version: "0.8.6",
+  version: "0.8.7",
   instructions: [
     "Herramientas de Andromeda para abogados litigantes en Colombia. Todo el acceso está restringido por RLS al usuario autenticado.",
     "Empieza por `get_user_context` para saber con quién hablas y el tamaño de su cartera.",
     "Cartera: `list_work_items`, `get_work_item`, `list_clients`, `get_client`. Para consultas en lenguaje natural ('el caso contra Bancolombia en Medellín') usa `search`, que también acepta radicados con guiones, parciales y correos de despacho.",
     "Radicados: cualquier parámetro `radicado` acepta la forma con guiones, con espacios, la base de 21 dígitos, 22 dígitos sin el cero inicial o base+instancia. Si la base coincide con varias instancias se resuelve la activa y se informa en el campo `resolucion`.",
     "Detalle por expediente: `list_actuaciones` (actuaciones) y `list_publicaciones` (estados electrónicos).",
-    "Documentos: `get_document_url` devuelve un enlace temporal al PDF de una publicación; nunca genera documentos nuevos. `list_act_attachments` (solo exige act_id) da el inventario de anexos de una actuación: estado explícito con causa, archivos recuperados y pendientes; una cabecera PDF no acredita lectura completa ni correspondencia documental. Solo declarar disponible con descarga completa, lectura y asociación comprobadas; el hash da trazabilidad. Sin evidencia = desconocido, nunca 'sin anexos'. Distingue ACTUACIÓN de ESTADO y conserva sus relaciones sin fusionarlos. Para cautelares distingue solicitud, traslado, negativa y decreto; no infieras concesión por palabras aisladas. Comprueba autor, contexto y parte resolutiva del PDF y conserva página y cita. Indica si solo tienes metadatos o falta el documento. Evalúa tareas y términos aparte de la clase del evento.",
+    "Documentos: `get_document_url` da el enlace temporal al PDF de una publicación. `list_act_attachments` da el inventario de una actuación. Para recuperar y leer un PDF CPNU desde el MCP, usa act_id y leer_pdf=true; consulta lectura_pdf, documento_id cuando haya varios, y pagina_siguiente para continuar. Una cabecera no acredita lectura ni correspondencia. Distingue el original consultado en CPNU de una copia de Andrómeda. Comprueba el radicado, el despacho y la parte resolutiva y cita páginas. Sin evidencia, indica qué quedó pendiente. Distingue actuación de estado, y evalúa tareas y términos aparte.",
     "Correo: `list_email_questions` descubre preguntas pendientes agrupadas por mensaje, con candidatos, conflictos y acciones permitidas; `list_email_links` consulta un expediente. Solo metadatos, nunca cuerpos ni envíos. `list_detected_processes` consulta radicados del buzón aún sin expediente.",
     "Agenda diaria: `get_estados_hoy` y `get_actuaciones_hoy`; 'hoy' siempre es el día calendario en America/Bogota.",
     "Agenda y pendientes: `list_hearings` (audiencias), `list_tasks` (tareas) y `list_alerts` (alertas sin resolver).",
@@ -97,7 +97,7 @@ export default defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-11",
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-12",
   }),
   tools: [
     getUserContext,

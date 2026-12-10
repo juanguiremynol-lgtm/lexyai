@@ -5,7 +5,7 @@
   "auth": {
     "type": "oauth",
     "issuer": "https://qvuukbqcvlnvmcvcruji.supabase.co/auth/v1",
-    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-11",
+    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-12",
     "accepted_audiences": [
       "authenticated"
     ]
@@ -13,7 +13,7 @@
   "mcp": {
     "server": {
       "name": "andromeda-mcp",
-      "version": "0.8.6",
+      "version": "0.8.7",
       "title": "Andromeda Legal"
     },
     "tools": [
@@ -587,11 +587,11 @@
       {
         "name": "list_act_attachments",
         "title": "Anexos de una actuación",
-        "description": "Attachment inventory for a caller-owned act. For SAMAI, anexos_con_copia_legible_registrada counts native attachments with stored all-page PDF verification. anexos_sin_copia_legible_registrada is its complement only for a fully identified announced inventory, otherwise null. Live requests check headers only. verificados, faltantes and recuperacion_completa refer to full recovery with content attribution, distinct from an archived reading or a reachable link. Act and matter use caller RLS. Read-only; no court fetch.",
+        "description": "Inventario de anexos de una actuación visible por RLS. Con leer_pdf=true abre un PDF de CPNU, incluso si aún falta en el inventario de Andrómeda. Devuelve en lectura_pdf el texto por páginas, el enlace y la huella, con cotejo del radicado. Usa documento_id cuando haya varios adjuntos y pagina_siguiente para continuar. Sin leer_pdf, solo informa el inventario y las cabeceras; los contadores del inventario no sustituyen la lectura. Para SAMAI, informa las copias con lectura íntegra registrada. Consulta de solo lectura.",
         "annotations": {
           "readOnlyHint": true,
           "idempotentHint": true,
-          "openWorldHint": false
+          "openWorldHint": true
         },
         "inputSchema": {
           "type": "object",
@@ -609,6 +609,27 @@
             "radicado": {
               "type": "string",
               "description": "Opcional: radicado del asunto; debe ser el de la actuación."
+            },
+            "leer_pdf": {
+              "type": "boolean",
+              "description": "Usa true para recuperar y leer el texto de un PDF de CPNU desde el MCP."
+            },
+            "documento_id": {
+              "type": "string",
+              "pattern": "^[1-9]\\d{0,17}$",
+              "description": "Identificador nativo de uno de los documentos devueltos en lectura_pdf.documentos."
+            },
+            "pagina": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "description": "Primera página a devolver. Por defecto, 1."
+            },
+            "limite_paginas": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8,
+              "description": "Máximo de páginas devueltas. Por defecto, 8."
             }
           },
           "required": [

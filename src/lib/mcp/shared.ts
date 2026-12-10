@@ -20,7 +20,7 @@ type RuntimeGlobals = typeof globalThis & {
 // Edge runtime: Deno.env is authoritative; `process` may be absent. Reading
 // `process.env` directly threw ReferenceError/"supabaseKey is required" inside
 // every handler, surfacing to clients as JSON-RPC -32603.
-function runtimeEnv(name: string): string | undefined {
+export function runtimeEnv(name: string): string | undefined {
   const rt = globalThis as RuntimeGlobals;
   const v = rt.Deno?.env?.get?.(name) ?? rt.process?.env?.[name];
   return v?.trim() || undefined;

@@ -1,4 +1,3 @@
-import { getDocument } from 'npm:pdfjs-dist@4.10.38/legacy/build/pdf.mjs';
 import type { EstadoPdfReading } from './estadoAttachmentRecovery.ts';
 
 async function sha256(bytes: Uint8Array): Promise<string> {
@@ -12,6 +11,7 @@ export async function readEstadoPdf(bytes: Uint8Array, onlyPages?: number[]): Pr
   if (!bytes.length || bytes.length > 40 * 1024 * 1024) throw new Error('pdf_size_outside_worker_limit');
   if (!new TextDecoder().decode(bytes.slice(0, 1024)).includes('%PDF-')) throw new Error('pdf_header_missing');
   if (!new TextDecoder().decode(bytes.slice(-2048)).includes('%%EOF')) throw new Error('pdf_end_missing');
+  const { getDocument } = await import('npm:pdfjs-dist@4.10.38/legacy/build/pdf.mjs');
   const task = getDocument({ data: Uint8Array.from(bytes), useSystemFonts: false, isEvalSupported: false, disableFontFace: true, stopAtErrors: true });
   const timer = setTimeout(() => void task.destroy(), 30_000);
   try {
