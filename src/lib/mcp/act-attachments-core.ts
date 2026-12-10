@@ -26,6 +26,7 @@ export async function getActAttachments(args: {
   work_item_id?: string;
   radicado?: string;
   maxVerify?: number;
+  leer_pdf?: boolean;
   lectura?: Omit<Parameters<typeof readCpnuActPdf>[0], "act" | "radicado" | "fetchImpl">;
 }): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }> {
   const { sb } = args;
@@ -39,6 +40,12 @@ export async function getActAttachments(args: {
 
   const own = await args.resolveWorkItem(sb, { id: act.work_item_id });
   if (own.error || !own.item) return { ok: false, error: "Actuación no encontrada (o no pertenece a tu cuenta)." };
+  const canonical = own.item.radicado_digits ?? own.item.radicado;
+  const requested = args.radicado?.replace(/[\s-]/g, "") ?? "";
+  const fullRadicado = /^\d{23}$/.test(requested);
+  if (args.work_item_id && fullRadicado && canonical !== requested) {
+    return { ok: false, error: "El radicado indicado no corresponde al asunto de la actuación." };
+  }
 
   let note: string | null = null;
   if (args.work_item_id || args.radicado) {
@@ -54,9 +61,12 @@ export async function getActAttachments(args: {
     verifications[u] = await verifyPdfBytes(u, args.fetchImpl);
   }
   const summary = summarizeActAttachments({ ...act, radicado: own.item.radicado }, verifications);
-  const reading = args.lectura && (act.source === "cpnu"
+  // Old clients can request the same bounded read with both case identifiers.
+  // Inventory callers that pass just one identifier keep their cheaper path.
+  const readPdf = args.leer_pdf ?? (act.source === "cpnu" && !!args.work_item_id && fullRadicado);
+  const reading = readPdf && args.lectura && (act.source === "cpnu"
     ? await readCpnuActPdf({
-      ...args.lectura, act, radicado: own.item.radicado_digits ?? own.item.radicado, fetchImpl: args.fetchImpl,
+      ...args.lectura, act, radicado: canonical, fetchImpl: args.fetchImpl,
     })
     : { estado: "lectura_disponible_solo_para_cpnu" });
   return {

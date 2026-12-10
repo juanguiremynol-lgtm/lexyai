@@ -5,7 +5,7 @@
   "auth": {
     "type": "oauth",
     "issuer": "https://qvuukbqcvlnvmcvcruji.supabase.co/auth/v1",
-    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-12",
+    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-13",
     "accepted_audiences": [
       "authenticated"
     ]
@@ -13,7 +13,7 @@
   "mcp": {
     "server": {
       "name": "andromeda-mcp",
-      "version": "0.8.7",
+      "version": "0.8.8",
       "title": "Andromeda Legal"
     },
     "tools": [
@@ -587,7 +587,7 @@
       {
         "name": "list_act_attachments",
         "title": "Anexos de una actuación",
-        "description": "Inventario de anexos de una actuación visible por RLS. Con leer_pdf=true abre un PDF de CPNU, incluso si aún falta en el inventario de Andrómeda. Devuelve en lectura_pdf el texto por páginas, el enlace y la huella, con cotejo del radicado. Usa documento_id cuando haya varios adjuntos y pagina_siguiente para continuar. Sin leer_pdf, solo informa el inventario y las cabeceras; los contadores del inventario no sustituyen la lectura. Para SAMAI, informa las copias con lectura íntegra registrada. Consulta de solo lectura.",
+        "description": "Inventario de anexos de una actuación visible por RLS. Para abrir un PDF de CPNU, usa leer_pdf=true o suministra juntos work_item_id y el radicado completo. Devuelve en lectura_pdf el texto por páginas, el enlace y la huella, con cotejo del radicado, incluso si el archivo falta en el inventario. Usa documento_id cuando haya varios adjuntos y pagina_siguiente para continuar. Usa leer_pdf=false si solo quieres el inventario. Para SAMAI, informa las copias con lectura íntegra registrada. Consulta de solo lectura.",
         "annotations": {
           "readOnlyHint": true,
           "idempotentHint": true,
@@ -612,7 +612,7 @@
             },
             "leer_pdf": {
               "type": "boolean",
-              "description": "Usa true para recuperar y leer el texto de un PDF de CPNU desde el MCP."
+              "description": "True para leer un PDF de CPNU. False para consultar solo el inventario."
             },
             "documento_id": {
               "type": "string",

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readCpnuActPdf } from "../lib/mcp/cpnu-act-pdf";
+import { getActAttachments } from "../lib/mcp/act-attachments-core";
 
 const radicado = "01234567890120260012300";
 const act = {
@@ -89,5 +90,20 @@ describe("CPNU PDF reading via MCP", () => {
   it("withholds PDF content if the downloaded document identifies another case", async () => {
     const { args } = setup([upstream], [descriptor], ["Radicado: 012345678901-2026-00999-00"]);
     expect(await readCpnuActPdf(args)).toEqual({ estado: "radicado_no_cotejado_en_pdf", documento_id: "67890" });
+  });
+
+  it("supports an older tool schema with both verified case identifiers, without changing inventory-only calls", async () => {
+    const { args, fetchImpl } = setup();
+    const sb = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: act }) }) }) }) };
+    const resolveWorkItem = async () => ({ item: { id: act.work_item_id, radicado_digits: radicado }, error: null });
+    const core = { sb, resolveWorkItem, fetchImpl, act_id: act.id, work_item_id: act.work_item_id,
+      lectura: { cpnuRead: args.cpnuRead, readPdf: args.readPdf, request: {} } };
+    expect(await getActAttachments(core)).toMatchObject({ ok: true });
+    expect(await getActAttachments({ ...core, radicado, leer_pdf: false })).toMatchObject({ ok: true });
+    expect(await getActAttachments({ ...core, radicado: radicado.slice(0, -2) + "01" })).toMatchObject({ ok: false });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(await getActAttachments({ ...core, radicado })).toMatchObject({
+      ok: true, data: { lectura_pdf: { estado: "leido", documento_id: "67890" } },
+    });
   });
 });

@@ -2750,6 +2750,12 @@ async function getActAttachments(args) {
   if (!act) return { ok: false, error: "Actuaci\xF3n no encontrada (o no pertenece a tu cuenta)." };
   const own = await args.resolveWorkItem(sb, { id: act.work_item_id });
   if (own.error || !own.item) return { ok: false, error: "Actuaci\xF3n no encontrada (o no pertenece a tu cuenta)." };
+  const canonical = own.item.radicado_digits ?? own.item.radicado;
+  const requested = args.radicado?.replace(/[\s-]/g, "") ?? "";
+  const fullRadicado = /^\d{23}$/.test(requested);
+  if (args.work_item_id && fullRadicado && canonical !== requested) {
+    return { ok: false, error: "El radicado indicado no corresponde al asunto de la actuaci\xF3n." };
+  }
   let note = null;
   if (args.work_item_id || args.radicado) {
     const named = await args.resolveWorkItem(sb, { id: args.work_item_id, radicado: args.radicado });
@@ -2763,10 +2769,11 @@ async function getActAttachments(args) {
     verifications[u] = await verifyPdfBytes(u, args.fetchImpl);
   }
   const summary = summarizeActAttachments({ ...act, radicado: own.item.radicado }, verifications);
-  const reading = args.lectura && (act.source === "cpnu" ? await readCpnuActPdf({
+  const readPdf = args.leer_pdf ?? (act.source === "cpnu" && !!args.work_item_id && fullRadicado);
+  const reading = readPdf && args.lectura && (act.source === "cpnu" ? await readCpnuActPdf({
     ...args.lectura,
     act,
-    radicado: own.item.radicado_digits ?? own.item.radicado,
+    radicado: canonical,
     fetchImpl: args.fetchImpl
   }) : { estado: "lectura_disponible_solo_para_cpnu" });
   return {
@@ -2787,12 +2794,12 @@ async function getActAttachments(args) {
 var list_act_attachments_default = defineTool20({
   name: "list_act_attachments",
   title: "Anexos de una actuaci\xF3n",
-  description: "Inventario de anexos de una actuaci\xF3n visible por RLS. Con leer_pdf=true abre un PDF de CPNU, incluso si a\xFAn falta en el inventario de Andr\xF3meda. Devuelve en lectura_pdf el texto por p\xE1ginas, el enlace y la huella, con cotejo del radicado. Usa documento_id cuando haya varios adjuntos y pagina_siguiente para continuar. Sin leer_pdf, solo informa el inventario y las cabeceras; los contadores del inventario no sustituyen la lectura. Para SAMAI, informa las copias con lectura \xEDntegra registrada. Consulta de solo lectura.",
+  description: "Inventario de anexos de una actuaci\xF3n visible por RLS. Para abrir un PDF de CPNU, usa leer_pdf=true o suministra juntos work_item_id y el radicado completo. Devuelve en lectura_pdf el texto por p\xE1ginas, el enlace y la huella, con cotejo del radicado, incluso si el archivo falta en el inventario. Usa documento_id cuando haya varios adjuntos y pagina_siguiente para continuar. Usa leer_pdf=false si solo quieres el inventario. Para SAMAI, informa las copias con lectura \xEDntegra registrada. Consulta de solo lectura.",
   inputSchema: {
     act_id: z20.string().uuid().describe("UUID de la actuaci\xF3n."),
     work_item_id: z20.string().uuid().optional().describe("Opcional: UUID del asunto; debe ser el de la actuaci\xF3n."),
     radicado: z20.string().trim().optional().describe("Opcional: radicado del asunto; debe ser el de la actuaci\xF3n."),
-    leer_pdf: z20.boolean().optional().describe("Usa true para recuperar y leer el texto de un PDF de CPNU desde el MCP."),
+    leer_pdf: z20.boolean().optional().describe("True para leer un PDF de CPNU. False para consultar solo el inventario."),
     documento_id: z20.string().regex(/^[1-9]\d{0,17}$/).optional().describe("Identificador nativo de uno de los documentos devueltos en lectura_pdf.documentos."),
     pagina: z20.number().int().min(1).max(1e3).optional().describe("Primera p\xE1gina a devolver. Por defecto, 1."),
     limite_paginas: z20.number().int().min(1).max(8).optional().describe("M\xE1ximo de p\xE1ginas devueltas. Por defecto, 8.")
@@ -2808,7 +2815,8 @@ var list_act_attachments_default = defineTool20({
       act_id,
       work_item_id,
       radicado,
-      lectura: leer_pdf ? {
+      leer_pdf,
+      lectura: {
         request: { documento_id, pagina, limite_paginas },
         cpnuRead: {
           baseUrl: runtimeEnv("CPNU_READ_BASE_URL") ?? "https://cpnu-read-api-11974381924.us-central1.run.app",
@@ -2818,7 +2826,7 @@ var list_act_attachments_default = defineTool20({
           const { readEstadoPdf: readEstadoPdf2 } = await Promise.resolve().then(() => (init_estadoPdfReading(), estadoPdfReading_exports));
           return readEstadoPdf2(bytes, pages);
         }
-      } : void 0
+      }
     });
     if (r.ok === false) return errorResult(r.error);
     const reading = r.data.lectura_pdf;
@@ -4965,14 +4973,14 @@ var projectRef = "qvuukbqcvlnvmcvcruji";
 var mcp_default = defineMcp({
   name: "andromeda-mcp",
   title: "Andromeda Legal",
-  version: "0.8.7",
+  version: "0.8.8",
   instructions: [
     "Herramientas de Andromeda para abogados litigantes en Colombia. Todo el acceso est\xE1 restringido por RLS al usuario autenticado.",
     "Empieza por `get_user_context` para saber con qui\xE9n hablas y el tama\xF1o de su cartera.",
     "Cartera: `list_work_items`, `get_work_item`, `list_clients`, `get_client`. Para consultas en lenguaje natural ('el caso contra Bancolombia en Medell\xEDn') usa `search`, que tambi\xE9n acepta radicados con guiones, parciales y correos de despacho.",
     "Radicados: cualquier par\xE1metro `radicado` acepta la forma con guiones, con espacios, la base de 21 d\xEDgitos, 22 d\xEDgitos sin el cero inicial o base+instancia. Si la base coincide con varias instancias se resuelve la activa y se informa en el campo `resolucion`.",
     "Detalle por expediente: `list_actuaciones` (actuaciones) y `list_publicaciones` (estados electr\xF3nicos).",
-    "Documentos: `get_document_url` da el enlace temporal al PDF de una publicaci\xF3n. `list_act_attachments` da el inventario de una actuaci\xF3n. Para recuperar y leer un PDF CPNU desde el MCP, usa act_id y leer_pdf=true; consulta lectura_pdf, documento_id cuando haya varios, y pagina_siguiente para continuar. Una cabecera no acredita lectura ni correspondencia. Distingue el original consultado en CPNU de una copia de Andr\xF3meda. Comprueba el radicado, el despacho y la parte resolutiva y cita p\xE1ginas. Sin evidencia, indica qu\xE9 qued\xF3 pendiente. Distingue actuaci\xF3n de estado, y eval\xFAa tareas y t\xE9rminos aparte.",
+    "Documentos: `get_document_url` da el enlace temporal al PDF de una publicaci\xF3n. `list_act_attachments` da el inventario de una actuaci\xF3n. Para recuperar y leer un PDF CPNU, usa act_id y leer_pdf=true; tambi\xE9n puedes pasar act_id, work_item_id y el radicado completo juntos. Consulta lectura_pdf, pasa documento_id cuando haya varios archivos y usa pagina_siguiente para continuar. Una cabecera no acredita lectura ni correspondencia. Distingue el original consultado en CPNU de una copia de Andr\xF3meda. Comprueba el radicado, el despacho y la parte resolutiva y cita p\xE1ginas. Sin evidencia, indica qu\xE9 qued\xF3 pendiente. Distingue actuaci\xF3n de estado, y eval\xFAa tareas y t\xE9rminos aparte.",
     "Correo: `list_email_questions` descubre preguntas pendientes agrupadas por mensaje, con candidatos, conflictos y acciones permitidas; `list_email_links` consulta un expediente. Solo metadatos, nunca cuerpos ni env\xEDos. `list_detected_processes` consulta radicados del buz\xF3n a\xFAn sin expediente.",
     "Agenda diaria: `get_estados_hoy` y `get_actuaciones_hoy`; 'hoy' siempre es el d\xEDa calendario en America/Bogota.",
     "Agenda y pendientes: `list_hearings` (audiencias), `list_tasks` (tareas) y `list_alerts` (alertas sin resolver).",
@@ -4997,7 +5005,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-12"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-13"
   }),
   tools: [
     get_user_context_default,
