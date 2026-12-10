@@ -2664,10 +2664,12 @@ async function cpnuDocuments(act, radicado, sequence, fetchImpl, cpnuRead, reque
     const copy = matchingCopy(item, radicado, nativeAct, id) ?? documents.get(id)?.copia ?? null;
     documents.set(id, { id, nombre: name.slice(0, 180), copia: copy });
   }
-  if (match.con_documentos === false && documents.size === 0) return { nativeAct, documents, noAttachments: true };
   if (documents.size === 0 || requestedId && !documents.has(requestedId)) {
     const result = json(await fetchBounded(fetchImpl, CPNU + "/Proceso/DocumentosActuacion/" + nativeAct, 512 * 1024));
     if (!Array.isArray(result)) throw new Error("INVENTARIO_CPNU_NO_VERIFICABLE");
+    if (result.length === 0 && documents.size === 0 && match.con_documentos !== true) {
+      return { nativeAct, documents, noAttachments: true };
+    }
     let matchedInventory = false;
     for (const item of rows(result)) {
       const id = nativeId(item.idRegDocumento);
@@ -4991,7 +4993,7 @@ var projectRef = "qvuukbqcvlnvmcvcruji";
 var mcp_default = defineMcp({
   name: "andromeda-mcp",
   title: "Andromeda Legal",
-  version: "0.8.9",
+  version: "0.8.10",
   instructions: [
     "Herramientas de Andromeda para abogados litigantes en Colombia. Todo el acceso est\xE1 restringido por RLS al usuario autenticado.",
     "Empieza por `get_user_context` para saber con qui\xE9n hablas y el tama\xF1o de su cartera.",
@@ -5023,7 +5025,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-14"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-15"
   }),
   tools: [
     get_user_context_default,

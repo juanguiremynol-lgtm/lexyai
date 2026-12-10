@@ -78,7 +78,7 @@ describe("CPNU PDF reading via MCP", () => {
       found: true,
       actuaciones: [{
         llaveProceso: radicado, consActuacion: 128894346, idRegActuacion: 12345,
-        _idProceso: 4567, fechaActuacion: "2026-12-09T00:00:00", conDocumentos: true,
+        _idProceso: 4567, fechaActuacion: "2026-12-09T00:00:00", conDocumentos: false,
       }],
     };
     const read = (caseId: number) => readCpnuActPdf({
@@ -100,9 +100,9 @@ describe("CPNU PDF reading via MCP", () => {
   });
 
   it("keeps no attachments distinct from an unavailable inventory", async () => {
-    const zero = setup([{ ...upstream, con_documentos: false }]);
+    const zero = setup([{ ...upstream, con_documentos: false }], []);
     expect(await readCpnuActPdf(zero.args)).toMatchObject({ estado: "sin_documentos" });
-    expect(zero.fetchImpl).toHaveBeenCalledTimes(1);
+    expect(zero.fetchImpl).toHaveBeenCalledTimes(2);
     const missing = setup([upstream], []);
     expect(await readCpnuActPdf(missing.args)).toMatchObject({ estado: "lectura_no_disponible", motivo: "INVENTARIO_CPNU_NO_VERIFICABLE" });
   });

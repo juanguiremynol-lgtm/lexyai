@@ -139,13 +139,14 @@ async function cpnuDocuments(
     const copy = matchingCopy(item, radicado, nativeAct, id) ?? documents.get(id)?.copia ?? null;
     documents.set(id, { id, nombre: name.slice(0, 180), copia: copy });
   }
-  if (match.con_documentos === false && documents.size === 0) return { nativeAct, documents, noAttachments: true };
-
-  // This is an attachment lookup for an already stored act. It never starts a
-  // provider sync, searches for new acts or alters a judicial record.
+  // The stored flag can be false even when the provider serves attachments.
+  // Check the official inventory for this already identified act without a sync.
   if (documents.size === 0 || (requestedId && !documents.has(requestedId))) {
     const result = json(await fetchBounded(fetchImpl, CPNU + "/Proceso/DocumentosActuacion/" + nativeAct, 512 * 1024));
     if (!Array.isArray(result)) throw new Error("INVENTARIO_CPNU_NO_VERIFICABLE");
+    if (result.length === 0 && documents.size === 0 && match.con_documentos !== true) {
+      return { nativeAct, documents, noAttachments: true };
+    }
     let matchedInventory = false;
     for (const item of rows(result)) {
       const id = nativeId(item.idRegDocumento);
