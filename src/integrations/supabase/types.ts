@@ -30095,6 +30095,10 @@ export type Database = {
         Args: { p_authorization_id: string }
         Returns: Json
       }
+      mcp_peticion_presentation_availability: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       mcp_reclassify_work_item: {
         Args: {
           p_expected_updated_at: string
@@ -30131,6 +30135,21 @@ export type Database = {
           p_tribunal_type: string
           p_work_item_id: string
           p_workflow_type: string
+        }
+        Returns: Json
+      }
+      mcp_register_peticion_presentation: {
+        Args: {
+          p_components: string[]
+          p_email_link_id: string
+          p_evidence_id: string
+          p_evidence_sha256: string
+          p_expected_client_id: string
+          p_idempotency_key: string
+          p_presented_on: string
+          p_source: string
+          p_support: string
+          p_work_item_id: string
         }
         Returns: Json
       }
