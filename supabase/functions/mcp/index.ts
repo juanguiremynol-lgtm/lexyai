@@ -2624,17 +2624,34 @@ function matchingCopy(candidate, radicado, nativeAct, id) {
   return isAndromedaCopyUrl(url) && url.startsWith(CPNU_BUCKET + radicado + "/" + nativeAct + "/" + id + "_") ? url : null;
 }
 async function cpnuDocuments(act, radicado, sequence, fetchImpl, cpnuRead, requestedId) {
+  const headers = cpnuRead.apiKey ? { "X-API-Key": cpnuRead.apiKey } : void 0;
   const stored = json(await fetchBounded(
     fetchImpl,
     cpnuRead.baseUrl.replace(/\/+$/, "") + "/work-items/" + encodeURIComponent(act.work_item_id) + "/actuaciones",
     4 * 1024 * 1024,
-    cpnuRead.apiKey ? { "X-API-Key": cpnuRead.apiKey } : void 0
+    headers
   ));
   const list = rows(stored)[0];
   if (list?.ok !== true || !Array.isArray(list.actuaciones)) throw new Error("LECTURA_CPNU_INCOMPLETA");
   const matches = rows(list.actuaciones).filter((item) => (item.radicado_23 ?? item.llave_proceso) === radicado && nativeId(item.cons_actuacion) === sequence && String(item.fecha_actuacion ?? "").slice(0, 10) === act.act_date);
-  if (matches.length !== 1) throw new Error("ACTUACION_CPNU_NO_ATRIBUIDA");
-  const match = matches[0];
+  let match = matches.length === 1 ? matches[0] : null;
+  const nativeCase = nativeId(act.raw_data?._idProceso);
+  if (!match && cpnuRead.snapshotUrl && nativeCase) {
+    const snapshotUrl = new URL(cpnuRead.snapshotUrl);
+    snapshotUrl.searchParams.set("numero_radicacion", radicado);
+    const snapshot = rows(json(await fetchBounded(fetchImpl, snapshotUrl.href, 4 * 1024 * 1024, headers)))[0];
+    if (snapshot?.found !== true || snapshot.restringido === true) throw new Error("SNAPSHOT_CPNU_NO_DISPONIBLE");
+    const nested = rows(snapshot.data)[0];
+    const candidates = rows(nested?.actuaciones ?? snapshot.actuaciones).filter((item) => item.llaveProceso === radicado && nativeId(item._idProceso) === nativeCase && nativeId(item.consActuacion) === sequence && String(item.fechaActuacion ?? "").slice(0, 10) === act.act_date);
+    if (candidates.length === 1) {
+      match = {
+        id_reg_actuacion: candidates[0].idRegActuacion,
+        con_documentos: candidates[0].conDocumentos,
+        documentos: candidates[0].documentos
+      };
+    }
+  }
+  if (!match) throw new Error("ACTUACION_CPNU_NO_ATRIBUIDA");
   const nativeAct = nativeId(match.id_reg_actuacion);
   if (!nativeAct) throw new Error("ID_CPNU_NO_DISPONIBLE");
   const copies = [...rows(match.documentos), ...rows(act.documentos)];
@@ -2820,6 +2837,7 @@ var list_act_attachments_default = defineTool20({
         request: { documento_id, pagina, limite_paginas },
         cpnuRead: {
           baseUrl: runtimeEnv("CPNU_READ_BASE_URL") ?? "https://cpnu-read-api-11974381924.us-central1.run.app",
+          snapshotUrl: (runtimeEnv("CPNU_BASE_URL") ?? "https://cpnu-https-jobs-11974381924.us-central1.run.app").replace(/\/+$/, "") + (runtimeEnv("CPNU_PATH_PREFIX") ?? "").replace(/^\/?/, "/").replace(/\/+$/, "") + "/snapshot",
           apiKey: runtimeEnv("CPNU_X_API_KEY") ?? runtimeEnv("EXTERNAL_X_API_KEY")
         },
         readPdf: async (bytes, pages) => {
@@ -4973,7 +4991,7 @@ var projectRef = "qvuukbqcvlnvmcvcruji";
 var mcp_default = defineMcp({
   name: "andromeda-mcp",
   title: "Andromeda Legal",
-  version: "0.8.8",
+  version: "0.8.9",
   instructions: [
     "Herramientas de Andromeda para abogados litigantes en Colombia. Todo el acceso est\xE1 restringido por RLS al usuario autenticado.",
     "Empieza por `get_user_context` para saber con qui\xE9n hablas y el tama\xF1o de su cartera.",
@@ -5005,7 +5023,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-13"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-14"
   }),
   tools: [
     get_user_context_default,

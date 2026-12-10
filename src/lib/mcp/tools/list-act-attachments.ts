@@ -33,6 +33,8 @@ export default defineTool({
         request: { documento_id, pagina, limite_paginas },
         cpnuRead: {
           baseUrl: runtimeEnv("CPNU_READ_BASE_URL") ?? "https://cpnu-read-api-11974381924.us-central1.run.app",
+          snapshotUrl: (runtimeEnv("CPNU_BASE_URL") ?? "https://cpnu-https-jobs-11974381924.us-central1.run.app").replace(/\/+$/, "")
+            + (runtimeEnv("CPNU_PATH_PREFIX") ?? "").replace(/^\/?/, "/").replace(/\/+$/, "") + "/snapshot",
           apiKey: runtimeEnv("CPNU_X_API_KEY") ?? runtimeEnv("EXTERNAL_X_API_KEY"),
         },
         readPdf: async (bytes, pages) => {

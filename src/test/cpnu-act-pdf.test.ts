@@ -72,6 +72,26 @@ describe("CPNU PDF reading via MCP", () => {
     }
   });
 
+  it("reuses a stored collector snapshot when the case registry lacks the act", async () => {
+    const { args, fetchImpl } = setup([]);
+    const snapshot = {
+      found: true,
+      actuaciones: [{
+        llaveProceso: radicado, consActuacion: 128894346, idRegActuacion: 12345,
+        _idProceso: 4567, fechaActuacion: "2026-12-09T00:00:00", conDocumentos: true,
+      }],
+    };
+    const read = (caseId: number) => readCpnuActPdf({
+      ...args,
+      cpnuRead: { ...args.cpnuRead, snapshotUrl: "https://cpnu-jobs.example/snapshot" },
+      fetchImpl: async (url, init) => url === "https://cpnu-jobs.example/snapshot?numero_radicacion=" + radicado
+        ? Response.json({ ...snapshot, actuaciones: [{ ...snapshot.actuaciones[0], _idProceso: caseId }] })
+        : fetchImpl(url, init),
+    });
+    expect(await read(4568)).toMatchObject({ estado: "lectura_no_disponible", motivo: "ACTUACION_CPNU_NO_ATRIBUIDA" });
+    expect(await read(4567)).toMatchObject({ estado: "leido", documento_id: "67890" });
+  });
+
   it("does not use a document id from the caller to fetch a different document", async () => {
     const { args, fetchImpl } = setup();
     expect(await readCpnuActPdf({ ...args, request: { documento_id: "98989" } }))
