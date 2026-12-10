@@ -379,7 +379,9 @@ var list_work_items_default = defineTool({
   description: "Lists the signed-in user's active legal matters (asuntos) from Andromeda. Supports optional text search and workflow_type filter (CGP, EJECUTIVO, CPACA, LABORAL, PENAL_906, TUTELA, PETICION, GOV_PROCEDURE ('PENAL' se acepta como alias de PENAL_906)).",
   inputSchema: {
     search: z2.string().trim().optional().describe("Free-text match on radicado, t\xEDtulo, partes, o autoridad."),
-    workflow_type: z2.string().trim().optional().describe("Filter by workflow_type: CGP, EJECUTIVO, CPACA, LABORAL, PENAL_906, TUTELA, PETICION, GOV_PROCEDURE ('PENAL' se acepta como alias de PENAL_906). Un proceso ejecutivo es EJECUTIVO, nunca CGP."),
+    workflow_type: z2.string().trim().optional().describe(
+      "Filter by workflow_type: CGP, EJECUTIVO, CPACA, LABORAL, PENAL_906, TUTELA, PETICION, GOV_PROCEDURE ('PENAL' se acepta como alias de PENAL_906). Un proceso ejecutivo es EJECUTIVO, nunca CGP."
+    ),
     limit: z2.number().int().min(1).max(100).optional().describe("Max rows to return (default 25)."),
     lifecycle_state: z2.enum(["ACTIVE", "ARCHIVED", "ALL"]).optional().describe("Estado: ACTIVE por defecto; ALL incluye otros estados no borrados."),
     cursor: z2.string().max(2048).optional().describe("next_cursor de la p\xE1gina anterior, con los mismos filtros.")
@@ -398,18 +400,28 @@ var list_work_items_default = defineTool({
       return errorResult(error2.message);
     }
     const pageSize = limit ?? 25;
-    let q = sb.from("work_items").select("id, radicado, workflow_type, stage, status, lifecycle_state, authority_name, authority_city, demandantes, demandados, title, last_action_date, last_action_description, updated_at").is("deleted_at", null).order("updated_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize + 1);
+    let q = sb.from("work_items").select(
+      "id, radicado, expediente_url, client_id, workflow_type, stage, status, lifecycle_state, authority_name, authority_city, demandantes, demandados, title, last_action_date, last_action_description, updated_at"
+    ).is("deleted_at", null).order("updated_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize + 1);
     if (state !== "ALL") q = q.eq("lifecycle_state", state);
     if (boundary) q = q.or(pageBoundary("updated_at", boundary));
     if (workflow_type) q = q.eq("workflow_type", canonicalWorkflowType(workflow_type));
     if (search) {
       const s = `"%${search.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}%"`;
-      q = q.or(`radicado.ilike.${s},title.ilike.${s},authority_name.ilike.${s},demandantes.ilike.${s},demandados.ilike.${s}`);
+      q = q.or(
+        `radicado.ilike.${s},title.ilike.${s},authority_name.ilike.${s},demandantes.ilike.${s},demandados.ilike.${s}`
+      );
     }
     const { data, error } = await q;
     if (error) return errorResult(error.message);
     const page = finishPage(data ?? [], pageSize, "updated_at", scope);
-    return textResult(`Encontrados ${page.items.length} asuntos en esta p\xE1gina.`, page);
+    const items = page.items.map((item) => ({
+      ...item,
+      campos_sin_dato: ["radicado", "expediente_url", "client_id"].filter(
+        (campo) => !String(item[campo] ?? "").trim()
+      )
+    }));
+    return textResult(`Encontrados ${items.length} asuntos en esta p\xE1gina.`, { ...page, items });
   }
 });
 
