@@ -91,7 +91,7 @@ Deno.serve(async (req) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-      return new Response(JSON.stringify({ status: "OK", function: "scheduled-daily-sync", revision: "daily-durable-retry-20261206" }), {
+      return new Response(JSON.stringify({ status: "OK", function: "scheduled-daily-sync", revision: "daily-stored-20261211" }), {
         status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -204,6 +204,10 @@ Deno.serve(async (req) => {
 
   // Parse optional continuation params from body
   let bodyParams: {
+    _stored_retry_day?: string;
+    _stored_retry_attempt?: number;
+    _stored_retry_delivery?: number;
+    _stored_retry_nonce?: string;
     org_id?: string;
     work_item_id?: string;
     resume_after_id?: string;
@@ -246,6 +250,27 @@ Deno.serve(async (req) => {
     );
   }
   const supabase = createClient(supabaseUrl, supabaseServiceKey);
+
+  // Fail closed on any partial retry envelope. Never fall through to a new
+  // full daily run or to the legacy direct endpoint on malformed delivery.
+  if (Object.keys(bodyParams ?? {}).some(k => k.startsWith("_stored_retry_")) || triggerSource === "STORED_RETRY") {
+    const reply = (code: string, status: number) => new Response(JSON.stringify({
+      ok: status === 200, mode: "STORED_RETRY", code,
+    }), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    try {
+      const verified = await verifyStoredRetry(supabase, bodyParams);
+      if (!verified) return reply("STORED_RETRY_STALE_OR_INELIGIBLE", 409);
+      const { item, unionRequired } = verified;
+      // Use the ordinary atomic claim and fenced finish; HTTP delivery alone
+      // never stamps or completes an item.
+      await runDailySourceAttempt(supabase, item, () =>
+        invokeSingleItem(supabase, item, item.organization_id, undefined, false, { unionRequired }));
+      return reply("STORED_RETRY_CONFIRMED", 200);
+    } catch (e) {
+      return reply(e instanceof DailySourceDeferred ? "STORED_RETRY_DEFERRED" : "STORED_RETRY_UNCONFIRMED",
+        e instanceof DailySourceDeferred ? 409 : 503);
+    }
+  }
 
   if (bodyParams.continuation_queued_day !== undefined || bodyParams.continuation_parent_run_id !== undefined) {
     const day = bogotaDay();
@@ -864,6 +889,9 @@ async function syncOrganization(
     let processedCount = 0;
     // Track per-item attempt count within this chain invocation
     const itemAttemptCounts: Record<string, number> = {};
+    // A burst of transport failures can consume every remaining attempt in
+    // a few seconds. Leave unvisited IDs to the existing fenced continuation.
+    let consecutiveDispatchFailures = 0;
 
     do {
       // Budget check BEFORE fetching next page
@@ -896,10 +924,13 @@ async function syncOrganization(
       for (const item of pageItems) {
         // Per-item budget check — the loop now only ever waits out the ack
         // window (JC1(a)), so that is the headroom it must reserve.
-        if (Date.now() - globalStart > HARD_BUDGET_MS - (ACK_WINDOW_MS + 5_000)) {
-
+        if (consecutiveDispatchFailures >= 3 ||
+            Date.now() - globalStart > HARD_BUDGET_MS - (ACK_WINDOW_MS + 5_000)) {
+          if (consecutiveDispatchFailures >= 3) {
+            console.warn("[daily-sync] transport budget exhausted; continuing from last consumed ID");
+          }
           failureReason = "BUDGET_EXHAUSTED";
-          itemsSkipped += (pageItems.length - pageItems.indexOf(item));
+          itemsSkipped = Math.max(0, expectedTotal - processedCount);
           break;
         }
 
@@ -918,6 +949,16 @@ async function syncOrganization(
         try {
           const allowBuscar = buscarBudget.used < buscarBudget.cap;
           const ack = await syncSingleItemWithAck(supabase, item, orgId, ACK_WINDOW_MS, allowBuscar);
+          const transportFailure = ack.kind === "error" &&
+            (ack.error?.name === "FunctionsFetchError" || ack.error?.message === "Failed to send a request to the Edge Function");
+          consecutiveDispatchFailures = transportFailure ? consecutiveDispatchFailures + 1 : 0;
+          if (transportFailure) {
+            const cause = ack.error?.context;
+            // Bounded codes only. Never log request URLs, headers, bodies or secrets.
+            const reason = [cause?.name, cause?.code, cause?.cause?.code]
+              .filter(v => typeof v === "string" && /^[a-z0-9_]{1,50}$/i.test(v)).join("/") || "unclassified";
+            console.warn("[daily-sync] dispatch transport", { runId, reason, consecutiveDispatchFailures });
+          }
 
           if (ack.kind === "dispatched") {
             // JC1(a) — the read is RUNNING upstream and owns its own outcome.
@@ -1313,14 +1354,64 @@ async function syncSingleItem(
   return runDailySourceAttempt(supabase, item, () => invokeSingleItem(supabase, item, orgId, signal, allowBuscar));
 }
 
+// A database receipt binds this one delivery to a confirmed member of the
+// original manifest. A delayed request cannot spend tomorrow's budget.
+async function verifyStoredRetry(db: any, body: {
+  _stored_retry_day?: string; _stored_retry_attempt?: number; _stored_retry_delivery?: number;
+  _stored_retry_nonce?: string; org_id?: string; work_item_id?: string; trigger_source?: string;
+}) {
+  const { work_item_id: id, org_id: org, _stored_retry_day: day, _stored_retry_attempt: attempt,
+    _stored_retry_delivery: seq, _stored_retry_nonce: nonce } = body;
+  if (body.trigger_source !== "STORED_RETRY" || !id || !org || !day || day !== bogotaDay()
+    || (attempt !== 1 && attempt !== 2) || (seq !== 1 && seq !== 2) || !nonce) return null;
+  const key = ["stored_retry_20261211", day, id, attempt, seq].join(":");
+  const {data: receipt, error} = await db.from("cron_state").select("value,updated_at").eq("key", key).maybeSingle();
+  const age = Date.now() - Date.parse(receipt?.updated_at ?? "");
+  const value = receipt?.value;
+  if (error || !value || value.nonce !== nonce || value.org !== org || !value.chain_id ||
+    !Number.isFinite(age) || age < -5000 || age > 150000) return null;
+  const [members, manifest, enrollment, queue, cycle, state] = await Promise.all([
+    selectEligibleWorkItems(db, org, { allowedIds: [id], limit: 1 }),
+    ensureDailySourceManifest(db, { ledger_id: "", run_id: "", chain_id: value.chain_id, run_date: day,
+      organization_id: org, run_cutoff_time: "", is_continuation: true }, []),
+    db.from("work_item_provider_enrollment").select("provider_key,enabled").eq("work_item_id",id)
+      .eq("organization_id",org).eq("scope","ACTS"),
+    db.from("sync_retry_queue").select("id").eq("work_item_id",id).eq("kind","ACT_SCRAPE_RETRY").limit(1),
+    db.from("daily_update_cycles").select("channels").eq("work_item_id",id).eq("run_date",day).maybeSingle(),
+    db.from("daily_source_attempts").select("status,attempts,next_attempt_at,error_code,result,updated_at")
+      .eq("run_date",day).eq("work_item_id",id).eq("organization_id",org).eq("source",value.source).maybeSingle(),
+  ]);
+  const wi = members[0], a = state.data, acts = cycle.data?.channels?.acts;
+  if (!wi || wi.id !== id || !manifest || manifest.sha256 !== value.manifest_sha256 ||
+    queue.error || queue.data?.length !== 0 || cycle.error || enrollment.error || !enrollment.data ||
+    state.error || !a || a.status !== "PENDING" || a.attempts !== attempt || a.error_code !== "NETWORK_ERROR" ||
+    !(Date.parse(a.next_attempt_at) <= Date.now()) || !(Date.parse(a.updated_at) <= Date.parse(receipt.updated_at)) ||
+    (acts && !["PARTIAL","FAILED"].includes(acts.status)) || day !== bogotaDay()) return null;
+  const flags = [a.result, acts];
+  if (flags.some(o => o && (o.commit_uncertain || o.persistence_uncertain || o.persistence_unknown?.length ||
+    o.persistencia_completa === false || /COMMIT|PERSIST|UNCERTAIN|UNKNOWN/.test(String(o.error_code ?? o.code ?? ""))))) return null;
+  const entries = manifest.entries.filter(e => e.work_item_id === id);
+  const enabled = entries.filter(e => e.required);
+  const expected = wi.workflow_type === "CPACA" ? "samai" : wi.workflow_type === "TUTELA" ? "tutelas" : "cpnu";
+  if (expected !== value.source || !enabled.length ||
+    entries.some(e => e.circuit !== expected || e.workflow_type !== wi.workflow_type ||
+      e.radicado !== wi.radicado.replace(/\D/g, "") || e.enrollment === "missing" ||
+      !enrollment.data.some((r: any) => r.provider_key === e.source && r.enabled === e.required))) return null;
+  // The stored-only pathway reads CPNU for ordinary workflows and tutelas.
+  if (expected === "tutelas" && !enabled.some(e => e.source === "cpnu")) return null;
+  return { item: { ...wi, organization_id: org }, unionRequired: expected === "tutelas" && enabled.length > 1 };
+}
+
 async function invokeSingleItem(
   supabase: any, item: EligibleWorkItem, orgId: string, signal?: AbortSignal, allowBuscar: boolean = true,
+  stored?: { unionRequired: boolean },
 ): Promise<SyncItemResponse | null> {
   // Sync actuaciones
   const { data: syncResult, error: syncError } = await supabase.functions.invoke(
     "sync-by-work-item",
     {
-      body: { work_item_id: item.id, _scheduled: true, allow_buscar: allowBuscar },
+      body: { work_item_id: item.id, _scheduled: true, allow_buscar: allowBuscar,
+        ...(stored ? { _stored_acts_only: true, force_refresh: false } : {}) },
       // Scheduled mode in sync-by-work-item requires verified system auth; the
       // service key is not a JWT here, so present the dedicated cron secret.
       headers: Deno.env.get("CRON_SERVICE_KEY") ? { "x-cron-key": Deno.env.get("CRON_SERVICE_KEY") ?? '' } : undefined,
@@ -1331,6 +1422,16 @@ async function invokeSingleItem(
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   
   if (syncError) throw await classifyDailyInvocationError(syncError);
+  if (stored && (syncResult?.commit_uncertain || syncResult?.persistence_uncertain ||
+    syncResult?.persistencia_completa === false || syncResult?.persistence_unknown?.length)) {
+    return { ...syncResult, ok:false, code:"PERSISTENCE_UNCONFIRMED" };
+  }
+  // A CPNU-only ingestion cannot certify both channels of a tutela.
+  if (stored?.unionRequired && syncResult?.ok && !(syncResult.source_complete === true &&
+    Array.isArray(syncResult.providers_confirmed) &&
+    ["cpnu","samai"].every(p => syncResult.providers_confirmed.includes(p)))) {
+    return { ...syncResult, ok:false, partial:true, source_complete:false, code:"TUTELA_UNION_PENDING" };
+  }
 
   // JC1(b) — CALLEE OWNS THE STAMP. `sync-by-work-item` writes last_synced_at /
   // last_attempted_sync_at inside `sealReadOutcome`, next to the provider

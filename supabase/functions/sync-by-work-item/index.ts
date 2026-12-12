@@ -22,6 +22,7 @@ import { extractActOrigin, resolveActIdentity, toActIdentityCandidate, buildAnex
 import { loadAllActiveActIdentities, compactActIdentityRow, resolvePersistedAct, ActLoadError, enrichPersistedAct } from "../_shared/actBatchState.ts";
 import { compactSamaiBatchAct, observedTodayInBogota, parseSamaiBatchRequest, samaiBatchPrefix, SAMAI_BATCH_SIZE, storedSamaiPages } from "../_shared/samaiStoredBatches.ts";
 import { fetchStoredSamaiPage } from '../_shared/samaiStoredActPages.ts';
+import { assessDeliveryRow, beginDelivery, finishDelivery, type Delivery } from '../_shared/samaiStoredDelivery.ts';
 import { ensureSamaiStoredContinuation, samaiContinuationStop, SamaiContinuationError } from '../_shared/samaiStoredContinuation.ts';
 import { normalizeSamaiActuaciones } from '../_shared/providerAdapters/samaiAdapter.ts';
 import { failureBucket, redundantSuccessTrace, type FailureLedger } from '../_shared/syncFailureEvidence.ts';
@@ -1426,7 +1427,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-      return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: 'samai-stored-batches-20261120-compact' }), {
+      return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: 'samai-stored-delivery-20261211' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
@@ -1441,6 +1442,7 @@ Deno.serve(withSyncTimeline(async (req) => {
   let failureOrganizationId: string | null = null;
   let failurePhase = 'PRE_INGEST';
   let failureBucketWritten = false;
+  let delivery: Delivery | undefined;
 
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
@@ -1754,10 +1756,10 @@ Deno.serve(withSyncTimeline(async (req) => {
     let batchClaim: { key: string; lease: string; value: Record<string, unknown> } | null = null;
     const batchRows: Array<{ id: string; fingerprint: string }> = [];
     if (samaiBatch) {
-      const day = samaiBatch.mode === 'finalize' ? samaiBatch.observed_day
+      const day = samaiBatch.mode === 'finalize' || samaiBatch.mode === 'recover' ? samaiBatch.observed_day
         : new Date(Date.now() - 5 * 3600_000).toISOString().slice(0, 10);
       const { data: cycle, error: cycleError } = await supabase.from('daily_update_cycles')
-        .select('channels').eq('work_item_id', work_item_id).eq('run_date', day).maybeSingle();
+        .select('channels,organization_id,owner_id').eq('work_item_id', work_item_id).eq('run_date', day).maybeSingle();
       const gate = (cycle?.channels as Record<string, { status?: string; token?: string }> | null)?.acts;
       const actsGate = gate?.status;
       const { data: enrollment, error: enrollmentError } = await supabase.from('work_item_provider_enrollment')
@@ -1770,6 +1772,24 @@ Deno.serve(withSyncTimeline(async (req) => {
         return errorResponse('DAILY_ADMISSION_UNAVAILABLE', 'La recuperación requiere una admisión terminal y SAMAI habilitado.', 409, traceId);
       }
       const prefix = samaiBatchPrefix(work_item_id, samaiBatch.run);
+      if (samaiBatch.mode === 'recover') {
+        // Only explicit, authenticated stored-only requests may enter this
+        // path. Never bind the delivery to today's admission or its queue.
+        if (!cycle || !req.headers.get('content-type')?.includes('json')) {
+          return errorResponse('SAMAI_STORED_DELIVERY_NOT_AUTHORIZED','Se requiere la admisión original.',409,traceId);
+        }
+        const start=await beginDelivery(supabase,workItem,samaiBatch,cycle);
+        if (start.cached) return jsonResponse({ok:true,cached:true,delivery_only:true,source_complete:false,
+          source_query_attempted:false,code:start.code,inserted_count:0,verified_count:start.matched});
+        delivery=start.delivery;
+        const rows=normalizeSamaiActuaciones(delivery.rows).map(act=>compactSamaiBatchAct({
+          ...act,fecha:act.fecha_actuacion,anexos:act.anexos_count,anotacion:act.anotacion??undefined,
+          documentos_observados_en:start.delivery.observed,
+        }));
+        if (!rows.length) return jsonResponse(await finishDelivery(supabase,work_item_id,delivery,0,traceId,[],[]),409);
+        batchClaim=delivery;
+        batchFeed={ok:true,actuaciones:rows,provider:'samai',sourceObservedAt:delivery.observed,sourceReadComplete:false};
+      } else {
       // Repair a previously prepared inventory with no executor, and stop an
       // expired implicit continuation before any page read or ingestion.
       // Explicit historical finalization remains available through its own
@@ -1891,6 +1911,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       batchClaim = { key, lease, value };
       batchFeed = { ok: true, actuaciones: rows, provider: 'samai',
         sourceObservedAt: String(value.observed), sourceReadComplete: true };
+      }
     }
     console.info('[sync.phase]', JSON.stringify({ phase: 'daily_admission_start', trace_id: traceId, work_item_id }));
     const dailyAdmission = batchClaim
@@ -1922,7 +1943,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     rememberAdmission(req, dailyAdmission);
 
     // Record the attempt only after authorizing access to this matter.
-    const { error: attemptStampError } = await supabase.from('work_items')
+    const { error: attemptStampError } = delivery ? {error:null} : await supabase.from('work_items')
       .update({ last_attempted_sync_at: new Date().toISOString() }).eq('id', work_item_id);
     console.info('[sync.phase]', JSON.stringify({ phase: 'attempt_stamp_finish', trace_id: traceId,
       work_item_id, persisted: !attemptStampError }));
@@ -3015,7 +3036,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       return jsonResponse(result);
     }
 
-    if (storedActsRequested && fetchResult?.ok) {
+    if (storedActsRequested && fetchResult?.ok && !delivery) {
       const now = Date.now();
       const observed = Date.parse(fetchResult.sourceObservedAt ?? '');
       const day = (ms: number) => new Date(ms - 5 * 3600_000).toISOString().slice(0, 10);
@@ -3438,6 +3459,21 @@ Deno.serve(withSyncTimeline(async (req) => {
         rows: knownActRows,
       });
 
+      const historical=delivery ? assessDeliveryRow(delivery,act,knownActRows,decision,linkage.consecutivo??'00') : null;
+      if (historical && historical.kind!=='insert') {
+        persistLedger.parsed++;
+        if (historical.kind==='existing') {
+          result.skipped_count++;
+          persistLedger.skippedDuplicate++;
+          persistLedger.outcomes.push({bucket:'SKIPPED_DUPLICATE',reason:historical.entry.outcome});
+        } else {
+          persistLedger.rejected++;
+          persistLedger.outcomes.push({bucket:'REJECTED',reason:historical.entry.outcome});
+        }
+        // No enrichment, stage, hearing or notification replay for old rows.
+        continue;
+      }
+
       if (decision.kind === 'match') {
         try {
           const persisted = await enrichPersistedAct(supabase, work_item_id, decision.row.id, {
@@ -3595,7 +3631,8 @@ Deno.serve(withSyncTimeline(async (req) => {
           source_platform: sourcePlatformMap[actSource] || actSource,
           sources: consolidatedSources && consolidatedSources.length > 1 ? consolidatedSources : [actSource],
           hash_fingerprint: fingerprint,
-          scrape_date: new Date().toISOString().split('T')[0],
+          scrape_date: delivery ? new Date(Date.parse(delivery.observed)-18000000).toISOString().slice(0,10)
+            : new Date().toISOString().split('T')[0],
           // ITER60 — act-level despacho first: a second-instance act is
           // produced by the superior, not by the work item's origin despacho.
           despacho: act.nombre_despacho || linkage.despacho || fetchResult.caseMetadata?.despacho || null,
@@ -3619,6 +3656,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       });
 
       if (insertError) {
+        if (delivery) throw new ActLoadError('SAMAI historical upsert was not acknowledged', true, insertError.code);
         console.error(`[sync-by-work-item] RPC upsert error:`, insertError);
         result.errors.push(`Failed to upsert actuacion: ${insertError.message}`);
         persistLedger.parsed++;
@@ -3718,7 +3756,8 @@ Deno.serve(withSyncTimeline(async (req) => {
             const boundedReadBack = batchClaim && (act as any).raw_data?.raw_inventory_ref
               ? { ...act,anexos:act.anexos,indice:act.indice,fecha:actDate,anotacion:act.anotacion??null,
                   documentos:normalizeActDocumentos((act as any).documentos) } : undefined;
-            const persisted = await resolvePersistedAct(supabase, work_item_id, structuralTwinFp ?? fingerprint,boundedReadBack);
+            const persisted = await resolvePersistedAct(supabase, work_item_id, structuralTwinFp ?? fingerprint,
+              delivery ? undefined : boundedReadBack);
             if (persisted) {
               persistedAct = persisted;
               knownActRows.push(toActIdentityCandidate(compactActIdentityRow(persisted), semanticKey));
@@ -3757,6 +3796,17 @@ Deno.serve(withSyncTimeline(async (req) => {
         
         // A structural skip/rejection is not proof that this request persisted.
         if (!persistedAct) continue;
+        if (historical) {
+          if (!persistedAct.hash_fingerprint || persistedAct.source!=='samai' || structuralTwinFp ||
+              persistedAct.raw_data?.source_act_id!==historical.entry.source_act_id) {
+            historical.entry.outcome='PERSISTED_IDENTITY_CONFLICT';
+            continue;
+          }
+          historical.entry.id=persistedAct.id;
+          historical.entry.fingerprint=persistedAct.hash_fingerprint;
+          historical.entry.outcome=counts.inserted_count>0?'INSERTED':'EXISTING_IDENTITY';
+          if (!counts.inserted_count) continue;
+        }
         if (batchClaim && persistedAct.hash_fingerprint) {
           batchRows.push({ id: persistedAct.id, fingerprint: persistedAct.hash_fingerprint });
         }
@@ -3877,6 +3927,10 @@ Deno.serve(withSyncTimeline(async (req) => {
 
     result.latest_event_date = latestDate;
 
+    if (delivery) {
+      const receipt=await finishDelivery(supabase,work_item_id,delivery,result.inserted_count,traceId,result.errors,hearingReviews);
+      return jsonResponse(receipt, receipt.ok ? 200 : 409);
+    }
     if (batchClaim) {
       const ids = batchRows.map(row => row.id);
       const complete = persistenceIsComplete(persistLedger) && ids.length === fetchResult.actuaciones.length &&
@@ -5028,7 +5082,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           }).eq('id', failureResult.sync_run_id);
           if (error) console.warn('[sync-by-work-item] Failed to record interrupted persistence', error.code);
         }
-        const { error } = await db.from('work_items').update({
+        const { error } = delivery ? {error:null} : await db.from('work_items').update({
           scrape_status: 'PARTIAL_SUCCESS', last_error_code: errorCode, last_error_at: new Date().toISOString(),
         }).eq('id', failureResult.work_item_id);
         if (error) console.warn('[sync-by-work-item] Failed to record work item persistence status', error.code);

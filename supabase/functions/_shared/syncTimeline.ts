@@ -133,6 +133,7 @@ export function withSyncTimeline(
           workItemId = typeof body.work_item_id === "string" ? body.work_item_id : null;
           isHealthCheck = body.health_check === true;
           isHistoricalReplay = Object.prototype.hasOwnProperty.call(body, "_historical_pp_replay")
+        || (opts.function_name === "sync-publicaciones-by-work-item" && Object.prototype.hasOwnProperty.call(body, "_pp_reconcile_day"))
             || (opts.function_name === "sync-by-work-item" && Object.prototype.hasOwnProperty.call(body, "_samai_stored_batch"));
         }
       }

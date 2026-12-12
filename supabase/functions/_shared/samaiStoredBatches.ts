@@ -4,6 +4,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type SamaiBatchRequest =
   | { run: string; mode: 'prepare'; expected: number }
   | { run: string; mode: 'apply'; page: number }
+  | { run: string; mode: 'recover'; observed_day: string; page: number }
   | { run: string; mode: 'finalize'; observed_day: string };
 
 export function parseSamaiBatchRequest(value: unknown): SamaiBatchRequest | null {
@@ -16,9 +17,13 @@ export function parseSamaiBatchRequest(value: unknown): SamaiBatchRequest | null
   if (mode === 'apply' && typeof page === 'number' && Number.isInteger(page) && page >= 0 && page < 50) {
     return { run, mode, page };
   }
-  if (mode === 'finalize' && typeof observed_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(observed_day)
+  if ((mode === 'finalize' || mode === 'recover') && typeof observed_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(observed_day)
       && Number.isFinite(Date.parse(observed_day + 'T00:00:00Z'))
       && new Date(observed_day + 'T00:00:00Z').toISOString().slice(0, 10) === observed_day) {
+    if (mode === 'recover') {
+      return typeof page === 'number' && Number.isInteger(page) && page >= 0 && page < 50
+        ? { run, mode, observed_day, page } : null;
+    }
     return { run, mode, observed_day };
   }
   return null;

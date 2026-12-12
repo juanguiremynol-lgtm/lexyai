@@ -92,6 +92,7 @@ type SyncRequest = {
   _samai_stored_only?: boolean;
   _monitor_channel?: unknown;
   _pp_stored_receipt_id?: unknown;
+  _pp_reconcile_day?: unknown;
 };
 
 type InsertedPublication = {
@@ -1659,7 +1660,7 @@ function extractPublicacionesFromResponse(
 
 // ============= MAIN HANDLER =============
 
-const PP_SYNC_REVISION = 'archive-case-documents-20261130';
+const PP_SYNC_REVISION = 'pp-reconcile-20261211';
 
 Deno.serve(withSyncTimeline(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -1743,7 +1744,15 @@ Deno.serve(withSyncTimeline(async (req) => {
       return errorResponse('INVALID_HISTORICAL_WINDOW', 'El identificador del recibo no es válido.', 400);
     }
     const historicalRequested = Object.prototype.hasOwnProperty.call(payload, '_historical_pp_replay');
-    let storedOnly = samaiStoredOnly || ppReceiptId !== null;
+    const reconcilePP = Object.prototype.hasOwnProperty.call(payload, '_pp_reconcile_day');
+    if (reconcilePP && (!isServiceRole || _scheduled !== true)) {
+      return errorResponse('PP_RECONCILE_FORBIDDEN', 'La conciliación requiere una llamada interna.', 403);
+    }
+    if (reconcilePP && (payload._pp_reconcile_day !== new Date(Date.now()-18000000).toISOString().slice(0,10)
+      || samaiMonitorRequested || ppReceiptRequested || historicalRequested || samaiStoredOnly || (payload as any)._force)) {
+      return errorResponse('PP_RECONCILE_INVALID', 'Fecha de conciliación o modo incompatible.', 400);
+    }
+    let storedOnly = reconcilePP || samaiStoredOnly || ppReceiptId !== null;
     if ((storedOnly && historicalRequested) || (samaiStoredOnly && ppReceiptId) || (samaiMonitorChannel && (historicalRequested || ppReceiptRequested))) {
       return errorResponse('INCOMPATIBLE_MODES', 'Los modos de lectura no se pueden combinar.', 400);
     }
@@ -1962,6 +1971,16 @@ Deno.serve(withSyncTimeline(async (req) => {
     // PP is invoked whenever it appears in the estados cascade (PRIMARY for
     // CGP/LABORAL/PENAL_906, PRIMARY for TUTELA, absent for CPACA).
     const shouldFetchPP = !samaiStoredOnly && routing.estados.includes("PP");
+    if (reconcilePP) {
+      if (!shouldFetchPP || workItem.lifecycle_state !== 'ACTIVE' || !workItem.monitoring_enabled ||
+          !workItem.scraping_enabled || workItem.deleted_at) {
+        return errorResponse('PP_RECONCILE_INELIGIBLE','El expediente no está habilitado para Publicaciones.',409);
+      }
+      const {data: enrolled,error: lookup} = await supabase.from('work_item_provider_enrollment')
+        .select('enabled').eq('work_item_id',work_item_id).eq('organization_id',workItem.organization_id)
+        .eq('provider_key','publicaciones').eq('scope','PUBS').maybeSingle();
+      if (lookup || enrolled?.enabled !== true) return errorResponse('PP_RECONCILE_DISABLED','Fuente no habilitada.',409);
+    }
     if ((historical || ppReceiptId) && !shouldFetchPP) {
       return errorResponse('HISTORICAL_PP_NOT_IN_ROUTE', 'Publicaciones Procesales no está habilitado para este tipo de asunto.', 409);
     }
@@ -2082,7 +2101,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       return jsonResponse(dailyDuplicateBody(work_item_id, t, { admitted: false, reason: 'DAILY_ADMISSION_UNAVAILABLE' }), 200);
     }
     if (storedOnly && activeRunId) {
-      return errorResponse(ppReceiptId ? 'PP_STORED_READ_INCOMPLETE' : 'SAMAI_STORED_ONLY_ACTIVE_RUN',
+      return errorResponse((ppReceiptId || reconcilePP) ? 'PP_STORED_READ_INCOMPLETE' : 'SAMAI_STORED_ONLY_ACTIVE_RUN',
         'Una corrida activa no puede sustituirse por una lectura almacenada.', 409);
     }
     if (activeRunId) {
@@ -2108,8 +2127,9 @@ Deno.serve(withSyncTimeline(async (req) => {
         const {data: cycle, error: cycleError} = await supabase.from('daily_update_cycles')
           .select('channels').eq('work_item_id',work_item_id).eq('run_date',day).maybeSingle();
         const prior = (cycle?.channels as Record<string, any> | null)?.pubs;
-        if (cycleError || !prior || !['DONE','PARTIAL','FAILED','PENDING_UPSTREAM'].includes(String(prior.status))) {
-          return errorResponse(ppReceiptId ? 'PP_STORED_READ_INCOMPLETE' : 'SAMAI_STORED_ONLY_NO_TERMINAL_ADMISSION',
+        if (cycleError || !prior || (reconcilePP && payload._pp_reconcile_day !== day) ||
+            !['DONE','PARTIAL','FAILED','PENDING_UPSTREAM'].includes(String(prior.status))) {
+          return errorResponse((ppReceiptId || reconcilePP) ? 'PP_STORED_READ_INCOMPLETE' : 'SAMAI_STORED_ONLY_NO_TERMINAL_ADMISSION',
             'No hay una admisión diaria terminada para reconciliar.', 409);
         }
         dailyAdmission = {admitted:false,reason:'DAILY_UPDATE_ALREADY_STARTED',run_date:day,
@@ -2204,6 +2224,9 @@ Deno.serve(withSyncTimeline(async (req) => {
     );
 
     let fetchResult: FetchResultV3;
+    if (reconcilePP && !certifiedStoredResult) {
+      return errorResponse('PP_STORED_READ_INCOMPLETE','Falta evidencia de la lectura guardada.',409);
+    }
     if (certifiedStoredResult) {
       fetchResult = certifiedStoredResult;
     } else if (!shouldFetchPP) {
@@ -2334,7 +2357,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     // ── Persist gate ledger + trace ONLY when we actually fired the trigger ──
     if (rescrapeDecision.triggered) {
       await recordRescrapeTrigger(supabase, work_item_id, normalizedRadicado, rescrapeDecision);
-    } else if (fetchResult.runStatusRead) {
+    } else if (fetchResult.runStatusRead && !reconcilePP) {
       // Follow-up ledger: admission/run id are preserved verbatim; only poll
       // counters move. A completed or definitively failed run closes follow-up.
       const rr = fetchResult.runStatusRead;
@@ -2359,7 +2382,7 @@ Deno.serve(withSyncTimeline(async (req) => {
         console.warn('[sync-pub] follow-up ledger update failed', e instanceof Error ? e.message : 'unknown');
       }
     }
-    if (!historical && !ppReceiptId && !samaiStoredOnly) try {
+    if (!historical && !ppReceiptId && !samaiStoredOnly && !reconcilePP) try {
       await supabase.from('provider_sync_traces' as any).insert({
         work_item_id,
         organization_id: workItem.organization_id,
@@ -2416,7 +2439,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     const isTutelaUnion = workItem.workflow_type === 'TUTELA';
     let nativeSamaiStoredReadBaseUrl: string | null = null;
     let tutelaSamaiEnabled = false;
-    if (isTutelaUnion && !historical && !ppReceiptId) {
+    if (isTutelaUnion && !historical && !ppReceiptId && !reconcilePP) {
       const { data: enrollment, error: enrollmentError } = await supabase.from('work_item_provider_enrollment')
         .select('enabled').eq('work_item_id', work_item_id).eq('provider_key', 'samai_estados').eq('scope', 'PUBS').maybeSingle();
       const decision = samaiEnrollmentDecision(enrollmentError, enrollment);
@@ -2634,6 +2657,13 @@ Deno.serve(withSyncTimeline(async (req) => {
 
     // Handle empty result (valid response but no publications)
     if (fetchResult.publicaciones.length === 0) {
+      if (reconcilePP && !fetchResult.noDocumentEstados?.length) {
+        const confirmed = !fetchResult.readIncomplete && result.source_complete===true &&
+          result.pp_window?.outcome==='SUCCESS_EMPTY';
+        return jsonResponse({...result,ok:confirmed,reconciliation:true,source_only:'publicaciones',
+          source_query_attempted:false,source_complete:false,aggregate_scope_complete:false,
+          inventory_accounted:confirmed,pp_window_confirmed:confirmed},200);
+      }
       if (historical) return jsonResponse({ok:true,historical_replay:true,work_item_id,
         historical_window:historical,historical_rows:historicalRead,inserted_count:0,skipped_count:0,
         source_complete:false,source_query_attempted:false},200);
@@ -2810,6 +2840,13 @@ Deno.serve(withSyncTimeline(async (req) => {
         }
       }
 
+      if (reconcilePP) {
+        // No re-check, empty-gap increment, freshness stamp or other provider.
+        return jsonResponse({...result, source_only:'publicaciones', source_query_attempted:false,
+          aggregate_scope_complete:false, reconciliation:true, source_complete:false,
+          pp_window_confirmed:result.source_complete===true && !fetchResult.readIncomplete,
+          ok:result.errors.length===0 && !fetchResult.readIncomplete && noDocUndatable.length===0},200);
+      }
       // Primary provider returned empty — check if any fallback providers return data
       // If not, this is a COVERAGE_GAP: the platform is working correctly but the
       // external provider does not index this court/radicado.
@@ -3410,6 +3447,16 @@ Deno.serve(withSyncTimeline(async (req) => {
         source_complete:false, source_query_attempted:false }, 200);
     }
 
+    if (reconcilePP) {
+      // Positive evidence is independent of plan completion. Do not acknowledge
+      // the current day or another channel merely because an upsert succeeded.
+      const accounted = result.errors.length===0 && pubLedger.rejected===0 && pubLedger.errored===0
+        && result.inserted_count + result.skipped_count === fetchResult.publicaciones.length;
+      return jsonResponse({...result,source_only:'publicaciones',source_query_attempted:false,
+        aggregate_scope_complete:false,reconciliation:true,source_complete:false,
+        pp_window_confirmed:result.source_complete===true && !fetchResult.readIncomplete,
+        inventory_accounted:accounted,ok:accounted && !fetchResult.readIncomplete},200);
+    }
     // An incomplete batch or failed verification must not advance the baseline.
     if (!ppReceiptId && result.source_only !== 'samai_estados' && result.inserted_count > 0 && result.errors.length === 0 && !fetchResult.readIncomplete && newestInsertedFingerprint) {
       const { error: baselineError } = await supabase.from('work_items').update({
