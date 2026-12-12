@@ -34,6 +34,7 @@ import { bogotaDay, dailyWindowDue, dailyCompletion } from "../_shared/dailyComp
 import { classifyDailyInvocationError, dailyRoundCanRetry, DailySourceDeferred, runDailySourceAttempt } from "../_shared/dailySourceAttempt.ts";
 import { monitoredOrganizations, summarizeDryRun } from "./inventory.ts";
 import { bindDailySourceManifestIdentity, ensureDailySourceManifest } from "../_shared/dailySourceManifest.ts";
+import { retryCause, moreChanges, probeDeltaRetry, confirmedDeltaRetry, type DeltaRetry } from "../_shared/deltaRetry.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -91,7 +92,7 @@ Deno.serve(async (req) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-      return new Response(JSON.stringify({ status: "OK", function: "scheduled-daily-sync", revision: "daily-stored-20261211" }), {
+      return new Response(JSON.stringify({ status: "OK", function: "scheduled-daily-sync", revision: "daily-retry-delta-20261212" }), {
         status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -260,11 +261,18 @@ Deno.serve(async (req) => {
     try {
       const verified = await verifyStoredRetry(supabase, bodyParams);
       if (!verified) return reply("STORED_RETRY_STALE_OR_INELIGIBLE", 409);
-      const { item, unionRequired } = verified;
+      const { item, unionRequired, deltaResult } = verified;
+      let delta:DeltaRetry|undefined;
+      if (deltaResult) {
+        const probe=await probeDeltaRetry(supabase,item,deltaResult.provider_used,bogotaDay(),deltaResult);
+        if (!probe || probe.day!==bodyParams._stored_retry_day || probe.day!==bogotaDay())
+          return reply("STORED_DELTA_NOT_READY",429);
+        delta=probe;
+      }
       // Use the ordinary atomic claim and fenced finish; HTTP delivery alone
       // never stamps or completes an item.
       await runDailySourceAttempt(supabase, item, () =>
-        invokeSingleItem(supabase, item, item.organization_id, undefined, false, { unionRequired }));
+        invokeSingleItem(supabase, item, item.organization_id, undefined, false, { unionRequired,delta }));
       return reply("STORED_RETRY_CONFIRMED", 200);
     } catch (e) {
       return reply(e instanceof DailySourceDeferred ? "STORED_RETRY_DEFERRED" : "STORED_RETRY_UNCONFIRMED",
@@ -1382,14 +1390,17 @@ async function verifyStoredRetry(db: any, body: {
       .eq("run_date",day).eq("work_item_id",id).eq("organization_id",org).eq("source",value.source).maybeSingle(),
   ]);
   const wi = members[0], a = state.data, acts = cycle.data?.channels?.acts;
+  const incremental = retryCause(a,id,value.source);
   if (!wi || wi.id !== id || !manifest || manifest.sha256 !== value.manifest_sha256 ||
     queue.error || queue.data?.length !== 0 || cycle.error || enrollment.error || !enrollment.data ||
-    state.error || !a || a.status !== "PENDING" || a.attempts !== attempt || a.error_code !== "NETWORK_ERROR" ||
+    state.error || !a || a.status !== "PENDING" || a.attempts !== attempt || (!incremental&&a.error_code !== "NETWORK_ERROR") ||
     !(Date.parse(a.next_attempt_at) <= Date.now()) || !(Date.parse(a.updated_at) <= Date.parse(receipt.updated_at)) ||
-    (acts && !["PARTIAL","FAILED"].includes(acts.status)) || day !== bogotaDay()) return null;
+    (acts && !["PARTIAL","FAILED"].includes(acts.status) && !(incremental&&acts.status==="PENDING_UPSTREAM")) ||
+    day !== bogotaDay()) return null;
   const flags = [a.result, acts];
   if (flags.some(o => o && (o.commit_uncertain || o.persistence_uncertain || o.persistence_unknown?.length ||
-    o.persistencia_completa === false || /COMMIT|PERSIST|UNCERTAIN|UNKNOWN/.test(String(o.error_code ?? o.code ?? ""))))) return null;
+    (o.persistencia_completa === false && !(incremental && o===a.result && moreChanges(o,value.source))) ||
+    /COMMIT|PERSIST|UNCERTAIN|UNKNOWN/.test([o.error_code,o.code].join(" "))))) return null;
   const entries = manifest.entries.filter(e => e.work_item_id === id);
   const enabled = entries.filter(e => e.required);
   const expected = wi.workflow_type === "CPACA" ? "samai" : wi.workflow_type === "TUTELA" ? "tutelas" : "cpnu";
@@ -1399,19 +1410,21 @@ async function verifyStoredRetry(db: any, body: {
       !enrollment.data.some((r: any) => r.provider_key === e.source && r.enabled === e.required))) return null;
   // The stored-only pathway reads CPNU for ordinary workflows and tutelas.
   if (expected === "tutelas" && !enabled.some(e => e.source === "cpnu")) return null;
-  return { item: { ...wi, organization_id: org }, unionRequired: expected === "tutelas" && enabled.length > 1 };
+  return { item: { ...wi, organization_id: org }, unionRequired: expected === "tutelas" && enabled.length > 1,
+    deltaResult:incremental?a.result:null };
 }
 
 async function invokeSingleItem(
   supabase: any, item: EligibleWorkItem, orgId: string, signal?: AbortSignal, allowBuscar: boolean = true,
-  stored?: { unionRequired: boolean },
+  stored?: { unionRequired: boolean; delta?:DeltaRetry },
 ): Promise<SyncItemResponse | null> {
   // Sync actuaciones
   const { data: syncResult, error: syncError } = await supabase.functions.invoke(
     "sync-by-work-item",
     {
       body: { work_item_id: item.id, _scheduled: true, allow_buscar: allowBuscar,
-        ...(stored ? { _stored_acts_only: true, force_refresh: false } : {}) },
+        ...(stored ? { _stored_acts_only: true, force_refresh: false } : {}),
+        ...(stored?.delta ? { _stored_delta_only:stored.delta } : {}) },
       // Scheduled mode in sync-by-work-item requires verified system auth; the
       // service key is not a JWT here, so present the dedicated cron secret.
       headers: Deno.env.get("CRON_SERVICE_KEY") ? { "x-cron-key": Deno.env.get("CRON_SERVICE_KEY") ?? '' } : undefined,
@@ -1422,8 +1435,15 @@ async function invokeSingleItem(
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   
   if (syncError) throw await classifyDailyInvocationError(syncError);
+  if (stored?.delta && syncResult?.ok && !confirmedDeltaRetry(stored.delta,item.id,syncResult)) {
+    return {...syncResult,ok:false,partial:true,source_complete:false,code:"DELTA_RECEIPT_UNCONFIRMED"};
+  }
+  const pageAck = stored?.delta && syncResult?.ok===false && syncResult?.delta_page_persisted===true &&
+    syncResult.delta_revision===stored.delta.next && syncResult.work_item_id===item.id &&
+    syncResult.provider_used===stored.delta.source && syncResult.source_query_attempted===false &&
+    ["DELTA_MORE_CHANGES","DELTA_BASELINE_UNVERIFIED"].includes(syncResult.code);
   if (stored && (syncResult?.commit_uncertain || syncResult?.persistence_uncertain ||
-    syncResult?.persistencia_completa === false || syncResult?.persistence_unknown?.length)) {
+    (syncResult?.persistencia_completa === false && !pageAck) || syncResult?.persistence_unknown?.length)) {
     return { ...syncResult, ok:false, code:"PERSISTENCE_UNCONFIRMED" };
   }
   // A CPNU-only ingestion cannot certify both channels of a tutela.

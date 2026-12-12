@@ -26,6 +26,7 @@ import { assessDeliveryRow, beginDelivery, finishDelivery, type Delivery } from 
 import { ensureSamaiStoredContinuation, samaiContinuationStop, SamaiContinuationError } from '../_shared/samaiStoredContinuation.ts';
 import { normalizeSamaiActuaciones } from '../_shared/providerAdapters/samaiAdapter.ts';
 import { actChanges, acknowledgeChanges, readCandidates, sameNative, type ActChanges } from '../_shared/actDeltaDelivery.ts';
+import { validRetry, retryMatches, type DeltaRetry } from '../_shared/deltaRetry.ts';
 import { failureBucket, redundantSuccessTrace, type FailureLedger } from '../_shared/syncFailureEvidence.ts';
 
 // ITER70 rev.3 — historical contamination repair is DISABLED in normal sync.
@@ -207,6 +208,7 @@ interface SyncRequest {
   allow_buscar?: boolean;
   _scheduled?: boolean; // When true, skip auth + org membership check (cron/fallback callers)
   _stored_acts_only?: boolean;
+  _stored_delta_only?: DeltaRetry;
   _samai_stored_batch?: unknown;
   /** Release-gate payload for deterministic testing (platform admin only) */
   release_gate?: {
@@ -1428,7 +1430,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: 'acts-delta-scope-20261211' }), {
+    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: 'acts-retry-delta-20261212' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
@@ -1721,6 +1723,11 @@ Deno.serve(withSyncTimeline(async (req) => {
     let delta:ActChanges|null=null;
     let unionConfirmed=false;
     const deltaDay=new Date(Date.now()-18000000).toISOString().slice(0,10);
+    const strictDelta=payload._stored_delta_only;
+    if (Object.hasOwn(payload,'_stored_delta_only') &&
+      (!strictDelta || !storedActsRequested || batchRequested || !validRetry(strictDelta,deltaDay,workItem.workflow_type))) {
+      return errorResponse('DELTA_RETRY_CONTEXT','La recuperación incremental no corresponde al ciclo activo.',409,traceId);
+    }
     const loadDelta=async (source:'cpnu'|'samai')=>{
       if (!workItem.scraping_enabled || !workItem.monitoring_enabled || workItem.lifecycle_state!=='ACTIVE' ||
         workItem.deleted_at || !workItem.radicado || !/^[0-9]{23}$/.test(workItem.radicado))return null;
@@ -1728,7 +1735,9 @@ Deno.serve(withSyncTimeline(async (req) => {
         .eq('work_item_id',work_item_id).eq('organization_id',workItem.organization_id)
         .eq('provider_key',source).eq('scope','ACTS').maybeSingle();
       if(error||!entry?.enabled)return null;
-      return await actChanges(supabase,{...workItem,radicado:workItem.radicado},source,deltaDay);
+      const feed=await actChanges(supabase,{...workItem,radicado:workItem.radicado},source,deltaDay);
+      if (strictDelta&&!retryMatches(strictDelta,feed)) throw Error('DELTA_RETRY_CURSOR_MOVED');
+      return feed;
     };
     const deltaFailure=(source:string,e:unknown)=>jsonResponse({ok:false,partial:true,work_item_id,
       trace_id:traceId,source_complete:false,provider_used:source,source_query_attempted:false,
@@ -1743,6 +1752,7 @@ Deno.serve(withSyncTimeline(async (req) => {
         .eq('key',`samai_replay_active:${work_item_id}:${day}`).maybeSingle();
       if (activeError) return errorResponse('SAMAI_RECOVERY_STATE_UNAVAILABLE','No se pudo verificar la recuperación durable.',503,traceId);
       if (active?.value) {
+        if (strictDelta) return deltaFailure('samai',new Error('DELTA_REPLAY_ACTIVE'));
         const run=String(active.value.run);
         if(active.value.finalization?.result) {
           // Replay still passes enrollment/eligibility and SQL identity guards.
@@ -1769,6 +1779,7 @@ Deno.serve(withSyncTimeline(async (req) => {
         }catch(e){return deltaFailure('samai',e);}
         // Zero is an internal discovery sentinel: the producer's certified
         // inventory supplies the total, never an old audit's row count.
+        if(!delta&&strictDelta)return deltaFailure('samai',new Error('DELTA_RETRY_CURSOR_UNAVAILABLE'));
         if(!delta)samaiBatch={run:admission.token??crypto.randomUUID(),mode:'prepare',expected:0};
       }
       storedActsRequested=true;force_refresh=false;allow_buscar=false;implicitSamaiBatch=true;
@@ -1992,6 +2003,7 @@ Deno.serve(withSyncTimeline(async (req) => {
        ['CGP','LABORAL','EJECUTIVO','PENAL_906'].includes(workItem.workflow_type)){
       try{delta=await loadDelta('cpnu');}catch(e){return deltaFailure('cpnu',e);}
     }
+    if(strictDelta&&!delta) return deltaFailure(strictDelta.source,new Error('DELTA_RETRY_CURSOR_UNAVAILABLE'));
     // The normal tutela admission covers two independent feeds. A continuation
     // authorized for CPNU alone is never allowed to touch SAMAI. Never seal
     // both channels with evidence from one. Preserve the other cursor on error.
@@ -4012,7 +4024,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       if(delta.pending || (workItem.workflow_type==='TUTELA'&&!unionConfirmed) || delta.page.next!==delta.page.head) return jsonResponse({...result,ok:false,partial:true,
         source_complete:false,persistencia_completa:false,result_code:'PENDING_UPSTREAM',
         code:workItem.workflow_type==='TUTELA'?'TUTELA_UNION_PENDING':delta.pending?'DELTA_BASELINE_UNVERIFIED':'DELTA_MORE_CHANGES',
-        source_query_attempted:false,delta_revision:delta.page.next,
+        source_query_attempted:false,delta_revision:delta.page.next,delta_page_persisted:true,
         source_run_id:delta.run,changed_rows:batchRows.length},200);
       await sealReadOutcome(supabase,work_item_id,fetchResult,result.provider_attempts,false,true);
       return jsonResponse({...result,ok:true,source_complete:true,persistencia_completa:true,

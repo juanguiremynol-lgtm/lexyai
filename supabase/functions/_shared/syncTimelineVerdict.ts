@@ -22,7 +22,19 @@ export function responseCause(parsed: Record<string, unknown> | null | undefined
   const firstError = errors.length
     ? (typeof errors[0] === "object" && errors[0] !== null ? str((errors[0] as Record<string, unknown>).code) : null)
     : null;
-  return str(parsed.error_code) ?? notSuccess(parsed.code) ?? notSuccess(parsed.result_code) ??
+  // A delivered delta carries both a transport annotation and the normal
+  // outcome. Never allow its annotation to hide failed or partial evidence.
+  const deltaOK = parsed.ok === true && parsed.source_complete === true && parsed.persistencia_completa === true &&
+    parsed.source_query_attempted === false && parsed.partial !== true && parsed.pending_upstream !== true &&
+    parsed.commit_uncertain !== true && parsed.persistence_uncertain !== true && !errors.length &&
+    !parsed.error && !parsed.stale && !parsed.snapshot_stale && parsed.consulta_completa !== false &&
+    (parsed.persistence_unknown == null || (Array.isArray(parsed.persistence_unknown) && parsed.persistence_unknown.length === 0)) &&
+    typeof parsed.delta_revision === "string" && /^(0|[1-9][0-9]{0,63})$/.test(parsed.delta_revision) &&
+    ((parsed.code === "DELTA_UNCHANGED" && parsed.result_code === "SUCCESS_EMPTY") ||
+     (parsed.code === "DELTA_CONFIRMED" && parsed.result_code === "SUCCESS_WITH_DATA") ||
+     (parsed.code === "PP_DELTA_CONFIRMED" && parsed.provider_used === "publicaciones" &&
+       (parsed.result_code === "SUCCESS_EMPTY" || parsed.result_code === "SUCCESS_WITH_DATA")));
+  return str(parsed.error_code) ?? (deltaOK ? null : notSuccess(parsed.code)) ?? notSuccess(parsed.result_code) ??
     str(parsed.reason) ?? str(parsed.failure_reason) ?? firstError;
 }
 

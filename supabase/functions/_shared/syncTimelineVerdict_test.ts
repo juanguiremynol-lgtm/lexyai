@@ -301,3 +301,19 @@ Deno.test("actual wrapper: only the trusted finalized SAMAI response suppresses 
     }
   } finally {globalThis.fetch=real;}
 });
+
+Deno.test("Only verified stored receipts may use a delta success code", () => {
+  for (const [code,result_code,provider_used] of [
+    ["DELTA_UNCHANGED","SUCCESS_EMPTY","cpnu"],
+    ["DELTA_CONFIRMED","SUCCESS_WITH_DATA","samai"],
+    ["PP_DELTA_CONFIRMED","SUCCESS_WITH_DATA","publicaciones"],
+  ]) {
+    const ok = {code,result_code,provider_used,delta_revision:"1",ok:true,source_complete:true,
+      persistencia_completa:true,source_query_attempted:false,errors:[]};
+    assertEquals(responseCause(ok),null);
+    for (const fault of [{ok:false},{source_complete:false},{partial:true},{persistencia_completa:false},
+      {stale:true},{consulta_completa:false},{persistence_unknown:["x"]},{source_query_attempted:true},
+      {commit_uncertain:true},{errors:["x"]},{delta_revision:""},{result_code:"FAILED"}])
+      assertEquals(responseCause({...ok,...fault}),code);
+  }
+});

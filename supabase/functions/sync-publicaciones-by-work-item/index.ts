@@ -1662,7 +1662,7 @@ function extractPublicacionesFromResponse(
 
 // ============= MAIN HANDLER =============
 
-const PP_SYNC_REVISION = 'pp-delta-scope-20261211';
+const PP_SYNC_REVISION = 'pp-delta-strict-20261212';
 
 Deno.serve(withSyncTimeline(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -2073,6 +2073,19 @@ Deno.serve(withSyncTimeline(async (req) => {
     // A stored, still-open durable run is followed with GET /runs only — no
     // new POST while its bounded follow-up window (72h from first app
     // observation) and poll budget last.
+    // Opt-in for scheduled monitoring only, per tenant. Fail closed if
+    // the policy cannot be read. Explicit historical and receipt recovery
+    // routes keep their own authorization and source restrictions.
+    let strictDelta = false;
+    if (isServiceRole && _scheduled === true && !manualBypass && !historical && !ppReceiptId && !reconcilePP) {
+      const {data: policy, error: policyError} = await supabase.from('cron_state').select('value')
+        .eq('key', 'stored_monitor_only_v1:'+workItem.organization_id).maybeSingle();
+      if (policyError || (policy && (policy.value?.organization_id !== workItem.organization_id ||
+          policy.value?.strict !== true))) {
+        return errorResponse('DELTA_POLICY_UNAVAILABLE','No se pudo verificar el modo incremental.',503);
+      }
+      strictDelta = !!policy;
+    }
     const admittedMs = Date.parse(gateStatus.backendAdmittedAt ?? '');
     // Any stored run not yet proven terminal is only ever READ (GET /runs):
     // expiry of the app's follow-up budget, a cooldown lapse or a new day
@@ -2106,6 +2119,11 @@ Deno.serve(withSyncTimeline(async (req) => {
     if (!historical && gateStatus.readFailed && shouldFetchPP) {
       const t = req.headers.get('X-Trace-Id') || crypto.randomUUID();
       return jsonResponse(dailyDuplicateBody(work_item_id, t, { admitted: false, reason: 'DAILY_ADMISSION_UNAVAILABLE' }), 200);
+    }
+    if (strictDelta && activeRunId) {
+      return jsonResponse({ok:false,work_item_id,provider_used:'publicaciones',source_complete:false,
+        persistencia_completa:false,source_query_attempted:false,partial:true,result_code:'PENDING_UPSTREAM',
+        code:'PP_ACTIVE_RUN_PENDING',error_code:'PP_ACTIVE_RUN_PENDING'},200);
     }
     if (storedOnly && activeRunId) {
       return errorResponse((ppReceiptId || reconcilePP) ? 'PP_STORED_READ_INCOMPLETE' : 'SAMAI_STORED_ONLY_ACTIVE_RUN',
@@ -2156,7 +2174,8 @@ Deno.serve(withSyncTimeline(async (req) => {
       }
       if (isServiceRole && _scheduled===true && !ppReceiptId && !reconcilePP && !manualBypass &&
         workItem.lifecycle_state==='ACTIVE' && workItem.monitoring_enabled && workItem.scraping_enabled &&
-        (dailyAdmission.admitted || storedOnly || ['PARTIAL','PENDING_UPSTREAM','FAILED'].includes(String(dailyAdmission.existing?.status)))) {
+        (dailyAdmission.admitted || storedOnly || (strictDelta && dailyAdmission.existing?.status==='DONE') ||
+          ['PARTIAL','PENDING_UPSTREAM','FAILED'].includes(String(dailyAdmission.existing?.status)))) {
         const channel=shouldFetchPP?'publicaciones':'samai_estados';
         if(dailyAdmission.admitted)rememberAdmission(req,dailyAdmission);
         try {
@@ -2166,14 +2185,25 @@ Deno.serve(withSyncTimeline(async (req) => {
           if(error)throw Error('DELTA_SCOPE_UNAVAILABLE');
           if(link?.enabled===true){
             const fast=await monitorDelta(supabase,{id:work_item_id,organization_id:workItem.organization_id,radicado:normalizedRadicado},
-              new Date(Date.now()-18000000).toISOString().slice(0,10),channel);
-            if(fast)return jsonResponse(fast,200);
+              new Date(Date.now()-18000000).toISOString().slice(0,10),channel,strictDelta);
+            if(fast)return jsonResponse(workItem.workflow_type==='TUTELA'
+              ? {...fast,source_only:channel,aggregate_scope_complete:false} : fast,200);
           }
         }catch(e){
           const code=e instanceof Error&&/^DELTA_[A-Z0-9_]{1,60}$/.test(e.message)?e.message:'DELTA_UNAVAILABLE';
           return jsonResponse({ok:false,partial:true,code,error_code:code,source_complete:false,provider_used:channel,
             source_query_attempted:false,inserted_count:0,skipped_count:0,work_item_id},200);
         }
+      }
+      if (strictDelta) {
+        if (!dailyAdmission.admitted && !storedOnly &&
+            !['DONE','PARTIAL','PENDING_UPSTREAM','FAILED'].includes(String(dailyAdmission.existing?.status))) {
+          return jsonResponse(dailyDuplicateBody(work_item_id,dailyTraceId,dailyAdmission),200);
+        }
+        if (dailyAdmission.admitted) rememberAdmission(req,dailyAdmission);
+        return jsonResponse({ok:false,work_item_id,source_complete:false,persistencia_completa:false,
+          provider_used:shouldFetchPP?'publicaciones':'samai_estados',source_query_attempted:false,
+          partial:true,result_code:'PENDING_UPSTREAM',code:'DELTA_SCOPE_UNVERIFIED',error_code:'DELTA_SCOPE_UNVERIFIED'},200);
       }
       if (!dailyAdmission.admitted) {
         if (!samaiStoredOnly && workItem.workflow_type === 'CPACA' && dailyAdmission.existing?.status === 'DONE') {

@@ -280,6 +280,53 @@ def test_samai():
         assert sql('BEGIN;'+guard+';'+SAM+'ROLLBACK;')=='0|0|[]',guard
     print('PASS 8 SAMAI replay and identity exclusions')
 
+def test_late_delta():
+    seed(3)
+    sql("""
+    UPDATE daily_source_attempts SET attempts=1,
+      error_code=CASE source WHEN 'cpnu' THEN 'DELTA_CONFIRMATION_PENDING' ELSE 'SOURCE_INCOMPLETE' END,
+      result=jsonb_build_object('ok',false,'provider_used',source,'work_item_id',work_item_id,
+        'source_complete',false,'partial',true,'source_query_attempted',false,'inserted_count',0,'skipped_count',0,
+        'code',CASE source WHEN 'cpnu' THEN 'DELTA_CONFIRMATION_PENDING' ELSE 'DELTA_SOURCE_INCOMPLETE' END);
+    INSERT INTO daily_update_cycles SELECT work_item_id,run_date,owner_id,a.organization_id,
+       '{"acts":{"status":"PARTIAL","error_code":"DELTA_SOURCE_INCOMPLETE"}}'
+       FROM daily_source_attempts a JOIN work_items w ON w.id=a.work_item_id;
+    """)
+    assert sql(RUN)=='0|0|[]'
+    sql("""
+    INSERT INTO cron_state SELECT 'delta_verified_v1:'||w.id||':'||source,
+      jsonb_build_object('organization_id',w.organization_id,'radicado',w.radicado,'source',source,'revision','0',
+      'signature','verified','verified',source='cpnu','mode','pending_history'),now()
+      FROM daily_source_attempts a JOIN work_items w ON w.id=a.work_item_id;
+    """)
+    assert set(sql(READ).splitlines())=={'cpnu|1','samai|1'}
+    for clause in ["result=result||'{\"commit_uncertain\":true}'", "result=result||'{\"persistence_uncertain\":true}'",
+                   "result=result||'{\"persistencia_completa\":false}'", "result=result||'{\"persistence_unknown\":[\"a\"]}'",
+                   "result=result||'{\"source_query_attempted\":true}'", "result=result||'{\"code\":\"OTHER\"}'"]:
+        assert sql("BEGIN; UPDATE daily_source_attempts SET "+clause+"; "+RUN+" ROLLBACK;")=='0|0|[]'
+    assert sql(RUN).startswith('2|2|')
+    assert sql(RUN)=='0|0|[]'
+    assert sql("SELECT count(*) FROM daily_source_attempts WHERE attempts=1 AND status='PENDING'")=='3'
+    print("PASS late CPNU + SAMAI only with matching delta context and no uncertainty")
+    seed(1)
+    sql("""
+    UPDATE daily_source_attempts SET attempts=1,error_code='PENDING_UPSTREAM',
+      result=jsonb_build_object('ok',false,'provider_used',source,'work_item_id',work_item_id,'result_code','PENDING_UPSTREAM',
+        'source_complete',false,'partial',true,'source_query_attempted',false,'delta_revision','30','changed_rows',30,
+        'persistencia_completa',false,'code','DELTA_MORE_CHANGES','source_run_id',null,'source_observed_at','instant');
+    INSERT INTO daily_update_cycles SELECT work_item_id,run_date,owner_id,a.organization_id,
+       '{"acts":{"status":"PENDING_UPSTREAM"}}'
+       FROM daily_source_attempts a JOIN work_items w ON w.id=a.work_item_id;
+    INSERT INTO cron_state SELECT 'delta_verified_v1:'||w.id||':'||source,
+      jsonb_build_object('organization_id',w.organization_id,'radicado',w.radicado,'source',source,'revision','30',
+      'signature','verified','verified',true,'observed','instant','run',null),now()
+      FROM daily_source_attempts a JOIN work_items w ON w.id=a.work_item_id;
+    """)
+    for bad in ['{"revision":"29"}','{"run":"alien"}','{"verified":false}','{"observed":"other"}']:
+        assert sql("BEGIN; UPDATE cron_state SET value=value||'"+bad+"'; "+RUN+" ROLLBACK;")=='0|0|[]'
+    assert sql(RUN).startswith('1|1|')
+    print("PASS only an acknowledged page matching the local cursor can continue")
+
 def test():
     sql(SETUP)
     assert sql('\n'.join(INSTALL))==''
@@ -344,6 +391,7 @@ def test():
     """)
     assert sql(RUN)=='0|0|[]'
     print('PASS 20 active-eligibility, budget, lifecycle, concurrency and persistence exclusions')
+    test_late_delta()
     test_pubs()
     test_samai()
     seed(1)

@@ -89,7 +89,7 @@ export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string
 
 /** Use only after the normal authenticated daily admission. The enrolled
  * case's historical check is independent from its current source run. */
-export async function monitorDelta(db:any,w:Matter,day:string,source:'publicaciones'|'samai_estados'){
+export async function monitorDelta(db:any,w:Matter,day:string,source:'publicaciones'|'samai_estados', strict=false){
   const key='delta_scope_v1:'+w.id+':'+source;
   const {data,error}=await db.from('cron_state').select('value').eq('key',key).maybeSingle();
   if(error)throw Error('DELTA_SCOPE_UNAVAILABLE');
@@ -103,7 +103,15 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
   if(source==='samai_estados'){
     const page=await readDelta(Deno.env.get('ANDROMEDA_BASE_URL')||endpoint,Deno.env.get('ANDROMEDA_API_KEY')||'',
       w.radicado,source,baseline.revision);
-    if(page.changes.length)return null; // Native adapter also binds URL-only orders.
+    if(page.changes.length){
+      if(!strict)return null; // Native adapter also binds URL-only orders.
+      // The SAMAI changes feed names changes but does not carry verified
+      // order URLs. Never acknowledge an undelivered revision.
+      const code='SAMAI_ESTADOS_DELTA_NEEDS_ADAPTER';
+      return {...common,ok:false,partial:true,source_complete:false,persistencia_completa:false,
+        result_code:'PENDING_UPSTREAM',code,error_code:code,changed_rows:page.changes.length,
+        delta_revision:baseline.revision,source_observed_at:page.proof?.observed};
+    }
     const verified=baseline.verified===true && page.proof?.complete===true && current(page.proof.observed);
     const proof=page.proof;
     const {data:last,error:err}=await db.from('work_item_publicaciones').select('id,updated_at')
@@ -118,7 +126,16 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
   }
   const result=await deliverPPDelta(db,w,day);
   const proof=result.origin;
-  if(!proof?.run || !current(proof.observed))return null;
+  if(!proof?.run || !current(proof.observed)){
+    if(!strict)return null;
+    // Changed articles may have been saved. Keep their receipts without
+    // treating their existence as proof of a current-day observation.
+    const code='PP_DAILY_WINDOW_UNVERIFIED';
+    return {...common,ok:false,partial:true,source_complete:false,persistencia_completa:result.ok,
+      inserted_count:result.inserted_count,changed_rows:result.changed_rows,verified_count:result.verified_count,
+      withheld_count:result.withheld_count,delta_revision:result.acknowledged_revision,
+      source_observed_at:proof?.observed,pp_window_confirmed:false,result_code:'PENDING_UPSTREAM',code,error_code:code};
+  }
   const recent=result.ok&&!result.more&&proof.recent===true;
   const plan=recent&&proof.complete===true;
   const complete=plan&&baseline.verified===true;

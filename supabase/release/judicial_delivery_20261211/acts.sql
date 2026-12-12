@@ -1,5 +1,5 @@
 -- Supply the owning organization UUID in __ORG__ before executing. DML only.
-SELECT cron.schedule('vigilancia-entrega-actuaciones-v1','4-59/5 12-15 * * *',$work$-- For the bounded post-dispatch recovery window, after deploying daily-stored-20261211.
+SELECT cron.schedule('vigilancia-entrega-actuaciones-v1','4-59/5 12-15 * * *',$work$-- For the bounded post-dispatch recovery window, after deploying daily-retry-delta-20261212.
 -- The authoritative daily lease, success and attempt counter stay with the Edge function.
 WITH
 clock AS MATERIALIZED (
@@ -8,12 +8,13 @@ clock AS MATERIALIZED (
 due AS MATERIALIZED (
   SELECT c.* FROM clock c WHERE EXISTS (
     SELECT 1 FROM public.daily_source_attempts a
-    WHERE a.run_date=c.day AND a.status='PENDING' AND a.error_code='NETWORK_ERROR'
+    WHERE a.run_date=c.day AND a.status='PENDING' AND a.error_code IN
+      ('NETWORK_ERROR','SOURCE_INCOMPLETE','DELTA_SOURCE_INCOMPLETE','DELTA_CONFIRMATION_PENDING','PENDING_UPSTREAM')
       AND a.attempts IN (1,2) AND a.next_attempt_at<=c.ts AND a.updated_at<=c.ts-interval '3 minutes'
   )
 ),
 eligible AS MATERIALIZED (
-  SELECT a.run_date, a.organization_id, a.work_item_id, a.source, a.attempts, a.updated_at,
+  SELECT a.run_date, a.organization_id, a.work_item_id, a.source, a.attempts, a.updated_at, a.error_code,
     c.ts, l.chain_id, l.metadata#>>'{source_manifest,sha256}' AS manifest_sha256,
     concat_ws(':','stored_retry_20261211',a.run_date::text,a.work_item_id::text,a.attempts::text) AS prefix
   FROM due c JOIN public.daily_source_attempts a ON a.run_date=c.day
@@ -21,7 +22,28 @@ eligible AS MATERIALIZED (
   JOIN public.auto_sync_daily_ledger l ON l.run_date=a.run_date AND l.organization_id=a.organization_id
     AND l.is_continuation IS FALSE
   LEFT JOIN public.daily_update_cycles u ON u.work_item_id=a.work_item_id AND u.run_date=a.run_date
-  WHERE a.organization_id='__ORG__'::uuid AND a.status='PENDING' AND a.attempts IN (1,2) AND a.error_code='NETWORK_ERROR'
+  LEFT JOIN public.cron_state d ON d.key=concat_ws(':','delta_verified_v1',a.work_item_id::text,a.source)
+  WHERE a.organization_id='__ORG__'::uuid AND a.status='PENDING' AND a.attempts IN (1,2)
+    AND (a.error_code='NETWORK_ERROR' OR (
+      a.source IN ('cpnu','samai')
+      AND d.value @> jsonb_build_object('organization_id',w.organization_id,'radicado',w.radicado,'source',a.source)
+      AND (d.value @> '{"verified":true}'::jsonb OR d.value @> '{"verified":false,"mode":"pending_history"}'::jsonb)
+      AND jsonb_typeof(d.value->'revision')='string' AND d.value->>'revision' ~ '^(0|[1-9][0-9]{0,18})$'
+      AND jsonb_typeof(d.value->'signature')='string' AND d.value->>'signature'<>''
+      AND a.result @> jsonb_build_object('work_item_id',a.work_item_id,'provider_used',a.source,'ok',false,
+        'partial',true,'source_complete',false,'source_query_attempted',false)
+      AND coalesce(a.result->>'error_code',a.result->>'error','')=''
+      AND coalesce(a.result->'errors','[]'::jsonb)='[]'::jsonb
+      AND ((a.result @> '{"inserted_count":0,"skipped_count":0}'::jsonb AND (
+        (a.error_code IN ('SOURCE_INCOMPLETE','DELTA_SOURCE_INCOMPLETE') AND a.result->>'code'='DELTA_SOURCE_INCOMPLETE')
+        OR (a.error_code='DELTA_CONFIRMATION_PENDING' AND a.result->>'code'=a.error_code)))
+        OR (a.error_code='PENDING_UPSTREAM' AND a.result->>'code'='DELTA_MORE_CHANGES'
+          AND a.result->>'result_code'='PENDING_UPSTREAM' AND d.value @> '{"verified":true}'::jsonb
+          AND d.value->'revision'=a.result->'delta_revision' AND d.value->>'revision'<>'0'
+          AND d.value->'run'=a.result->'source_run_id' AND d.value->>'observed'=a.result->>'source_observed_at'
+          AND a.result->>'changed_rows' ~ '^[1-9][0-9]*$'
+          AND (NOT (a.result ? 'delta_page_persisted') OR a.result->'delta_page_persisted'='true'::jsonb)))
+    ))
     AND a.next_attempt_at<=c.ts AND a.updated_at<=c.ts-interval '3 minutes'
     AND a.lease_expires_at IS NULL
     AND w.deleted_at IS NULL AND w.lifecycle_state='ACTIVE' AND w.monitoring_enabled AND w.scraping_enabled
@@ -45,12 +67,15 @@ eligible AS MATERIALIZED (
           'required',true,'enrollment','enabled'))
     )
     AND (u.work_item_id IS NULL OR (u.organization_id=w.organization_id AND u.owner_id=w.owner_id))
-    AND (u.channels->'acts' IS NULL OR u.channels#>>'{acts,status}' IN ('PARTIAL','FAILED'))
+    AND (u.channels->'acts' IS NULL OR u.channels#>>'{acts,status}' IN ('PARTIAL','FAILED')
+      OR (a.error_code<>'NETWORK_ERROR' AND u.channels#>>'{acts,status}'='PENDING_UPSTREAM'))
     AND NOT EXISTS (
-      SELECT 1 FROM (VALUES(a.result),(u.channels->'acts')) o(v)
+      SELECT 1 FROM (VALUES(a.result,true),(u.channels->'acts',false)) o(v,attempt_result)
       WHERE coalesce(v->>'commit_uncertain','false')<>'false'
         OR coalesce(v->>'persistence_uncertain','false')<>'false'
-        OR coalesce(v->>'persistencia_completa','true')<>'true'
+        OR (coalesce(v->>'persistencia_completa','true')<>'true' AND NOT
+            (attempt_result AND a.error_code='PENDING_UPSTREAM' AND v->>'code'='DELTA_MORE_CHANGES'
+              AND v->'persistencia_completa'='false'::jsonb))
         OR coalesce(v->'persistence_unknown','[]'::jsonb)<>'[]'::jsonb
         OR concat_ws(' ',v->>'error_code',v->>'code') ~* 'COMMIT|PERSIST|UNCERTAIN|UNKNOWN'
     )
@@ -86,7 +111,7 @@ locked AS MATERIALIZED (
   SELECT c.* FROM candidates c
   JOIN public.daily_source_attempts a ON (a.run_date,a.work_item_id,a.source,a.attempts,a.updated_at)=
     (c.run_date,c.work_item_id,c.source,c.attempts,c.updated_at)
-  WHERE a.status='PENDING' AND a.error_code='NETWORK_ERROR'
+  WHERE a.status='PENDING' AND a.error_code=c.error_code
     AND EXISTS (SELECT 1 FROM credentials WHERE base ~ '^https://[A-Za-z0-9.-]+/?$' AND length(secret)>0)
   ORDER BY c.delivery,c.updated_at,c.work_item_id
   LIMIT 2 FOR UPDATE OF a SKIP LOCKED

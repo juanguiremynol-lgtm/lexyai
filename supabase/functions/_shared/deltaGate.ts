@@ -38,7 +38,7 @@ export async function deltaStatus(
   w: Matter,
   source: string,
   day: string,
-  details = false,
+  details: boolean | "probe" = false,
 ) {
     if (!w?.id || !w.organization_id || !/^[0-9]{23}$/.test(w.radicado) ||
       (source !== "cpnu" && source !== "samai") || day !== calendar.format(Date.now())) return null;
@@ -57,12 +57,13 @@ export async function deltaStatus(
 
     if(!key) throw Error("DELTA_KEY_UNAVAILABLE");
     const page = await readDelta(Deno.env.get("ANDROMEDA_BASE_URL") || defaultBase, key,
-      w.radicado, source, v.revision,30,details?'details':undefined);
+      w.radicado, source, v.revision,30,details===true?'details':undefined);
     const proof = page.proof;
     if (!proof?.complete || !proof.observed) throw Error('DELTA_SOURCE_INCOMPLETE');
     const observedAt = Date.parse(proof.observed);
     const confirmedToday = observedAt <= Date.now() && calendar.format(observedAt) === day;
-    if(!confirmedToday || (page.next!==page.head && (!details || !page.changes.length)) || page.changes.some(c=>c.op!=='UPSERT'))
+    if(page.changes.some(c=>c.op!=='UPSERT')) throw Error('DELTA_CHANGE_REVIEW_PENDING');
+    if(!confirmedToday || (page.next!==page.head && (!details || !page.changes.length)))
       throw Error('DELTA_CONFIRMATION_PENDING');
     // Read the application signature after the network round trip so a local
     // edit during that request invalidates reuse instead of passing unnoticed.
