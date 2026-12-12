@@ -19,20 +19,11 @@
  */
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { documentStatusPage } from "./status.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const BUCKET = "estado-attachments";
-
-function page(title: string, message: string, status: number) {
-  return new Response(
-    `<!doctype html><html lang="es"><body style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#0f172a;color:#e2e8f0;padding:48px;">
-      <h1 style="font-size:20px;">${title}</h1><p style="color:#94a3b8;">${message}</p>
-      <p style="color:#94a3b8;">Puede abrir el documento desde Andromeda: <a style="color:#38bdf8" href="https://andromeda.legal">andromeda.legal</a></p>
-    </body></html>`,
-    { status, headers: { "Content-Type": "text/html; charset=utf-8" } },
-  );
-}
 
 function resolveGcpAuth(rawUrl: string): string | null {
   let host = "";
@@ -50,7 +41,7 @@ Deno.serve(async (req) => {
   const url = new URL(req.url);
   const token = url.searchParams.get("t");
   if (!token || !/^[a-f0-9]{16,96}$/.test(token)) {
-    return page("Enlace inválido", "El enlace no es válido.", 400);
+    return documentStatusPage("invalid", 400, url.hostname);
   }
 
   const admin = createClient(SUPABASE_URL, SERVICE_KEY);
@@ -61,9 +52,9 @@ Deno.serve(async (req) => {
     .eq("token", token)
     .maybeSingle();
 
-  if (!row) return page("Enlace inválido", "Este enlace no existe o fue revocado.", 404);
+  if (!row) return documentStatusPage("unknown", 404, url.hostname);
   if (new Date(row.expires_at) < new Date()) {
-    return page("Enlace expirado", "Este enlace de descarga expiró. El documento sigue disponible en Andromeda.", 410);
+    return documentStatusPage("expired", 410, url.hostname);
   }
 
   // Re-validate against the canonical monitored view on every click.
@@ -73,7 +64,7 @@ Deno.serve(async (req) => {
     .eq("id", row.work_item_id)
     .maybeSingle();
   if (!stillMonitored) {
-    return page("No disponible", "Este documento ya no está disponible.", 404);
+    return documentStatusPage("unavailable", 404, url.hostname);
   }
 
   try {
@@ -83,11 +74,11 @@ Deno.serve(async (req) => {
 
   // ── ACTUACIÓN documents: provider-authoritative URL captured at send time. ──
   if (row.kind === "ACTUACION") {
-    if (!row.doc_url) return page("Sin documento", "Esta actuación no tiene documento adjunto.", 404);
+    if (!row.doc_url) return documentStatusPage("actMissing", 404, url.hostname);
     const apiKey = resolveGcpAuth(row.doc_url);
     if (!apiKey) return Response.redirect(row.doc_url, 302);
     const upstream = await fetch(row.doc_url, { headers: { "X-API-Key": apiKey, Accept: "application/pdf, */*" } });
-    if (!upstream.ok) return page("No disponible", "El proveedor no entregó el documento en este momento.", 502);
+    if (!upstream.ok) return documentStatusPage("upstream", 502, url.hostname);
     return new Response(await upstream.arrayBuffer(), {
       headers: {
         "Content-Type": upstream.headers.get("content-type") ?? "application/pdf",
@@ -102,7 +93,7 @@ Deno.serve(async (req) => {
     .select("id, pdf_url, pdf_storage_path, raw_data")
     .eq("id", row.publicacion_id!)
     .maybeSingle();
-  if (!pub) return page("Sin documento", "La publicación ya no está disponible.", 404);
+  if (!pub) return documentStatusPage("publicationMissing", 404, url.hostname);
 
   let storagePath: string | null =
     typeof pub.pdf_storage_path === "string" && pub.pdf_storage_path.trim() ? pub.pdf_storage_path : null;
@@ -124,11 +115,7 @@ Deno.serve(async (req) => {
   }
 
   if (!storagePath && retentionExpired) {
-    return page(
-      "El proveedor ya no conserva la copia",
-      "La publicación y su fecha siguen registradas; el proveedor retiró el archivo de su sitio por vencimiento de retención. La providencia puede solicitarse directamente al despacho.",
-      410,
-    );
+    return documentStatusPage("retentionExpired", 410, url.hostname);
   }
 
   if (storagePath) {
@@ -140,12 +127,12 @@ Deno.serve(async (req) => {
   const raw = (pub.raw_data ?? {}) as Record<string, unknown>;
   const remote = [pub.pdf_url, raw.pdf_url, raw.pdf_individual_url]
     .find((v) => typeof v === "string" && /^https?:\/\//i.test(v)) as string | undefined;
-  if (!remote) return page("Sin documento adjunto", "Esta publicación no tiene documento adjunto.", 404);
+  if (!remote) return documentStatusPage("attachmentMissing", 404, url.hostname);
 
   const apiKey = resolveGcpAuth(remote);
   if (!apiKey) return Response.redirect(remote, 302);
   const upstream = await fetch(remote, { headers: { "X-API-Key": apiKey, Accept: "application/pdf, */*" } });
-  if (!upstream.ok) return page("No disponible", "El proveedor no entregó el documento en este momento.", 502);
+  if (!upstream.ok) return documentStatusPage("upstream", 502, url.hostname);
   return new Response(await upstream.arrayBuffer(), {
     headers: { "Content-Type": "application/pdf", "Content-Disposition": 'inline; filename="estado.pdf"' },
   });

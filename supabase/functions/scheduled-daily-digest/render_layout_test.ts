@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { buildDigestHtml } from "./html.ts";
+import type { ActuacionRow, DigestPayload, WorkItemInfo } from "./types.ts";
+
+const at = "2026-12-12T16:56:17Z";
+const item: WorkItemInfo = {
+  id: "w1",
+  title: "A & B <Sociedad>",
+  radicado: "00000000000020260000100",
+  authority_name: null,
+  workflow_type: null,
+  clase_proceso: null,
+  last_successful_sync_at: null,
+};
+const act: ActuacionRow = {
+  id: "a1",
+  work_item_id: "w1",
+  act_date: "2026-12-11",
+  detected_at: at,
+  source: "cpnu",
+  description: "Se incorpora memorial",
+  act_type: null,
+  despacho: null,
+  annotation: null,
+  documents: [],
+  document_availability: "NO_CONSULTADO",
+};
+const base: DigestPayload = {
+  windowFrom: "2026-12-11T13:00:00Z",
+  windowTo: at,
+  monitoredCount: 5,
+  actuaciones: [act],
+  estados: [],
+  hearings: [],
+  hearingsBeyond: [],
+  deadlines: [],
+  nonJudicialDeadlines: [],
+  unverifiedTerms: [],
+  importedHistory: [],
+  reconciliations: [],
+  connectionIssues: [],
+  autoPaused: [],
+  coverageIncomplete: true,
+  sourceQuality: [],
+  coverageExceptions: [],
+  coverageWindowFrom: "2026-12-11T16:56:17Z",
+  coverageWindowTo: at,
+  neverRead: [],
+  workItems: new Map([[item.id, item]]),
+  appBaseUrl: "https://example.org",
+  linkExpiryDays: 30,
+};
+const link = "https://example.org/digest-document?t=sample&kind=1";
+
+Deno.test("Text-only clients keep the name, dates, warning and case when images are blocked", () => {
+  const html = buildDigestHtml(base).replace(/<img [^>]+>/g, "");
+  for (
+    const text of [
+      "Andromeda",
+      "1 novedad registrada",
+      "11 dic 2026, 08:00",
+      "12 dic 2026, 11:56",
+      "Cobertura por verificar",
+      "Control de fuentes",
+      "A &amp; B &lt;Sociedad&gt;",
+      item.radicado!,
+      "Documento pendiente de consulta",
+    ]
+  ) assert.ok(html.includes(text), text);
+  assert.ok(!html.includes("Abrir PDF"));
+  assert.doesNotMatch(html, /<script|<iframe|data:image|<form|<svg/i);
+});
+
+Deno.test("Distinct documents retain escaped links, types and adjacent labels", () => {
+  const html = buildDigestHtml({
+    ...base,
+    actuaciones: [{
+      ...act,
+      document_availability: "DISPONIBLE",
+      documents: [{ label: "Auto & aviso.PDF", url: link }, {
+        label: "Anexo",
+        url: "https://example.org/b",
+      }],
+    }],
+  });
+  assert.ok(html.includes("1. Auto &amp; aviso.PDF"));
+  assert.ok(html.includes("2. Anexo"));
+  assert.equal(
+    html.match(
+      /href="https:\/\/example.org\/digest-document\?t=sample&amp;kind=1"/g,
+    )?.length,
+    1,
+  );
+  assert.ok(html.includes("Abrir PDF"));
+  assert.ok(html.includes("30 días"));
+  assert.ok(html.indexOf("Se incorpora memorial") < html.indexOf("1. Auto"));
+});
+
+Deno.test("A missing link retains the evidence label, without a clickable file or promised expiry", () => {
+  const html = buildDigestHtml({
+    ...base,
+    actuaciones: [{
+      ...act,
+      documents: [{ label: "<Auto>.pdf", url: "javascript:alert(1)" }],
+      document_availability: "DISPONIBLE",
+    }],
+  });
+  assert.ok(html.includes("&lt;Auto&gt;.pdf · Enlace no disponible"));
+  assert.doesNotMatch(html, /javascript:|Abrir PDF|vigencia de/);
+});
+
+Deno.test("A linked publication never replaces the entry or changes its date", () => {
+  const html = buildDigestHtml({
+    ...base,
+    actuaciones: [{
+      ...act,
+      documents: [{
+        url: link,
+        label: "Descargar PDF (publicado en el estado)",
+      }],
+      crossRef: {
+        counterpart_id: "e1",
+        documents_borrowed: true,
+        confidence: "ALTA",
+        act_date: act.act_date,
+        fecha_fijacion: "2026-12-12",
+        match_basis: "fixture",
+      },
+    }],
+    estados: [{
+      id: "e1",
+      work_item_id: "w1",
+      source: "publicaciones",
+      title: "Estado de prueba",
+      fecha_fijacion: "2026-12-12",
+      fecha_actuacion: act.act_date,
+      detected_at: at,
+      observacion: null,
+      documents: [{ label: "Descargar PDF", url: link }],
+      document_availability: "DISPONIBLE",
+    }],
+  });
+  assert.equal(html.match(/<h3 /g)?.length, 1);
+  assert.ok(html.includes("2 novedades registradas"));
+  assert.ok(html.includes("Documento de la publicación en estado"));
+  assert.ok(html.includes("Fijación 12 de dic"));
+  assert.ok(html.includes("CPNU · 11 de dic"));
+  assert.equal(html.match(/>Abrir PDF /g)?.length, 2);
+});
+
+Deno.test("Source table keeps the denominator, incomplete reads and unanswered requests distinct", () => {
+  const source: DigestPayload["sourceQuality"][number] = {
+    label: "CPNU",
+    source: "cpnu",
+    expected_count: 63,
+    attempted_count: 63,
+    answered_count: 25,
+    usable_confirmed_count: 24,
+    success_count: 3,
+    success_empty_count: 21,
+    not_found_count: 0,
+    restricted_count: 1,
+    pending_upstream_count: 38,
+    error_count: 0,
+    authoritative: false,
+    state: "SOURCE_DEGRADED_PARTIAL",
+  };
+  const html = buildDigestHtml({ ...base, sourceQuality: [source] });
+  for (
+    const text of [
+      'scope="col"',
+      "24/63 lecturas confirmadas",
+      "38 sin respuesta",
+      "39 sin lectura confirmada",
+      "1 con acceso restringido",
+    ]
+  ) assert.ok(html.includes(text));
+  const failed = buildDigestHtml({
+    ...base,
+    sourceQuality: [{ ...source, check_failed: true }],
+  });
+  assert.ok(failed.includes("Verificación no disponible"));
+  assert.doesNotMatch(failed, /24\/63 lecturas confirmadas/);
+});
+
+Deno.test("Large digest remains table-based and keeps all 26 entries", () => {
+  const html = buildDigestHtml({
+    ...base,
+    actuaciones: Array.from(
+      { length: 26 },
+      (_, i) => ({ ...act, id: String(i) }),
+    ),
+  });
+  assert.equal(html.match(/Se incorpora memorial/g)?.length, 26);
+  assert.equal(
+    html.match(/<table /g)?.length,
+    html.match(/<\/table>/g)?.length,
+  );
+  assert.ok(html.includes("<!--[if mso]>"));
+  assert.ok(html.includes("andromeda-simbolo-v2.png"));
+  assert.ok(new TextEncoder().encode(html).length < 90_000);
+});
