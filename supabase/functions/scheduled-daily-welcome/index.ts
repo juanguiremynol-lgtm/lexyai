@@ -134,17 +134,6 @@ interface UserActivitySummary {
   new_actuaciones_count: number;
   work_items_with_activity: WorkItemActivity[];
   alerts: AlertSummary;
-  portfolio: {
-    total_work_items: number;
-    monitoring_enabled: number;
-    stale_items: number;
-    workflow_breakdown: Record<string, number>;
-  };
-  sync_health: {
-    last_daily_sync_status: string | null;
-    last_daily_sync_at: string | null;
-    provider_errors_24h: number;
-  };
   // Org-admin only: org-wide stats
   org_wide_estados_count: number;
   org_wide_actuaciones_count: number;

@@ -210,7 +210,7 @@ Deno.serve(async (req) => {
     }
 
     // Encrypt and store secret
-    let encResult: Awaited<ReturnType<typeof encryptSecret>>;
+    let encResult: { cipher: Uint8Array; nonce: Uint8Array };
     try {
       encResult = await encryptSecret(secret_value);
     } catch (encErr: unknown) {

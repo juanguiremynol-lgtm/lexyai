@@ -175,7 +175,7 @@ Deno.serve(async (req) => {
     return json({
       ok: true,
       message: "Código enviado",
-      email_masked: sig.signer_email.replace(/^(.{2})(.*)(@.*)$/, (_: string, s: string, m: string, e: string) => s + "*".repeat(m.length) + e),
+      email_masked: sig.signer_email.replace(/^(.{2})(.*)(@.*)$/, (_, s, m, e) => s + "*".repeat(m.length) + e),
     });
   } catch (err) {
     console.error("send-signing-otp error:", err);
