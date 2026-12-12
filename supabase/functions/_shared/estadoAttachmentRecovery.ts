@@ -26,7 +26,7 @@ export interface EstadoPdfReading {
 export interface EstadoRecoveryPorts {
   publication: () => Promise<EstadoPublication>;
   readStored: (path: string) => Promise<Uint8Array | null>;
-  fetchOrigin: (url: string) => Promise<Uint8Array>;
+  fetchOrigin: (url: string, wholePdf?: boolean) => Promise<Uint8Array>;
   inspect: (bytes: Uint8Array, onlyPages?: number[]) => Promise<EstadoPdfReading>;
   upload: (path: string, bytes: Uint8Array) => Promise<void>;
   saveQueue: (patch: Record<string, unknown>) => Promise<void>;
@@ -243,7 +243,7 @@ export async function recoverEstadoAttachment(row: EstadoQueueRow, ports: Estado
       }
     }
     if (!bytes || !reading) {
-      bytes = await ports.fetchOrigin(row.remote_url);
+      bytes = await ports.fetchOrigin(row.remote_url, !!sourceIdentity && !declaredPages?.length && !(official as any)?.paquete);
       reading = await inspectFirst(bytes);
       if (expectedHash && reading.sha256 !== expectedHash) throw new Error('source_document_hash_mismatch');
       // Same filename never means the same document. Content address is scoped

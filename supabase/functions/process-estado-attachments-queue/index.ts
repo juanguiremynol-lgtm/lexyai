@@ -3,7 +3,8 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.8
 import { recoverEstadoAttachment, type EstadoQueueRow } from "../_shared/estadoAttachmentRecovery.ts";
 import { readEstadoPdf } from "../_shared/estadoPdfReading.ts";
 import { isCronCaller } from "../_shared/cronAuth.ts";
-import { estadoDocumentAccess, downloadEstadoDocument } from "../_shared/estadoDocumentAccess.ts";
+import { estadoDocumentAccess } from "../_shared/estadoDocumentAccess.ts";
+import { pdfDelivery } from "../_shared/ppPdfDelivery.ts";
 
 const corsHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
 const TIME_BUDGET_MS = 45_000;
@@ -77,8 +78,7 @@ async function processOne(supabase: SupabaseClient<any>, row: EstadoQueueRow) {
       if (!data) throw new Error('stored_read_empty_response');
       return new Uint8Array(await data.arrayBuffer());
     },
-    fetchOrigin: downloadPdf,
-    inspect: readEstadoPdf,
+    ...pdfDelivery((key) => Deno.env.get(key), readEstadoPdf),
     upload: async (path, bytes) => {
       const { error } = await bucket.upload(path, bytes, { contentType: 'application/pdf', upsert: true });
       if (error) throw new Error(`upload_failed:${error.message}`);
@@ -95,10 +95,6 @@ async function processOne(supabase: SupabaseClient<any>, row: EstadoQueueRow) {
       if (!available) primaryInvalidated = true;
     },
   });
-}
-
-async function downloadPdf(url: string): Promise<Uint8Array> {
-  return downloadEstadoDocument(url, (key) => Deno.env.get(key));
 }
 
 export function resolveGcpAuth(rawUrl: string): { apiKey: string; source: "publicaciones" | "samai_estados" } | null {
