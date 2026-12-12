@@ -1,0 +1,6 @@
+{
+  "nodeModulesDir": "none",
+  "exclude": [
+    "supabase/functions/mcp/index.ts"
+  ]
+}

@@ -6,7 +6,7 @@
  */
 
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.3";
-import { z } from "npm:zod@3.23.8";
+import { z } from "npm:zod@3.25.76";
 import { tool } from "npm:ai@4.0.14";
 import { isOnlineSyncEligible } from "./onlineSyncEligibility.ts";
 

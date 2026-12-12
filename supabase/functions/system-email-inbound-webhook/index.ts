@@ -122,7 +122,7 @@ Deno.serve(async (req) => {
     return json({ ok: true });
   } catch (err) {
     console.error("[inbound-webhook] Unexpected:", err);
-    return json({ error: err.message || "Internal error" }, 500);
+    return json({ error: err instanceof Error ? err.message : "Internal error" }, 500);
   }
 });
 
@@ -145,7 +145,7 @@ async function verifySvixSignature(
 
     const key = await crypto.subtle.importKey(
       "raw",
-      secretBytes,
+      secretBytes.slice().buffer,
       { name: "HMAC", hash: "SHA-256" },
       false,
       ["sign"]

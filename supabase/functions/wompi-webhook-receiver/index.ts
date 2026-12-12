@@ -13,35 +13,12 @@
  */
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { verifyWompiSignature } from "../_shared/wompiSignature.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
-
-function verifyWompiSignature(body: string, signature: string, secret: string): boolean {
-  // HMAC-SHA256 signature verification
-  // Wompi computes: HMAC-SHA256(body, secret)
-  // We verify it matches the X-Signature header
-  try {
-    const encoder = new TextEncoder();
-    const key = encoder.encode(secret);
-    const data = encoder.encode(body);
-
-    // Use WebCrypto API available in Deno
-    return crypto.subtle
-      .sign("HMAC", new Uint8Array(Buffer.from(secret, "utf-8")), data)
-      .then((signature) => { // lint-allow-then: WebCrypto API chaining in HMAC verification
-        const computed = Array.from(new Uint8Array(signature))
-          .map((b) => b.toString(16).padStart(2, "0"))
-          .join("");
-        return computed === signature;
-      })
-      .catch(() => false);
-  } catch {
-    return false;
-  }
-}
 
 async function handleWompiWebhook(
   supabase: any,

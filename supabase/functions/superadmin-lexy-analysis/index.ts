@@ -104,7 +104,7 @@ Deno.serve(async (req) => {
     console.log(`[superadmin-lexy] Gathering data for ${userName} scope=${scope} org=${orgId ?? "ALL"}`);
 
     // Helper: apply org filter only when scope === "own".
-    const scopeOrg = <T extends { eq: (col: string, val: any) => T }>(q: T): T =>
+    const scopeOrg = (q: any): any =>
       scope === "own" && orgId ? q.eq("organization_id", orgId) : q;
 
     // ─── Gather comprehensive data in parallel ───

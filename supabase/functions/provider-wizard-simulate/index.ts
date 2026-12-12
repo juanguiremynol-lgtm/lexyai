@@ -47,7 +47,7 @@ const CANONICAL_SCHEMAS: Record<string, { required: string[]; optional: string[]
 };
 
 // Fixture data for quick testing
-const FIXTURE_PAYLOADS: Record<string, unknown[]> = {
+const FIXTURE_PAYLOADS: Record<string, unknown> = {
   ACTUACIONES: [
     { fechaActuacion: "2025-06-01", actuacion: "AUTO ADMISORIO DE LA DEMANDA", anotacion: "Se admite demanda ejecutiva.", fechaRegistro: "2025-06-01T10:00:00Z" },
     { fechaActuacion: "2025-05-15", actuacion: "RADICACIÓN DE DEMANDA", anotacion: "Radicación proceso ejecutivo singular.", fechaRegistro: "2025-05-15T08:30:00Z" },
@@ -165,7 +165,7 @@ function simulateMapping(
     }
 
     const validation = validateRecord(mapped, targetTable);
-    allMappedFields.add(...(validation.mapped_fields || []));
+    for (const field of validation.mapped_fields) allMappedFields.add(field);
     for (const ef of validation.extra_fields) allExtraFields.add(ef);
     canonical.push({ ...mapped, _validation: validation });
   }

@@ -213,7 +213,7 @@ Deno.serve(async (req: Request) => {
   let reply = "Gracias por escribirnos. Un momento.";
   try {
     const result = await generateText({
-      model,
+      model: model as unknown as Parameters<typeof generateText>[0]["model"],
       system: systemFull,
       messages: messagesForModel,
       tools: buildWhatsAppTools(ctx),
