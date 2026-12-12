@@ -51,7 +51,10 @@ Deno.test('verified printed sheet reuses exact stored copy without another fetch
   assert.equal(h.uploads, 0);
   assert.deepEqual(h.available, [true]);
   assert.equal(h.last.status, 'downloaded');
-  assert.equal(h.last.validation_evidence.correspondence.method, 'pp_printed_sheet_copy');
+  assert.equal(h.last.validation_evidence.correspondence.method, 'source_declared_sha256');
+  assert.equal(h.last.validation_evidence.correspondence.identity_check, 'pp_printed_sheet_copy');
+  assert.equal(h.last.validation_evidence.correspondence.digest_field, 'sha256_tabla');
+  assert.equal(h.last.validation_evidence.correspondence.expected_sha256,h.last.validation_evidence.reading.sha256);
   assert.equal(h.last.validation_evidence.correspondence.expected_sha256, sha);
   assert.equal(h.last.validation_evidence.download_source, 'storage_revalidated');
 });

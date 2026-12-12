@@ -83,7 +83,10 @@ function printedSheet(pub: EstadoPublication, layer: any, url: string, path: str
         Number(p.numero_documento) !== Number(number) || Number(p.numero_publicacion) !== Number(number) ||
         !/^[0-9a-f]{64}$/.test(p.source_document_identity_sha256) ||
         p.source_document_identity_sha256 !== proof?.source_document_identity_sha256)) return null;
-  return { method: 'pp_printed_sheet_copy', case_radicado: rad, article_id: article,
+  // finish_estado_attachment_download validates the declared digest against
+  // the stored bytes. Preserve the more specific source field separately.
+  return { method: 'source_declared_sha256', identity_check: 'pp_printed_sheet_copy',
+    digest_field: 'sha256_tabla', case_radicado: rad, article_id: article,
     document_kind: 'estado', source_gcs_url: sourceGcs, source_path: path, document_url: url, expected_sha256: sha };
 }
 
