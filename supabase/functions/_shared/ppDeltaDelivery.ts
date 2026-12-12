@@ -1,0 +1,136 @@
+import { readDelta } from './deltaClient.ts';
+import { planPP } from './ppInventory.ts';
+import { pubArticleIdFromRow } from './canonicalPublicacionMapper.ts';
+
+type Matter={id:string;organization_id:string;radicado:string};
+const endpoint='https://andromeda-read-api-11974381924.us-central1.run.app';
+const check=(b:boolean,c:string)=>{if(!b)throw new Error(c);};
+const project='id,source,source_radicado,raw_data,hash_fingerprint,tipo_publicacion,title,pdf_url,pdf_available,pdf_storage_path,published_at,fecha_fijacion,fecha_providencia,is_archived,recurso_consecutivo';
+
+// Only changed rows, or an explicit finite set of missing native articles.
+// The consumer has no URL, credentials, PDF bytes or dates supplied by the caller.
+export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string[]){
+  const source='publicaciones',key='pp_delta_v1:'+w.id;
+  const {data:prior,error}=await db.from('cron_state').select('value,updated_at').eq('key',key).maybeSingle();
+  check(!error && (!prior || (prior.value?.organization_id===w.organization_id && prior.value.radicado===w.radicado &&
+    typeof prior.value.revision==='string')),'DELTA_SCOPE');
+  const after=prior?.value.revision??'0';
+  const page=await readDelta(Deno.env.get('ANDROMEDA_BASE_URL')||endpoint,Deno.env.get('ANDROMEDA_API_KEY')||'',
+    w.radicado,source,articles?null:after,20,articles??'details');
+  const records:any[]=page.records??[];
+  const ctx={work_item_id:w.id,organization_id:w.organization_id,source_radicado:w.radicado};
+  const select=()=>db.from('work_item_publicaciones').select(project).eq('work_item_id',w.id).eq('organization_id',w.organization_id);
+  // Preflight rejects collisions within the incoming page before any writes.
+  const preflight=planPP(records,[],ctx,day);
+  const safe=new Set(preflight.insert.map(r=>pubArticleIdFromRow(r)));
+  let inserted=0,known=0,withheld=preflight.withheld,verified=0,queued=0;
+  const pending=page.changes.filter(x=>x.op!=='UPSERT').length;
+  for(const record of records){
+    const id=String(record.estado?.article_id);
+    if(!safe.has(id))continue;
+    const rows=preflight.insert.filter(r=>pubArticleIdFromRow(r)===id);
+    const date=rows[0].published_at!.slice(0,10);
+    const sha=String(record.sha256_auto);
+    check(/^\d+$/.test(id)&&/^[a-f0-9]{64}$/.test(sha),'DELTA_UNTRUSTED_KEY');
+    // Query only possible conflicts. No SELECT of unrelated case history.
+    const filter=['raw_data->>article_id.eq.'+id,'raw_data->estado->>article_id.eq.'+id,
+      'raw_data->raw_data->estado->>article_id.eq.'+id,'raw_data->raw_data->>sha256_auto.eq.'+sha,
+      'raw_data->>sha256_auto.eq.'+sha,'raw_data->>key.like.estado:'+id+':*','raw_data->>key.like.individual:'+id+':*',
+      'published_at.is.null','and(published_at.gte.'+date+'T00:00:00Z,published_at.lte.'+date+'T23:59:59.999999Z)'];
+    for(const row of rows){
+      if(/^[a-zA-Z0-9_-]+$/.test(row.hash_fingerprint))filter.push('hash_fingerprint.eq.'+row.hash_fingerprint);
+      if(row.pdf_url)filter.push('pdf_url.eq.'+JSON.stringify(row.pdf_url));
+    }
+    const lookup=async()=>{
+      const result=await select().or(filter.join(',')).limit(101);
+      check(!result.error && Array.isArray(result.data)&&result.data.length<101,'DELTA_CANDIDATE_READ');
+      return result.data as any[];
+    };
+    const existing=await lookup();
+    const plan=planPP([record],existing,ctx,day);
+    if(plan.withheld){withheld++;continue;}
+    if(plan.insert.length){
+      // Ordinary upsert can overwrite evidence on structural conflict.
+      // One transactional insert for both roles, retaining the database uniqueness checks.
+      const saved=await db.from('work_item_publicaciones').insert(plan.insert);
+      if(saved.error&&saved.error.code!=='23505') throw new Error('DELTA_INSERT_'+(saved.error.code||'UNKNOWN'));
+      if(!saved.error)inserted+=plan.insert.length;
+    }else known++;
+    const readback=plan.insert.length?await lookup():existing;
+    check(planPP([record],readback,ctx,day).known===1,'DELTA_PERSISTENCE_UNKNOWN');
+    for(const row of readback.filter(x=>pubArticleIdFromRow(x)===id)){
+      verified++;
+      if(!row.pdf_url || (row.pdf_available===true && row.pdf_storage_path))continue;
+      const job=await db.from('estado_attachment_queue').upsert({
+        work_item_id:w.id,organization_id:w.organization_id,publicacion_id:row.id,remote_url:row.pdf_url,
+        filename:(row.tipo_publicacion==='Providencia'?'providencia-':'estado-')+id+'.pdf',
+        status:'pending',attempt_count:0,max_attempts:5,next_retry_at:new Date().toISOString()
+      },{onConflict:'publicacion_id,remote_url',ignoreDuplicates:true}).select('id');
+      check(!job.error,'DELTA_ATTACHMENT_QUEUE');
+      queued+=job.data?.length??0;
+    }
+  }
+  const ok=!withheld&&!pending;
+  // Explicit gap repair never moves the forward cursor.
+  if(!articles && ok && (page.next!==after||!prior)){
+    const stamp={value:{...ctx,radicado:w.radicado,revision:page.next,source},updated_at:new Date().toISOString()};
+    const write=prior?db.from('cron_state').update(stamp).eq('key',key).eq('updated_at',prior.updated_at):
+      db.from('cron_state').insert({...stamp,key});
+    const r=await write.select('key').maybeSingle();
+    check(!r.error&&r.data?.key===key,'DELTA_COMMIT_UNCERTAIN');
+  }
+  return {ok,code:ok?'PP_DELTA_ACCOUNTED':'PP_DELTA_REVIEW',reconciliation:true,source_only:source,
+    source_complete:false,aggregate_scope_complete:false,source_query_attempted:false,
+    inserted_count:inserted,verified_count:verified,known_count:known,withheld_count:withheld+pending,
+    queued_count:queued,changed_rows:records.length,source_observed_at:page.proof?.observed??null,
+    pp_window_confirmed:false,inventory_accounted:ok,more:page.next!==page.head,
+    origin:page.proof,acknowledged_revision:articles?null:ok?page.next:after};
+}
+
+/** Use only after the normal authenticated daily admission. The enrolled
+ * case's historical check is independent from its current source run. */
+export async function monitorDelta(db:any,w:Matter,day:string,source:'publicaciones'|'samai_estados'){
+  const key='delta_scope_v1:'+w.id+':'+source;
+  const {data,error}=await db.from('cron_state').select('value').eq('key',key).maybeSingle();
+  if(error)throw Error('DELTA_SCOPE_UNAVAILABLE');
+  const baseline=data?.value;
+  if(!baseline || baseline.radicado!==w.radicado || baseline.organization_id!==w.organization_id ||
+      baseline.source!==source)return null;
+  const common={work_item_id:w.id,provider_used:source,source_query_attempted:false,inserted_count:0,skipped_count:0,
+    delta:true,errors:[] as string[]};
+  const current=(v:string|null|undefined)=>!!v && Date.parse(v)<=Date.now() &&
+    new Date(Date.parse(v)-18000000).toISOString().slice(0,10)===day;
+  if(source==='samai_estados'){
+    const page=await readDelta(Deno.env.get('ANDROMEDA_BASE_URL')||endpoint,Deno.env.get('ANDROMEDA_API_KEY')||'',
+      w.radicado,source,baseline.revision);
+    if(page.changes.length)return null; // Native adapter also binds URL-only orders.
+    const verified=baseline.verified===true && page.proof?.complete===true && current(page.proof.observed);
+    if(!verified && baseline.verified!==true && page.proof?.complete===true)return null;
+    const proof=page.proof;
+    const {data:last,error:err}=await db.from('work_item_publicaciones').select('id,updated_at')
+      .eq('work_item_id',w.id).eq('organization_id',w.organization_id).eq('source',source)
+      .order('updated_at',{ascending:false}).order('id',{ascending:false}).limit(1);
+    if(err)throw Error('DELTA_SIGNATURE_UNAVAILABLE');
+    const ok=verified&&!!last?.[0]&&baseline.signature===last[0].id+'/'+Date.parse(last[0].updated_at);
+    if(verified&&!ok)return null;
+    return {...common,source_observed_at:proof?.observed,source_run_id:proof?.run,source_complete:ok,
+      ok,persistencia_completa:ok,partial:!ok,code:ok?'DELTA_UNCHANGED':'SAMAI_INVENTORY_INCOMPLETE',
+      result_code:ok?'SUCCESS_EMPTY':'PENDING_UPSTREAM',delta_revision:page.head};
+  }
+  const result=await deliverPPDelta(db,w,day);
+  const proof=result.origin;
+  if(!proof?.run || !current(proof.observed))return null;
+  const recent=result.ok&&!result.more&&proof.recent===true;
+  const plan=recent&&proof.complete===true;
+  const complete=plan&&baseline.verified===true;
+  const cause=result.withheld_count?'PP_DELTA_REVIEW':!recent?proof.cause??'PP_DAILY_WINDOW_UNVERIFIED':
+    !plan?'PP_DAILY_PLAN_UNVERIFIED':'PP_BASELINE_UNVERIFIED';
+  return {...common,inserted_count:result.inserted_count,changed_rows:result.changed_rows,
+    delta_revision:result.acknowledged_revision,verified_count:result.verified_count,withheld_count:result.withheld_count,
+    trace_source:'CLOUD_DELTA',source_observed_at:proof.observed,source_complete:complete,persistencia_completa:result.ok,
+    pp_window_confirmed:recent,ok:complete,partial:!complete,code:complete?'PP_DELTA_CONFIRMED':cause,
+    error_code:complete?null:cause,result_code:complete?(result.changed_rows?'SUCCESS_WITH_DATA':'SUCCESS_EMPTY'):'PENDING_UPSTREAM',
+    backend_trace:{backend_run_id:proof.run,intento_observado_en:proof.observed,consulta_completa:recent,consulta_completa_plan_diario:plan},
+    pp_window:{to:day,daily_plan_complete:plan,daily_plan_reason:proof.cause??null,
+      outcome:recent?(result.changed_rows?'SUCCESS_WITH_DATA':'SUCCESS_EMPTY'):'PARTIAL'}};
+}

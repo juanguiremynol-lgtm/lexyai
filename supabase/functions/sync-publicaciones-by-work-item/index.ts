@@ -47,6 +47,7 @@ import { completedSamaiRead, mayReadStoredSamai } from "../_shared/completedPubl
 import { redundantSamaiPublicationRoute } from "../_shared/storedSamaiRead.ts";
 import { certifiedStoredPPHistory, mayReadStoredPP, ppPlanCompletion, ppPlanReason, scopeStoredPPWindow, storedReadEvidence } from '../_shared/storedPublicationRead.ts';
 import { certifiedHistoricalRows, parseHistoricalWindow, type HistoricalWindow } from '../_shared/ppHistoricalReplay.ts';
+import { deliverPPDelta,monitorDelta } from '../_shared/ppDeltaDelivery.ts';
 import { emptySamaiBuckets, samaiAccountingComplete, type SamaiPersistBucket } from '../_shared/samaiPublicationAccounting.ts';
 import { withSyncTimeline } from "../_shared/syncTimeline.ts";
 import { attributeAttemptedProviders } from "../_shared/syncTimelineVerdict.ts";
@@ -93,6 +94,7 @@ type SyncRequest = {
   _monitor_channel?: unknown;
   _pp_stored_receipt_id?: unknown;
   _pp_reconcile_day?: unknown;
+  _pp_changes?: true|string[];
 };
 
 type InsertedPublication = {
@@ -1660,7 +1662,7 @@ function extractPublicacionesFromResponse(
 
 // ============= MAIN HANDLER =============
 
-const PP_SYNC_REVISION = 'pp-reconcile-20261211';
+const PP_SYNC_REVISION = 'pp-delta-20261211';
 
 Deno.serve(withSyncTimeline(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -1745,6 +1747,11 @@ Deno.serve(withSyncTimeline(async (req) => {
     }
     const historicalRequested = Object.prototype.hasOwnProperty.call(payload, '_historical_pp_replay');
     const reconcilePP = Object.prototype.hasOwnProperty.call(payload, '_pp_reconcile_day');
+    const changes=payload._pp_changes;
+    if (changes!==undefined && (!reconcilePP || !(changes===true ||
+      (Array.isArray(changes)&&changes.length>0&&changes.length<=12&&changes.every(x=>typeof x==='string'&&/^[1-9][0-9]{0,17}$/.test(x)))))) {
+      return errorResponse('DELTA_INVALID_REQUEST','Selección incremental no válida.',400);
+    }
     if (reconcilePP && (!isServiceRole || _scheduled !== true)) {
       return errorResponse('PP_RECONCILE_FORBIDDEN', 'La conciliación requiere una llamada interna.', 403);
     }
@@ -2132,10 +2139,41 @@ Deno.serve(withSyncTimeline(async (req) => {
           return errorResponse((ppReceiptId || reconcilePP) ? 'PP_STORED_READ_INCOMPLETE' : 'SAMAI_STORED_ONLY_NO_TERMINAL_ADMISSION',
             'No hay una admisión diaria terminada para reconciliar.', 409);
         }
+        if (reconcilePP && changes!==undefined) {
+          try {
+            const result=await deliverPPDelta(supabase,{id:work_item_id,organization_id:workItem.organization_id,
+              radicado:normalizedRadicado},day,changes===true?undefined:changes);
+            return jsonResponse(result,200);
+          } catch(e) {
+            const code=e instanceof Error && /^DELTA_[A-Z0-9_]{1,60}$/.test(e.message)?e.message:'DELTA_UNAVAILABLE';
+            return jsonResponse({ok:false,code,source_complete:false,source_query_attempted:false,reconciliation:true},409);
+          }
+        }
         dailyAdmission = {admitted:false,reason:'DAILY_UPDATE_ALREADY_STARTED',run_date:day,
           existing:{status:prior.status,trace_id:prior.trace_id}};
       } else {
         dailyAdmission = await admitDailyUpdate(supabase, work_item_id, 'pubs', req, dailyTraceId);
+      }
+      if (isServiceRole && _scheduled===true && !ppReceiptId && !reconcilePP && !manualBypass &&
+        workItem.lifecycle_state==='ACTIVE' && workItem.monitoring_enabled && workItem.scraping_enabled &&
+        (dailyAdmission.admitted || storedOnly || ['PARTIAL','PENDING_UPSTREAM','FAILED'].includes(String(dailyAdmission.existing?.status)))) {
+        const channel=shouldFetchPP?'publicaciones':'samai_estados';
+        if(dailyAdmission.admitted)rememberAdmission(req,dailyAdmission);
+        try {
+          const {data:link,error}=await supabase.from('work_item_provider_enrollment').select('enabled')
+            .eq('work_item_id',work_item_id).eq('organization_id',workItem.organization_id)
+            .eq('provider_key',channel).eq('scope','PUBS').maybeSingle();
+          if(error)throw Error('DELTA_SCOPE_UNAVAILABLE');
+          if(link?.enabled===true){
+            const fast=await monitorDelta(supabase,{id:work_item_id,organization_id:workItem.organization_id,radicado:normalizedRadicado},
+              new Date(Date.now()-18000000).toISOString().slice(0,10),channel);
+            if(fast)return jsonResponse(fast,200);
+          }
+        }catch(e){
+          const code=e instanceof Error&&/^DELTA_[A-Z0-9_]{1,60}$/.test(e.message)?e.message:'DELTA_UNAVAILABLE';
+          return jsonResponse({ok:false,partial:true,code,error_code:code,source_complete:false,provider_used:channel,
+            source_query_attempted:false,inserted_count:0,skipped_count:0,work_item_id},200);
+        }
       }
       if (!dailyAdmission.admitted) {
         if (!samaiStoredOnly && workItem.workflow_type === 'CPACA' && dailyAdmission.existing?.status === 'DONE') {

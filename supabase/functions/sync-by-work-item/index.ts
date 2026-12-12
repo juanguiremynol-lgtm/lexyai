@@ -25,6 +25,7 @@ import { fetchStoredSamaiPage } from '../_shared/samaiStoredActPages.ts';
 import { assessDeliveryRow, beginDelivery, finishDelivery, type Delivery } from '../_shared/samaiStoredDelivery.ts';
 import { ensureSamaiStoredContinuation, samaiContinuationStop, SamaiContinuationError } from '../_shared/samaiStoredContinuation.ts';
 import { normalizeSamaiActuaciones } from '../_shared/providerAdapters/samaiAdapter.ts';
+import { actChanges, acknowledgeChanges, readCandidates, sameNative, type ActChanges } from '../_shared/actDeltaDelivery.ts';
 import { failureBucket, redundantSuccessTrace, type FailureLedger } from '../_shared/syncFailureEvidence.ts';
 
 // ITER70 rev.3 — historical contamination repair is DISABLED in normal sync.
@@ -1427,7 +1428,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-      return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: 'samai-stored-delivery-20261211' }), {
+    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: 'acts-delta-20261211' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
@@ -1717,6 +1718,21 @@ Deno.serve(withSyncTimeline(async (req) => {
     if (isContinuation && (force_refresh === true || allow_buscar !== false)) {
       return jsonResponse(dailyDuplicateBody(work_item_id, traceId, { admitted: false, reason: 'CONTINUATION_EXTRACTION_FORBIDDEN' }), 200);
     }
+    let delta:ActChanges|null=null;
+    const deltaDay=new Date(Date.now()-18000000).toISOString().slice(0,10);
+    const loadDelta=async (source:'cpnu'|'samai')=>{
+      if (!workItem.scraping_enabled || !workItem.monitoring_enabled || workItem.lifecycle_state!=='ACTIVE' ||
+        workItem.deleted_at || !workItem.radicado || !/^[0-9]{23}$/.test(workItem.radicado))return null;
+      const {data:entry,error}=await supabase.from('work_item_provider_enrollment').select('enabled')
+        .eq('work_item_id',work_item_id).eq('organization_id',workItem.organization_id)
+        .eq('provider_key',source).eq('scope','ACTS').maybeSingle();
+      if(error||!entry?.enabled)return null;
+      return await actChanges(supabase,{...workItem,radicado:workItem.radicado},source,deltaDay);
+    };
+    const deltaFailure=(source:string,e:unknown)=>jsonResponse({ok:false,partial:true,work_item_id,
+      trace_id:traceId,source_complete:false,provider_used:source,source_query_attempted:false,
+      code:e instanceof Error&&/^DELTA_[A-Z0-9_]+$/.test(e.message)?e.message:'DELTA_UNAVAILABLE',
+      inserted_count:0,skipped_count:0},200);
     // Ordinary scheduled CPACA ingestion consumes one stored, versioned page
     // per invocation. The existing ACT retry queue owns continuation; there is
     // no detached worker, new queue, portal request or fresh extraction here.
@@ -1746,9 +1762,10 @@ Deno.serve(withSyncTimeline(async (req) => {
           return jsonResponse(dailyDuplicateBody(work_item_id,traceId,admission),200);
         }
         if(admission.admitted){initialSamaiAdmission=admission;rememberAdmission(req,admission);}
+        if(admission.admitted)try{delta=await loadDelta('samai');}catch(e){return deltaFailure('samai',e);}
         // Zero is an internal discovery sentinel: the producer's certified
         // inventory supplies the total, never an old audit's row count.
-        samaiBatch={run:admission.token??crypto.randomUUID(),mode:'prepare',expected:0};
+        if(!delta)samaiBatch={run:admission.token??crypto.randomUUID(),mode:'prepare',expected:0};
       }
       storedActsRequested=true;force_refresh=false;allow_buscar=false;implicitSamaiBatch=true;
     }
@@ -1914,7 +1931,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       }
     }
     console.info('[sync.phase]', JSON.stringify({ phase: 'daily_admission_start', trace_id: traceId, work_item_id }));
-    const dailyAdmission = batchClaim
+    const dailyAdmission = delta && initialSamaiAdmission ? initialSamaiAdmission : batchClaim
       ? { admitted: false, reason: 'DAILY_UPDATE_ALREADY_STARTED', existing: { status: 'PARTIAL' } }
       : isContinuation
       ? await admitCpnuContinuation(supabase, work_item_id, (payload as any)?._cpnu_job_id, traceId)
@@ -1967,9 +1984,26 @@ Deno.serve(withSyncTimeline(async (req) => {
       : isStoredSamaiRead ? samaiContinuationProviders(enrolledProviders)
       : enrolledProviders;
 
+    if(!batchFeed && !isContinuation && !delta && dailyAdmission.admitted && _scheduled && enabledProviders.has('cpnu') &&
+       ['CGP','LABORAL','EJECUTIVO','PENAL_906'].includes(workItem.workflow_type)){
+      try{delta=await loadDelta('cpnu');}catch(e){return deltaFailure('cpnu',e);}
+    }
+    if(delta){
+      batchFeed={ok:true,actuaciones:delta.actuaciones.map(a=>({...a})),provider:delta.source,
+        sourceObservedAt:delta.observed,sourceReadComplete:true};
+      if(!delta.actuaciones.length){
+        await sealReadOutcome(supabase,work_item_id,batchFeed,[],false,true);
+        return jsonResponse({ok:true,work_item_id,trace_id:traceId,source_observed_at:delta.observed,
+          provider_used:delta.source,source_complete:true,persistencia_completa:true,consulta_completa:true,
+          source_query_attempted:false,code:'DELTA_UNCHANGED',result_code:'SUCCESS_EMPTY',
+          delta_revision:delta.page.head,source_run_id:delta.run,inserted_count:0,skipped_count:0,
+          changed_rows:0,errors:[]},200);
+      }
+    }
+
     // Determine provider order based on workflow_type
     const providerOrder = getProviderOrder(workItem.workflow_type);
-    const useOrchestrator = isStoredReadOnly ? false : await shouldUseOrchestrator(supabase, workItem.organization_id);
+    const useOrchestrator = isStoredReadOnly || delta ? false : await shouldUseOrchestrator(supabase, workItem.organization_id);
     console.info('[sync.phase]', JSON.stringify({ phase: 'orchestrator_config_finish', trace_id: traceId,
       work_item_id, use_orchestrator: useOrchestrator }));
     // Orchestrator finalizes its external_sync_runs row at fetch time; we reconcile
@@ -2010,7 +2044,8 @@ Deno.serve(withSyncTimeline(async (req) => {
 
     if (batchFeed) {
       fetchResult = batchFeed;
-      result.provider_attempts.push({ provider: 'samai', status: 'success', latencyMs: 0, actuacionesCount: batchFeed.actuaciones.length });
+      result.provider_attempts.push({ provider: delta?.source??'samai', status: 'success', latencyMs: 0, actuacionesCount: batchFeed.actuaciones.length });
+      if(delta){result.provider_used=delta.source;result.source_observed_at=delta.observed;result.source_query_attempted=false;}
     } else if (useOrchestrator) {
       // ============= ORCHESTRATOR PATH (Phase 2.5) =============
       // Delegate provider selection, sequencing, CHAIN/FANOUT, concurrency,
@@ -3271,7 +3306,8 @@ Deno.serve(withSyncTimeline(async (req) => {
     // annotation text across scraping runs, resulting in different fingerprints.
     // ITER70 rev.3 — complete paginated read; any error aborts the sync
     // explicitly (identity resolution must never run on a partial set).
-    const existingActsForDedup: any[] = await loadAllActiveActIdentities(supabase, work_item_id);
+    const existingActsForDedup: any[] = delta?await readCandidates(supabase,workItem,delta):
+      await loadAllActiveActIdentities(supabase, work_item_id);
     // Map keyed by semantic tuple so we can UPDATE existing rows when the
     // provider now delivers a longer/better anotacion than what we stored.
     const existingSemanticMap = new Map<string, {
@@ -3460,6 +3496,14 @@ Deno.serve(withSyncTimeline(async (req) => {
       });
 
       const historical=delivery ? assessDeliveryRow(delivery,act,knownActRows,decision,linkage.consecutivo??'00') : null;
+      if(delta){
+        const prior=existingActsForDedup.filter(row=>sameNative(row,act,delta!.source));
+        if(prior.length>1 || (prior.length && (decision.kind!=='match'||prior[0].id!==decision.row.id)) ||
+          (decision.kind==='match' && !prior.length)){
+          persistLedger.parsed++;persistLedger.rejected++;result.errors.push('DELTA_NATIVE_IDENTITY_REVIEW');
+          continue;
+        }
+      }
       if (historical && historical.kind!=='insert') {
         persistLedger.parsed++;
         if (historical.kind==='existing') {
@@ -3492,7 +3536,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           persistLedger.skippedDuplicate++;
           persistLedger.outcomes.push({ bucket: 'SKIPPED_DUPLICATE', fingerprint: persisted.hash_fingerprint, reason: 'existing origin confirmed after enrichment' });
           await applyPersistedHearing(persisted);
-          if (batchClaim) batchRows.push({ id: persisted.id, fingerprint: persisted.hash_fingerprint });
+          if (batchClaim||delta) batchRows.push({ id: persisted.id, fingerprint: persisted.hash_fingerprint });
         } catch (error) {
           failedEnrichmentIds.add(decision.row.id);
           persistLedger.parsed++;
@@ -3807,7 +3851,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           historical.entry.outcome=counts.inserted_count>0?'INSERTED':'EXISTING_IDENTITY';
           if (!counts.inserted_count) continue;
         }
-        if (batchClaim && persistedAct.hash_fingerprint) {
+        if ((batchClaim||delta) && persistedAct.hash_fingerprint) {
           batchRows.push({ id: persistedAct.id, fingerprint: persistedAct.hash_fingerprint });
         }
         await applyPersistedHearing(persistedAct);
@@ -3930,6 +3974,20 @@ Deno.serve(withSyncTimeline(async (req) => {
     if (delivery) {
       const receipt=await finishDelivery(supabase,work_item_id,delivery,result.inserted_count,traceId,result.errors,hearingReviews);
       return jsonResponse(receipt, receipt.ok ? 200 : 409);
+    }
+    if(delta){
+      const confirmed=!result.errors.length&&persistenceIsComplete(persistLedger)&&
+        await acknowledgeChanges(supabase,workItem,delta,batchRows);
+      if(!confirmed)return jsonResponse({...result,ok:false,partial:true,source_complete:false,
+        persistencia_completa:false,code:'DELTA_PERSISTENCE_UNCONFIRMED'},200);
+      if(delta.page.next!==delta.page.head) return jsonResponse({...result,ok:false,partial:true,
+        source_complete:false,persistencia_completa:false,result_code:'PENDING_UPSTREAM',
+        code:'DELTA_MORE_CHANGES',source_query_attempted:false,delta_revision:delta.page.next,
+        source_run_id:delta.run,changed_rows:batchRows.length},200);
+      await sealReadOutcome(supabase,work_item_id,fetchResult,result.provider_attempts,false,true);
+      return jsonResponse({...result,ok:true,source_complete:true,persistencia_completa:true,
+        result_code:'SUCCESS_WITH_DATA',code:'DELTA_CONFIRMED',source_query_attempted:false,
+        delta_revision:delta.page.head,source_run_id:delta.run,changed_rows:batchRows.length},200);
     }
     if (batchClaim) {
       const ids = batchRows.map(row => row.id);
@@ -4979,6 +5037,8 @@ Deno.serve(withSyncTimeline(async (req) => {
 
     if (completeAfterEnrichment && !ledgerHasLoss && !verificationFailed) {
       result.source_complete = true;
+      if(!preserveTutelaSummary && fetchResult.provider==='cpnu' && persistenceIsComplete(persistLedger) &&
+        !result.errors.length && !effectsPending) Object.assign(result,{persistencia_completa:true});
       if (!preserveTutelaSummary) {
         await sealReadOutcome(supabase, work_item_id, fetchResult, result.provider_attempts, false, true, effectsPending);
         await supabase.from('work_items')

@@ -1,0 +1,79 @@
+import { decideDelta, readDelta } from "./deltaClient.ts";
+
+declare const Deno: { env: { get(key: string): string | undefined } };
+
+type Matter = { id: string; organization_id: string; radicado: string };
+export type UnchangedReceipt = { observed: string; revision: string; run: string | null };
+
+const defaultBase = "https://andromeda-read-api-11974381924.us-central1.run.app";
+const calendar = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Bogota", year: "numeric", month: "2-digit", day: "2-digit",
+});
+
+/** A small local change detector, never an independent source certificate.
+ * Only the exact previously verified application signature is reusable. */
+// deno-lint-ignore no-explicit-any
+export async function deltaSignature(db: any, w: Matter, source: string): Promise<string | null> {
+  const { data, count, error } = await db.from("work_item_acts")
+    .select("id,updated_at", { count: "exact" })
+    .eq("work_item_id", w.id)
+    .eq("organization_id", w.organization_id)
+    .eq("source", source)
+    .eq("is_archived", false)
+    .order("updated_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(1);
+  if (error || !Number.isSafeInteger(count) || count < 1 ||
+    !Array.isArray(data) || data.length !== 1) return null;
+  const latest = data[0];
+  if (typeof latest?.id !== "string" || !latest.id || typeof latest.updated_at !== "string") return null;
+  const timestamp = Date.parse(latest.updated_at);
+  return Number.isFinite(timestamp) ? count + "/" + latest.id + "/" + timestamp : null;
+}
+
+/** A failed delta request is not permission to retry with an entire inventory. */
+export async function deltaStatus(
+  // deno-lint-ignore no-explicit-any
+  db: any,
+  w: Matter,
+  source: string,
+  day: string,
+  details = false,
+) {
+    if (!w?.id || !w.organization_id || !/^[0-9]{23}$/.test(w.radicado) ||
+      (source !== "cpnu" && source !== "samai") || day !== calendar.format(Date.now())) return null;
+    const key = Deno.env.get("ANDROMEDA_API_KEY");
+    const { data, error } = await db.from("cron_state").select("value")
+      .eq("key", "delta_verified_v1:" + w.id + ":" + source).maybeSingle();
+    const v = data?.value;
+    if (error) throw Error('DELTA_CURSOR_UNAVAILABLE');
+    if (v?.verified !== true || v.organization_id !== w.organization_id ||
+      v.source !== source || v.radicado !== w.radicado || typeof v.revision !== "string" ||
+      !/^(?:0|[1-9][0-9]{0,63})$/.test(v.revision) ||
+      typeof v.signature !== "string" || !v.signature) return null;
+
+    if(!key) throw Error("DELTA_KEY_UNAVAILABLE");
+    const page = await readDelta(Deno.env.get("ANDROMEDA_BASE_URL") || defaultBase, key,
+      w.radicado, source, v.revision,30,details?'details':undefined);
+    const proof = page.proof;
+    if (!proof?.complete || !proof.observed) throw Error('DELTA_SOURCE_INCOMPLETE');
+    const observedAt = Date.parse(proof.observed);
+    const confirmedToday = observedAt <= Date.now() && calendar.format(observedAt) === day;
+    if(!confirmedToday || (page.next!==page.head && (!details || !page.changes.length)) || page.changes.some(c=>c.op!=='UPSERT'))
+      throw Error('DELTA_CONFIRMATION_PENDING');
+    // Read the application signature after the network round trip so a local
+    // edit during that request invalidates reuse instead of passing unnoticed.
+    if (v.signature !== await deltaSignature(db, w, source) || calendar.format(Date.now()) !== day)
+      throw Error('DELTA_LOCAL_BASELINE_CHANGED');
+    return {page,prior:v,observed:proof.observed,run:proof.run};
+}
+
+export async function deltaGate(db:any,w:Matter,source:string,day:string):Promise<UnchangedReceipt|null>{
+  try {
+    const status=await deltaStatus(db,w,source,day);
+    if(!status||decideDelta(status.page,true,true)!=='SIN_CAMBIOS')return null;
+    return {observed:status.observed,revision:status.page.head,run:status.run};
+  } catch {
+    return null;
+  }
+}
