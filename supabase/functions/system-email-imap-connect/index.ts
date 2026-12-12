@@ -159,7 +159,7 @@ Deno.serve(async (req) => {
         exists_count: existsCount,
       });
     } catch (connErr) {
-      const errMsg = connErr.message || String(connErr);
+      const errMsg = connErr instanceof Error ? connErr.message : String(connErr);
 
       // Check for Deno runtime restrictions
       if (
@@ -187,7 +187,7 @@ Deno.serve(async (req) => {
     }
   } catch (err) {
     console.error("[imap-connect] Unexpected:", err);
-    return json({ error_code: "INTERNAL_ERROR", error: err.message || "Error interno" }, 500);
+    return json({ error_code: "INTERNAL_ERROR", error: err instanceof Error ? err.message : "Error interno" }, 500);
   }
 });
 
