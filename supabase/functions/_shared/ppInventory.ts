@@ -54,8 +54,19 @@ function individualWithoutSheet(raw: any, auto: any, root: string, id: string) {
     p = a.paquete,
     state = raw.estado,
     original = raw.gcs_url_pdf_actuacion;
+  // A filename alone never binds an order. Some named single PDFs also have
+  // a full, independently located native case number and verified page map.
+  const named = raw.fuente === "nombre_pdf";
+  if (named) {
+    const mentions = typeof raw.texto_auto === "string"
+      ? raw.texto_auto.match(/(?<![0-9])(?:[0-9][ .\t-]*){22}[0-9](?![0-9])/g) ?? []
+      : [];
+    if (!mentions.length || mentions.some((x: string) => x.replace(/\D/g, "") !== a.radicado)
+      || a.fecha_publicacion_portal !== state.fecha_publicacion_portal
+      || !original?.startsWith(root + "raw/actuaciones/" + id + "/")) return false;
+  }
   if (
-    raw.fuente !== "pdf_individual" ||
+    (!named && raw.fuente !== "pdf_individual") ||
     !/^notificacionesporestados(?:[0-9]+)?$/.test(clean(state.categoria)) ||
     raw.gcs_url_tabla || raw.gcs_url_pdf_estado || state.pdf_url ||
     a.tipo !== "copia_derivada" ||

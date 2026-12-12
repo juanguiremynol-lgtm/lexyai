@@ -1428,7 +1428,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: 'acts-delta-20261211' }), {
+    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: 'acts-delta-scope-20261211' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
@@ -1719,6 +1719,7 @@ Deno.serve(withSyncTimeline(async (req) => {
       return jsonResponse(dailyDuplicateBody(work_item_id, traceId, { admitted: false, reason: 'CONTINUATION_EXTRACTION_FORBIDDEN' }), 200);
     }
     let delta:ActChanges|null=null;
+    let unionConfirmed=false;
     const deltaDay=new Date(Date.now()-18000000).toISOString().slice(0,10);
     const loadDelta=async (source:'cpnu'|'samai')=>{
       if (!workItem.scraping_enabled || !workItem.monitoring_enabled || workItem.lifecycle_state!=='ACTIVE' ||
@@ -1762,7 +1763,10 @@ Deno.serve(withSyncTimeline(async (req) => {
           return jsonResponse(dailyDuplicateBody(work_item_id,traceId,admission),200);
         }
         if(admission.admitted){initialSamaiAdmission=admission;rememberAdmission(req,admission);}
-        if(admission.admitted)try{delta=await loadDelta('samai');}catch(e){return deltaFailure('samai',e);}
+        try{
+          delta=await loadDelta('samai');
+          if(delta)initialSamaiAdmission=admission;
+        }catch(e){return deltaFailure('samai',e);}
         // Zero is an internal discovery sentinel: the producer's certified
         // inventory supplies the total, never an old audit's row count.
         if(!delta)samaiBatch={run:admission.token??crypto.randomUUID(),mode:'prepare',expected:0};
@@ -1984,18 +1988,43 @@ Deno.serve(withSyncTimeline(async (req) => {
       : isStoredSamaiRead ? samaiContinuationProviders(enrolledProviders)
       : enrolledProviders;
 
-    if(!batchFeed && !isContinuation && !delta && dailyAdmission.admitted && _scheduled && enabledProviders.has('cpnu') &&
+    if(!batchFeed && !isContinuation && !delta && (dailyAdmission.admitted || isStoredSnapshotRead) && _scheduled && enabledProviders.has('cpnu') &&
        ['CGP','LABORAL','EJECUTIVO','PENAL_906'].includes(workItem.workflow_type)){
       try{delta=await loadDelta('cpnu');}catch(e){return deltaFailure('cpnu',e);}
+    }
+    // The normal tutela admission covers two independent feeds. A continuation
+    // authorized for CPNU alone is never allowed to touch SAMAI. Never seal
+    // both channels with evidence from one. Preserve the other cursor on error.
+    if(!batchFeed && !isContinuation && !delta && _scheduled && workItem.workflow_type==='TUTELA'
+      && enabledProviders.has('cpnu') && (dailyAdmission.admitted || isStoredSnapshotRead)){
+      const sources:('cpnu'|'samai')[]=['cpnu'];
+      if(!isCpnuReadOnly && enabledProviders.has('samai'))sources.push('samai');
+      const outcomes=await Promise.allSettled(sources.map(loadDelta));
+      const feeds=outcomes.flatMap(o=>o.status==='fulfilled'&&o.value?[o.value]:[]);
+      delta=feeds.find(d=>d.actuaciones.length>0)??feeds[0]??null;
+      // Each feed independently verifies its Bogotá day, saved signature,
+      // native revision and local baseline. A second changed feed waits for
+      // the next bounded pass, keeping its own original cursor.
+      unionConfirmed=feeds.length===2 && feeds.every(d=>!d.pending&&d.page.next===d.page.head&&
+        (d===delta||d.actuaciones.length===0));
+      if(unionConfirmed&&delta)delta.observed=feeds.map(f=>f.observed).sort()[0];
+      if(!delta && outcomes.some(o=>o.status==='rejected'))
+        return deltaFailure('cpnu',new Error('DELTA_TUTELA_SOURCE_PENDING'));
     }
     if(delta){
       batchFeed={ok:true,actuaciones:delta.actuaciones.map(a=>({...a})),provider:delta.source,
         sourceObservedAt:delta.observed,sourceReadComplete:true};
       if(!delta.actuaciones.length){
+        if(delta.pending || (workItem.workflow_type==='TUTELA'&&!unionConfirmed))return jsonResponse({ok:false,partial:true,
+          source_complete:false,persistencia_completa:false,source_observed_at:delta.observed,
+          provider_used:delta.source,work_item_id,trace_id:traceId,result_code:'PENDING_UPSTREAM',
+          code:workItem.workflow_type==='TUTELA'?'TUTELA_UNION_PENDING':'DELTA_BASELINE_UNVERIFIED',
+          source_query_attempted:false,changed_rows:0,inserted_count:0,skipped_count:0,errors:[]},200);
         await sealReadOutcome(supabase,work_item_id,batchFeed,[],false,true);
         return jsonResponse({ok:true,work_item_id,trace_id:traceId,source_observed_at:delta.observed,
           provider_used:delta.source,source_complete:true,persistencia_completa:true,consulta_completa:true,
           source_query_attempted:false,code:'DELTA_UNCHANGED',result_code:'SUCCESS_EMPTY',
+          providers_confirmed:unionConfirmed?['cpnu','samai']:[delta.source],
           delta_revision:delta.page.head,source_run_id:delta.run,inserted_count:0,skipped_count:0,
           changed_rows:0,errors:[]},200);
       }
@@ -3980,13 +4009,15 @@ Deno.serve(withSyncTimeline(async (req) => {
         await acknowledgeChanges(supabase,workItem,delta,batchRows);
       if(!confirmed)return jsonResponse({...result,ok:false,partial:true,source_complete:false,
         persistencia_completa:false,code:'DELTA_PERSISTENCE_UNCONFIRMED'},200);
-      if(delta.page.next!==delta.page.head) return jsonResponse({...result,ok:false,partial:true,
+      if(delta.pending || (workItem.workflow_type==='TUTELA'&&!unionConfirmed) || delta.page.next!==delta.page.head) return jsonResponse({...result,ok:false,partial:true,
         source_complete:false,persistencia_completa:false,result_code:'PENDING_UPSTREAM',
-        code:'DELTA_MORE_CHANGES',source_query_attempted:false,delta_revision:delta.page.next,
+        code:workItem.workflow_type==='TUTELA'?'TUTELA_UNION_PENDING':delta.pending?'DELTA_BASELINE_UNVERIFIED':'DELTA_MORE_CHANGES',
+        source_query_attempted:false,delta_revision:delta.page.next,
         source_run_id:delta.run,changed_rows:batchRows.length},200);
       await sealReadOutcome(supabase,work_item_id,fetchResult,result.provider_attempts,false,true);
       return jsonResponse({...result,ok:true,source_complete:true,persistencia_completa:true,
         result_code:'SUCCESS_WITH_DATA',code:'DELTA_CONFIRMED',source_query_attempted:false,
+        providers_confirmed:unionConfirmed?['cpnu','samai']:[delta.source],
         delta_revision:delta.page.head,source_run_id:delta.run,changed_rows:batchRows.length},200);
     }
     if (batchClaim) {

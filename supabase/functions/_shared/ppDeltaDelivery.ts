@@ -105,14 +105,13 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
       w.radicado,source,baseline.revision);
     if(page.changes.length)return null; // Native adapter also binds URL-only orders.
     const verified=baseline.verified===true && page.proof?.complete===true && current(page.proof.observed);
-    if(!verified && baseline.verified!==true && page.proof?.complete===true)return null;
     const proof=page.proof;
     const {data:last,error:err}=await db.from('work_item_publicaciones').select('id,updated_at')
       .eq('work_item_id',w.id).eq('organization_id',w.organization_id).eq('source',source)
       .order('updated_at',{ascending:false}).order('id',{ascending:false}).limit(1);
     if(err)throw Error('DELTA_SIGNATURE_UNAVAILABLE');
     const ok=verified&&!!last?.[0]&&baseline.signature===last[0].id+'/'+Date.parse(last[0].updated_at);
-    if(verified&&!ok)return null;
+    if(verified&&!ok)throw Error('DELTA_LOCAL_BASELINE_CHANGED');
     return {...common,source_observed_at:proof?.observed,source_run_id:proof?.run,source_complete:ok,
       ok,persistencia_completa:ok,partial:!ok,code:ok?'DELTA_UNCHANGED':'SAMAI_INVENTORY_INCOMPLETE',
       result_code:ok?'SUCCESS_EMPTY':'PENDING_UPSTREAM',delta_revision:page.head};

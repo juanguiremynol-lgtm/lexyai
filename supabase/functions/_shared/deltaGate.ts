@@ -47,7 +47,10 @@ export async function deltaStatus(
       .eq("key", "delta_verified_v1:" + w.id + ":" + source).maybeSingle();
     const v = data?.value;
     if (error) throw Error('DELTA_CURSOR_UNAVAILABLE');
-    if (v?.verified !== true || v.organization_id !== w.organization_id ||
+    // An audited but unresolved base may receive new native rows. It may
+    // never be used as evidence that the case is up to date.
+    const pending = details && v?.verified === false && v?.mode === "pending_history";
+    if ((!pending && v?.verified !== true) || v.organization_id !== w.organization_id ||
       v.source !== source || v.radicado !== w.radicado || typeof v.revision !== "string" ||
       !/^(?:0|[1-9][0-9]{0,63})$/.test(v.revision) ||
       typeof v.signature !== "string" || !v.signature) return null;
@@ -63,9 +66,9 @@ export async function deltaStatus(
       throw Error('DELTA_CONFIRMATION_PENDING');
     // Read the application signature after the network round trip so a local
     // edit during that request invalidates reuse instead of passing unnoticed.
-    if (v.signature !== await deltaSignature(db, w, source) || calendar.format(Date.now()) !== day)
+    if ((!pending && v.signature !== await deltaSignature(db, w, source)) || calendar.format(Date.now()) !== day)
       throw Error('DELTA_LOCAL_BASELINE_CHANGED');
-    return {page,prior:v,observed:proof.observed,run:proof.run};
+    return {page,prior:v,observed:proof.observed,run:proof.run,pending};
 }
 
 export async function deltaGate(db:any,w:Matter,source:string,day:string):Promise<UnchangedReceipt|null>{

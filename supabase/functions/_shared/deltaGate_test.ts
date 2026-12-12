@@ -1,4 +1,4 @@
-import { deltaGate } from "./deltaGate.ts";
+import { deltaGate,deltaStatus } from "./deltaGate.ts";
 import { readDelta } from "./deltaClient.ts";
 
 function equal(actual: unknown, expected: unknown) {
@@ -83,6 +83,16 @@ Deno.test("the gate reuses only unchanged, verified, current evidence", async (t
       equal(await deltaGate(fixture().db, w, source, day), null);
       apiKey = "test-only";
       equal(reqs.length, count);
+    });
+    await t.step("unresolved history reads only the change feed and cannot certify absence", async () => {
+      const prior={...receipt,verified:false,mode:"pending_history",signature:"pending"};
+      const {db,calls}=fixture(prior);
+      body={...page,records:[]};
+      const d=await deltaStatus(db,w,source,day,true);
+      equal([d?.pending,d?.page.changes.length],[true,0]);
+      equal(calls.some(row=>row.includes("work_item_acts")),false);
+      equal(await deltaGate(db,w,source,day),null);
+      body=page;
     });
     await t.step("strict proof contract and complete observation in the Bogotá day", async () => {
       for (const invalid of [null, {}, { ...proof, complete: 1 }, { ...proof, run: 1 },

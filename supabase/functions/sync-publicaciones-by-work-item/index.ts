@@ -1662,7 +1662,7 @@ function extractPublicacionesFromResponse(
 
 // ============= MAIN HANDLER =============
 
-const PP_SYNC_REVISION = 'pp-delta-20261211';
+const PP_SYNC_REVISION = 'pp-delta-scope-20261211';
 
 Deno.serve(withSyncTimeline(async (req) => {
   if (req.method === 'OPTIONS') {

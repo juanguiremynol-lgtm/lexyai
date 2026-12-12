@@ -107,6 +107,20 @@ Deno.test("announced state without a planilla and case-only order survive replay
   const old = result.insert.map((r) => ({ ...r, is_archived: false }));
   assert.deepEqual(run([x], old), { insert: [], known: 1, withheld: 0 });
 });
+Deno.test("nombre_pdf requires the complete case in the text plus proof of the source pages", () => {
+  const x = individual();
+  x.fuente = "nombre_pdf";
+  x.estado.categoria = "Notificaciones por Estados (8)";
+  x.documento_atribucion.fecha_publicacion_portal = x.estado.fecha_publicacion_portal;
+  for (const t of ["", rad.slice(-11), rad + "1", rad + "\n" + rad.slice(0,-1) + "9"]) {
+    x.texto_auto = t;
+    assert.equal(run([x]).withheld, 1);
+  }
+  x.texto_auto = "Radicado " + rad + "\n";
+  assert.equal(run([x]).insert.length, 2);
+  x.documento_atribucion.derivadas[0].lectura_comprobada = false;
+  assert.equal(run([x]).withheld, 1);
+});
 Deno.test("missing planilla requires an attributed order with exact case pages and native proof", () => {
   for (
     const change of [

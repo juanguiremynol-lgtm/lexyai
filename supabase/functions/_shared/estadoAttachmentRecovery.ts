@@ -42,16 +42,57 @@ export interface EstadoPublication {
   raw_data?: unknown;
 }
 
-/** The PP /pdf asset is the base64url encoding of the original GCS key
- * (publicaciones-procesales-api/main.py). Match the exact native descriptor,
- * document role and case. Processed sha256_auto/tabla do NOT hash these originals. */
-export function publicPpDocumentCorrespondence(pub: EstadoPublication, url: string): Record<string, string> | null {
-  if (pub.source !== 'publicaciones' || !/^\d{23}$/.test(pub.source_radicado || '')) return null;
+function ppProxyPath(url: string): string | null {
   const match = /^https:\/\/publicaciones-procesales-api-11974381924\.us-central1\.run\.app\/pdf\/([A-Za-z0-9_-]+)$/.exec(url);
   if (!match) return null;
   let path: string;
   try { path = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(match[1].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))); } catch { return null; }
   if (path.split('/').some(p => !p || p === '.' || p === '..') || /[\\%?#]/.test(path)) return null;
+  return path;
+}
+
+/** A processed sheet can omit hash_documento in the descriptor. Its own
+ * sha256_tabla applies exclusively to the exact case-scoped copy. */
+function printedSheet(pub: EstadoPublication, layer: any, url: string, path: string, sourceGcs: string) {
+  const envelope: any = pub.raw_data;
+  const rad = pub.source_radicado!, article = layer.estado?.article_id;
+  const att = layer.documento_atribucion, sha = layer.sha256_tabla;
+  const descriptors = layer.documentos_pdf.filter((d: any) => d?.tipo === 'estado' || d?.pdf_url === url);
+  const doc = descriptors[0];
+  const proof = att?.identidad_planilla;
+  const number = String(layer.estado?.numero ?? '');
+  if (url !== pub.pdf_url || envelope.pdf_url !== url || envelope.tipo !== 'Estado Electrónico' ||
+      envelope.planilla_sin_documento === true || layer.fuente !== 'tabla_estado' ||
+      typeof article !== 'string' || !/^[1-9]\d*$/.test(article) || envelope.article_id !== article ||
+      !envelope.key?.startsWith?.('estado:' + article + ':') || !/^\d+$/.test(number) ||
+      Number(envelope.estado_numero) !== Number(number) || att?.radicado !== rad ||
+      att.asociacion_no_acreditada || layer.asociacion_no_acreditada || att.traslado ||
+      [layer, att, att.fila_estado, layer.estado, att.paquete, layer.paquete, doc].some(x =>
+        (x?.radicado != null && x.radicado !== rad) || (x?.article_id != null && x.article_id !== article)) ||
+      descriptors.length !== 1 || doc?.tipo !== 'estado' || doc.pdf_url !== url ||
+      typeof sha !== 'string' || !/^[0-9a-f]{64}$/.test(sha) ||
+      (doc.hash_documento != null && doc.hash_documento !== sha) ||
+      path !== `${rad}/tabla_estados/${sha}.pdf` || layer.gcs_url_tabla !== sourceGcs ||
+      !url.endsWith('/' + btoa(path).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_')) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(layer.estado.fecha_fijacion_impresa) ||
+      !/^\d{12}$/.test(layer.estado.despacho_consultado) ||
+      [proof, layer.estado.identidad_planilla].some(p =>
+        p?.causa !== 'PLANILLA_IDENTIDAD_IMPRESA_VERIFICADA' || p.article_id !== article ||
+        p.despacho_consultado !== layer.estado.despacho_consultado ||
+        p.fecha_documento !== layer.estado.fecha_fijacion_impresa || p.fecha_estado_declarada !== p.fecha_documento ||
+        Number(p.numero_documento) !== Number(number) || Number(p.numero_publicacion) !== Number(number) ||
+        !/^[0-9a-f]{64}$/.test(p.source_document_identity_sha256) ||
+        p.source_document_identity_sha256 !== proof?.source_document_identity_sha256)) return null;
+  return { method: 'pp_printed_sheet_copy', case_radicado: rad, article_id: article,
+    document_kind: 'estado', source_gcs_url: sourceGcs, source_path: path, document_url: url, expected_sha256: sha };
+}
+
+/** Match the exact native descriptor, document role and case. Processed
+ * sha256_auto/tabla do NOT hash the raw originals. */
+export function publicPpDocumentCorrespondence(pub: EstadoPublication, url: string): Record<string, string> | null {
+  if (pub.source !== 'publicaciones' || !/^\d{23}$/.test(pub.source_radicado || '')) return null;
+  const path = ppProxyPath(url);
+  if (!path) return null;
   const sourceGcs = `https://storage.googleapis.com/andromeda-pp-documentos-2026/${path}`;
   let layer: any = pub.raw_data;
   for (let depth = 0; depth < 4 && layer && typeof layer === 'object'; depth++, layer = layer.raw_data) {
@@ -64,6 +105,7 @@ export function publicPpDocumentCorrespondence(pub: EstadoPublication, url: stri
     }
     const article = String(layer.estado?.article_id || layer.article_id || '');
     if (!/^\d+$/.test(article) || !Array.isArray(layer.documentos_pdf)) continue;
+    if (path.includes('/tabla_estados/')) return printedSheet(pub, layer, url, path, sourceGcs);
     const attribution = layer.documento_atribucion;
     if (layer.fuente === 'traslado' && attribution?.radicado === pub.source_radicado
         && attribution.traslado?.article_id === article && Array.isArray(attribution.originales)) {
@@ -153,8 +195,13 @@ export async function recoverEstadoAttachment(row: EstadoQueueRow, ports: Estado
   try {
     const pub = await ports.publication();
     const official = officialPortalRecoveryHash(pub, row.remote_url);
-    const expectedHash = declaredEstadoDocumentHash(pub, row.remote_url) ?? (official?.expected_sha256 as string | undefined) ?? null;
     const sourceIdentity = publicPpDocumentCorrespondence(pub, row.remote_url);
+    const declared = declaredEstadoDocumentHash(pub, row.remote_url) ?? (official?.expected_sha256 as string | undefined);
+    const sheet = ppProxyPath(row.remote_url)?.includes('/tabla_estados/');
+    // A generic hash may not bypass missing or contradictory sheet identity.
+    if (sheet && (!sourceIdentity?.expected_sha256 || (declared && declared !== sourceIdentity.expected_sha256)))
+      throw new Error('document_correspondence_unverified');
+    const expectedHash = sheet ? sourceIdentity!.expected_sha256 : declared ?? null;
     const transferPages = sourceIdentity?.transfer_pages?.split(',').map(Number);
     const declaredPages: number[] | undefined = (official as any)?.paquete?.paginas_caso
       ?.flatMap(([a, b]: [number, number]) => Array.from({ length: Math.max(0, Math.min(b, a + 20) - a + 1) }, (_, i) => a + i))
@@ -243,6 +290,7 @@ export async function recoverEstadoAttachment(row: EstadoQueueRow, ports: Estado
       publicacion_id: row.publicacion_id,
       download_source: source,
       correspondence: official && expectedHash === official.expected_sha256 ? official
+        : sheet ? sourceIdentity
         : expectedHash ? { ...(sourceIdentity?.transfer_pages ? sourceIdentity : {}),
           method: 'source_declared_sha256', expected_sha256: expectedHash }
         : sourceIdentity || { method: null, reason: 'specific_document_identity_not_verified' },
