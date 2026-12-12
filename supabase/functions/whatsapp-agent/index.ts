@@ -181,9 +181,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const gateway = makeGateway(lovableKey);
-  // The gateway helper types its result as the provider-level LanguageModel,
-  // while ai@4's generateText expects LanguageModelV1 — same runtime object.
-  const model = gateway(MODEL_ID) as Parameters<typeof generateText>[0]["model"];
+  const model = gateway(MODEL_ID);
 
   const identityBlock = identityOrgId
     ? `Usuario VERIFICADO. organization_id=${identityOrgId}.`
