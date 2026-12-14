@@ -2,7 +2,7 @@ import { readDelta } from './deltaClient.ts';
 import { planPP } from './ppInventory.ts';
 import { pubArticleIdFromRow } from './canonicalPublicacionMapper.ts';
 
-import { persistEstados, type Matter } from './samaiEstadosDelta.ts';
+import { persistEstados, refreshAttached, type Matter } from './samaiEstadosDelta.ts';
 const endpoint='https://andromeda-read-api-11974381924.us-central1.run.app';
 const check=(b:boolean,c:string)=>{if(!b)throw new Error(c);};
 const project='id,source,source_radicado,raw_data,hash_fingerprint,tipo_publicacion,title,pdf_url,pdf_available,pdf_storage_path,published_at,fecha_fijacion,fecha_providencia,is_archived,recurso_consecutivo';
@@ -87,6 +87,27 @@ export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string
     origin:page.proof,acknowledged_revision:articles?null:ok?page.next:after};
 }
 
+// Establish an empty historical baseline only from two independent negative
+// inventories, a certified plan and a pristine gap-free cursor. No date inference.
+export async function proveEmptyPP(db:any,w:Matter,prior:any,result:Awaited<ReturnType<typeof deliverPPDelta>>,day:string){
+  const base=prior.value,p=result.origin;
+  if(base.verified!==false||base.revision!=='0'||base.signature!==null||base.radicado!==w.radicado||
+    base.organization_id!==w.organization_id||base.source!=='publicaciones'||!prior.updated_at||
+    !result.ok||result.more||result.changed_rows!==0||result.acknowledged_revision!=='0'||
+    !p?.run||!p.observed||p.complete!==true||p.recent!==true||p.inventory_empty!==true||
+    !(Date.parse(p.observed)<=Date.now())||new Date(Date.parse(p.observed)-18000000).toISOString().slice(0,10)!==day)return false;
+  const local=await db.from('work_item_publicaciones').select('id')
+    .eq('work_item_id',w.id).eq('organization_id',w.organization_id).eq('source','publicaciones').limit(1);
+  if(local.error||!Array.isArray(local.data)||local.data.length)return false;
+  const key='delta_scope_v1:'+w.id+':publicaciones';
+  const write=await db.from('cron_state').update({value:{...base,verified:true,empty_inventory_proof:{
+    run:p.run,observed:p.observed,day,revision:'0'}},updated_at:new Date().toISOString()})
+    .eq('key',key).eq('updated_at',prior.updated_at).eq('value->>revision','0').eq('value->>verified','false')
+    .select('key').maybeSingle();
+  check(!write.error&&write.data?.key===key,'DELTA_COMMIT_UNCERTAIN');
+  return true;
+}
+
 /** Use only after the normal authenticated daily admission. The enrolled
  * case's historical check is independent from its current source run. */
 export async function monitorDelta(db:any,w:Matter,day:string,source:'publicaciones'|'samai_estados', strict=false){
@@ -103,9 +124,10 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
   if(source==='samai_estados'){
     const page=await readDelta(Deno.env.get('ANDROMEDA_BASE_URL')||endpoint,Deno.env.get('ANDROMEDA_API_KEY')||'',
       w.radicado,source,baseline.revision,30,strict?'details':undefined);
+    const prior=strict&&page.proof?.complete===true&&current(page.proof.observed)?await refreshAttached(db,w,data):data;
     if(page.changes.length){
       if(!strict)return null; // Native adapter also binds URL-only orders.
-      return {...common,...await persistEstados(db,w,page,day,data)};
+      return {...common,...await persistEstados(db,w,page,day,prior)};
     }
     const verified=baseline.verified===true && page.proof?.complete===true && current(page.proof.observed);
     const proof=page.proof;
@@ -113,7 +135,7 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
       .eq('work_item_id',w.id).eq('organization_id',w.organization_id).eq('source',source)
       .order('updated_at',{ascending:false}).order('id',{ascending:false}).limit(1);
     if(err)throw Error('DELTA_SIGNATURE_UNAVAILABLE');
-    const ok=verified&&!!last?.[0]&&baseline.signature===last[0].id+'/'+Date.parse(last[0].updated_at);
+    const ok=verified&&!!last?.[0]&&prior.value.signature===last[0].id+'/'+Date.parse(last[0].updated_at);
     if(verified&&!ok)throw Error('DELTA_LOCAL_BASELINE_CHANGED');
     return {...common,source_observed_at:proof?.observed,source_run_id:proof?.run,source_complete:ok,
       ok,persistencia_completa:ok,partial:!ok,code:ok?'DELTA_UNCHANGED':'SAMAI_INVENTORY_INCOMPLETE',
@@ -133,7 +155,7 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
   }
   const recent=result.ok&&!result.more&&proof.recent===true;
   const plan=recent&&proof.complete===true;
-  const complete=plan&&baseline.verified===true;
+  const complete=plan&&(baseline.verified===true||(strict&&await proveEmptyPP(db,w,data,result,day)));
   const cause=result.withheld_count?'PP_DELTA_REVIEW':!recent?proof.cause??'PP_DAILY_WINDOW_UNVERIFIED':
     !plan?'PP_DAILY_PLAN_UNVERIFIED':'PP_BASELINE_UNVERIFIED';
   return {...common,inserted_count:result.inserted_count,changed_rows:result.changed_rows,

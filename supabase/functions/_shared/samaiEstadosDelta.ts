@@ -14,6 +14,7 @@ export type Matter = {
   expectedParties?: { demandantes?: string | null; demandados?: string | null };
 };
 type Baseline = {
+  pending_documents?: Record<string, string>;
   verified: boolean;
   signature: string;
   revision: string;
@@ -27,6 +28,101 @@ function requireProof(b: unknown, code: string): asserts b {
 }
 const signature = (row: any) => row?.id + "/" + Date.parse(row?.updated_at);
 const documentKey = (s: string) => s.replace(/[\s|]/g, "").toLowerCase();
+
+// The attachment worker updates updated_at. Only an unchanged publication
+// with its exact verified primary PDF may rebind the stored local signature.
+export async function publicationSeal(row: any) {
+  const stable = Object.fromEntries(
+    Object.entries(row).filter(([k]) =>
+      !["updated_at", "pdf_storage_path", "pdf_available"].includes(k)
+    ).sort(([a], [b]) => a.localeCompare(b)),
+  );
+  const sha = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(stable)),
+  );
+  return Array.from(new Uint8Array(sha), (x) => x.toString(16).padStart(2, "0"))
+    .join("");
+}
+export async function attachedOnly(row: any, job: any, seal: string) {
+  const hash = row.raw_data?.raw_data?.hash_documento;
+  return row.pdf_available === true && !!row.pdf_storage_path &&
+    row.is_archived === false &&
+    job?.status === "downloaded" && job.storage_path === row.pdf_storage_path &&
+    job.remote_url === row.pdf_url && job.publicacion_id === row.id &&
+    typeof hash === "string" &&
+    /^[0-9a-f]{64}$/.test(documentKey(hash)) &&
+    job.validation_evidence?.reading?.sha256 === documentKey(hash) &&
+    await publicationSeal(row) === seal;
+}
+export async function refreshAttached(
+  db: any,
+  w: Matter,
+  prior: { value: Baseline; updated_at: string },
+) {
+  const base = prior.value, guards = { ...base.pending_documents };
+  const count = Object.keys(guards).length;
+  if (!base.verified || !count || count > 100 || !base.signature) return prior;
+  const cutoff = Number(base.signature.split("/")[1]);
+  if (!Number.isSafeInteger(cutoff)) return prior;
+  const select = (fields: string) =>
+    db.from("work_item_publicaciones").select(fields).eq("work_item_id", w.id)
+      .eq("organization_id", w.organization_id).eq("source", source).order(
+        "updated_at",
+        { ascending: false },
+      ).order("id", { ascending: false });
+  const head = await select("id,updated_at").limit(1);
+  if (
+    head.error || !head.data?.length ||
+    signature(head.data[0]) === base.signature
+  ) return prior;
+  const { data, error } = await select("*").gte(
+    "updated_at",
+    new Date(cutoff).toISOString(),
+  ).limit(count + 2);
+  if (
+    error || !data?.length || data.length > count + 1 ||
+    signature(data[0]) !== signature(head.data[0])
+  ) return prior;
+  let anchored = false;
+  for (const row of data) {
+    if (signature(row) === base.signature) {
+      anchored = true;
+      break;
+    }
+    if (!guards[row.id]) return prior;
+    const job = await db.from("estado_attachment_queue").select(
+      "publicacion_id,status,storage_path,remote_url,validation_evidence",
+    )
+      .eq("work_item_id", w.id).eq("organization_id", w.organization_id).eq(
+        "publicacion_id",
+        row.id,
+      )
+      .eq("remote_url", row.pdf_url).maybeSingle();
+    if (job.error || !(await attachedOnly(row, job.data, guards[row.id]))) {
+      return prior;
+    }
+    delete guards[row.id];
+    if (base.signature.split("/")[0] === row.id) anchored = true;
+  }
+  if (!anchored) return prior;
+  const stamp = {
+    value: {
+      ...base,
+      signature: signature(data[0]),
+      pending_documents: guards,
+    },
+    updated_at: new Date().toISOString(),
+  };
+  const written = await db.from("cron_state").update(stamp).eq(
+    "key",
+    "delta_scope_v1:" + w.id + ":" + source,
+  )
+    .eq("updated_at", prior.updated_at).eq("value->>revision", base.revision)
+    .select("value,updated_at").maybeSingle();
+  requireProof(!written.error && written.data, "COMMIT_UNCERTAIN");
+  return written.data as typeof prior;
+}
 
 export function planEstados(w: Matter, page: DeltaPage, day: string) {
   const p = page.proof;
@@ -167,9 +263,7 @@ export async function persistEstados(
       "raw_data->raw_data->>hash_documento.eq." + JSON.stringify(e.hash),
       "raw_data->>hash_documento.eq." + JSON.stringify(e.hash),
     ];
-    const { data, error } = await select(
-      "id,is_archived,raw_data,source,source_radicado,hash_fingerprint,title,annotation,pdf_url,pdf_storage_path,pdf_available,fecha_fijacion,fecha_providencia,published_at",
-    )
+    const { data, error } = await select("*")
       .or(f.join(",")).limit(2);
     requireProof(!error && Array.isArray(data), "SAMAI_LOOKUP");
     requireProof(
@@ -194,6 +288,7 @@ export async function persistEstados(
   };
   requireProof(bound(await latest()), "LOCAL_BASELINE_CHANGED");
   let inserted = 0, queued = 0;
+  const guards = { ...base.pending_documents };
   if (pending.length) {
     const { error } = await db.from("work_item_publicaciones").insert(pending);
     requireProof(!error || error.code === "23505", "SAMAI_INSERT");
@@ -204,6 +299,7 @@ export async function persistEstados(
     requireProof(row, "SAMAI_READBACK");
     known.add(row.id);
     if (row.pdf_available === true && row.pdf_storage_path) continue;
+    guards[row.id] = await publicationSeal(row);
     const job = await db.from("estado_attachment_queue").upsert({
       work_item_id: w.id,
       organization_id: w.organization_id,
@@ -225,7 +321,12 @@ export async function persistEstados(
     "LOCAL_BASELINE_CHANGED",
   );
   const stamp = {
-    value: { ...base, revision: page.next, signature: signature(last[0]) },
+    value: {
+      ...base,
+      revision: page.next,
+      signature: signature(last[0]),
+      pending_documents: guards,
+    },
     updated_at: new Date().toISOString(),
   };
   const written = await db.from("cron_state").update(stamp).eq("key", key).eq(
@@ -249,7 +350,7 @@ export async function persistEstados(
     queued_count: queued,
     delta_revision: page.next,
     more: !ok,
-    code: ok ? "SAMAI_ESTADOS_DELTA_VERIFIED" : "SAMAI_ESTADOS_DELTA_MORE",
+    code: ok ? "DELTA_CONFIRMED" : "SAMAI_ESTADOS_DELTA_MORE",
     result_code: ok ? "SUCCESS_WITH_DATA" : "PENDING_UPSTREAM",
   };
 }

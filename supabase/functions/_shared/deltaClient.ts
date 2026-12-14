@@ -7,6 +7,7 @@ export type DeltaChange = {
 };
 
 export type DeltaProof = {
+  inventory_empty?:boolean;
   recent?:boolean;
   cause?:string;
   observed: string | null;
@@ -109,6 +110,7 @@ function validate(
     }
     page.proof = { observed: p.observed, complete: p.complete, run: p.run };
     if(typeof p.recent==='boolean')page.proof.recent=p.recent;
+    if(source==='publicaciones'&&p.inventory_empty===true)page.proof.inventory_empty=true;
     if(typeof p.cause==='string'&&/^[A-Z0-9_]{1,90}$/.test(p.cause))page.proof.cause=p.cause;
   }
   return page;

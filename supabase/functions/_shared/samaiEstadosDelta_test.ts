@@ -1,4 +1,12 @@
-import { persistEstados, planEstados } from "./samaiEstadosDelta.ts";
+import {
+  attachedOnly,
+  persistEstados,
+  planEstados,
+  publicationSeal,
+  refreshAttached,
+} from "./samaiEstadosDelta.ts";
+import { responseCause } from "./syncTimelineVerdict.ts";
+import { proveEmptyPP } from "./ppDeltaDelivery.ts";
 import type { DeltaPage } from "./deltaClient.ts";
 const day = "2026-10-08",
   w = {
@@ -168,6 +176,13 @@ Deno.test("replay after interrupted queue, stale cursor and conflicting local da
   fail = false;
   const result = await run();
   check(
+    responseCause({
+      ...result,
+      provider_used: "samai_estados",
+      source_query_attempted: false,
+    }) === null,
+  );
+  check(
     result.ok && result.inserted_count === 0 && inserts === 1 && commits === 1,
   );
   prior.value.signature = "x/1";
@@ -175,4 +190,155 @@ Deno.test("replay after interrupted queue, stale cursor and conflicting local da
   saved.fecha_fijacion = null;
   await rejection("CONFLICT");
   check(commits === 1 && inserts === 1);
+});
+
+Deno.test("Verified primary attachment preserves the baseline, changes to evidence never do", async () => {
+  const original = {
+    id: "b",
+    raw_data: { raw_data: { hash_documento: "A".repeat(64) + "|" } },
+    is_archived: false,
+    fecha_fijacion: day,
+    pdf_url: "https://example.org/test",
+    updated_at: new Date(2).toISOString(),
+    pdf_available: false,
+  };
+  const seal = await publicationSeal(original);
+  const row = {
+    ...original,
+    pdf_available: true,
+    pdf_storage_path: "object",
+    updated_at: new Date(10).toISOString(),
+  };
+  const job = {
+    publicacion_id: "b",
+    status: "downloaded",
+    storage_path: "object",
+    remote_url: original.pdf_url,
+    validation_evidence: { reading: { sha256: "a".repeat(64) } },
+  };
+  check(await attachedOnly(row, job, seal));
+  for (
+    const edit of [{ fecha_fijacion: "2026-10-05" }, { is_archived: true }, {
+      title: "edited",
+    }, { pdf_storage_path: "other" }]
+  ) {
+    check(!await attachedOnly({ ...row, ...edit }, job, seal));
+  }
+  check(!await attachedOnly(row, { ...job, status: "failed" }, seal));
+  check(!await attachedOnly(row, { ...job, validation_evidence: {} }, seal));
+  const prior = {
+    updated_at: "t0",
+    value: {
+      verified: true,
+      radicado: w.radicado,
+      organization_id: w.organization_id,
+      signature: "b/2",
+      source: "samai_estados",
+      revision: "2",
+      pending_documents: { b: seal },
+    },
+  };
+  let touched: any = null;
+  const db = {
+    from: (name: string) => {
+      const q: any = {
+        select: () => q,
+        order: () => q,
+        eq: () => q,
+        gte: () => q,
+        limit: () => ({ data: [row] }),
+        update: (v: any) => {
+          touched = v;
+          return q;
+        },
+        maybeSingle: () => ({ data: name === "cron_state" ? touched : job }),
+      };
+      return q;
+    },
+  };
+  const refreshed = await refreshAttached(db, w, prior);
+  check(
+    refreshed.value.signature === "b/10" && refreshed.value.revision === "2" &&
+      Object.keys(refreshed.value.pending_documents!).length === 0,
+  );
+});
+
+Deno.test("No PP baseline from silence, absent plan, prior events, mismatched scopes or competing local rows", async () => {
+  const prior = {
+    updated_at: "t0",
+    value: {
+      source: "publicaciones",
+      organization_id: w.organization_id,
+      radicado: w.radicado,
+      verified: false,
+      revision: "0",
+      signature: null,
+    },
+  };
+  const origin = {
+    complete: true,
+    recent: true,
+    inventory_empty: true,
+    observed: day + "T11:00:00Z",
+    run: "run",
+  };
+  const result: any = {
+    origin,
+    ok: true,
+    more: false,
+    changed_rows: 0,
+    acknowledged_revision: "0",
+  };
+  let conflict = true, commits = 0;
+  const q: any = {
+    select: () => q,
+    eq: () => q,
+    limit: () => ({ data: conflict ? [{ id: "x" }] : [] }),
+    update: () => {
+      commits++;
+      return q;
+    },
+    maybeSingle: () => ({
+      data: { key: "delta_scope_v1:" + w.id + ":publicaciones" },
+    }),
+  };
+  const db = { from: () => q };
+  check(!await proveEmptyPP(db, w, prior, result, day));
+  conflict = false;
+  for (
+    const edit of [
+      { complete: false },
+      { recent: false },
+      { inventory_empty: false },
+      { run: null },
+      { observed: "2026-10-08T02:00:00Z" },
+    ]
+  ) {
+    check(
+      !await proveEmptyPP(db, w, prior, {
+        ...result,
+        origin: { ...origin, ...edit },
+      }, day),
+    );
+  }
+  for (
+    const edit of [{ ok: false }, { changed_rows: 1 }, {
+      acknowledged_revision: "1",
+    }, { more: true }]
+  ) {
+    check(!await proveEmptyPP(db, w, prior, { ...result, ...edit }, day));
+  }
+  check(
+    !await proveEmptyPP(
+      db,
+      { ...w, organization_id: "other" },
+      prior,
+      result,
+      day,
+    ),
+  );
+  check(
+    commits === 0 && await proveEmptyPP(db, w, prior, result, day) &&
+      Number(commits) === 1,
+  );
 });
