@@ -1,6 +1,6 @@
 import { readDelta } from './deltaClient.ts';
 import { planPP } from './ppInventory.ts';
-import { verifiedRecoveredPair } from './ppRecoveredPair.ts';
+import { scopedRecoveredRows, verifiedRecoveredPair } from './ppRecoveredPair.ts';
 import { pubArticleIdFromRow } from './canonicalPublicacionMapper.ts';
 
 import { persistEstados, refreshAttached, type Matter } from './samaiEstadosDelta.ts';
@@ -86,14 +86,16 @@ export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string
       'raw_data->raw_data->estado->>article_id.eq.'+id,'raw_data->raw_data->>sha256_auto.eq.'+sha,
       'raw_data->>sha256_auto.eq.'+sha,'raw_data->>key.like.estado:'+id+':*','raw_data->>key.like.individual:'+id+':*',
       'published_at.is.null','and(published_at.gte.'+date+'T00:00:00Z,published_at.lte.'+date+'T23:59:59.999999Z)'];
-    const found=await db.from('work_item_publicaciones').select(project+',organization_id,work_item_id,is_canonical,instancia_grado,provenance')
-      .eq('organization_id',w.organization_id).eq('work_item_id',w.id).or(filter.join(',')).limit(3);
-    if(found.error||found.data?.length!==2||!found.data.some((p:any)=>p.provenance?.pp_original_sheet_recovery))continue;
+    const found=await db.from('work_item_publicaciones').select(project+',organization_id,work_item_id,is_canonical,instancia_grado,provenance,archived_reason')
+      .eq('organization_id',w.organization_id).eq('work_item_id',w.id).or(filter.join(',')).limit(11);
+    if(found.error||!Array.isArray(found.data)||found.data.length>10)continue;
+    const pair=scopedRecoveredRows(group,found.data,ctx);
+    if(pair.length!==2||!pair.some((p:any)=>p.provenance?.pp_original_sheet_recovery))continue;
     const receipts=await db.from('estado_attachment_queue')
       .select('id,organization_id,work_item_id,publicacion_id,remote_url,status,storage_path,validation_evidence')
-      .eq('organization_id',w.organization_id).eq('work_item_id',w.id).in('publicacion_id',found.data.map((p:any)=>p.id)).limit(21);
+      .eq('organization_id',w.organization_id).eq('work_item_id',w.id).in('publicacion_id',pair.map((p:any)=>p.id)).limit(21);
     if(receipts.error||!Array.isArray(receipts.data)||receipts.data.length>20||
-      !verifiedRecoveredPair(group,found.data,receipts.data,ctx,day))continue;
+      !verifiedRecoveredPair(group,pair,receipts.data,ctx,day))continue;
     withheld-=group.length;known++;verified+=2;recovered++;
   }
   const ok=!withheld&&!pending;

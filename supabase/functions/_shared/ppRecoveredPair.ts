@@ -25,6 +25,39 @@ function receipt(row: any, queue: any[], sha: string, count: number, ctx: Contex
     : false;
 }
 
+// A null publication date expands the collision lookup across the matter.
+// Discard only a retired placeholder explicitly merged under a DIFFERENT
+// native article. Unidentified, active and same-article candidates still veto.
+export function scopedRecoveredRows(group: any[], candidates: any[], ctx: Context) {
+  const current = group[0]?.estado?.article_id;
+  const pair = candidates.filter((p) => p.raw_data?.article_id === current);
+  if (pair.length !== 2) return candidates;
+  return candidates.filter((p) => {
+    const id = p.raw_data?.article_id, native = p.raw_data?.raw_data;
+    if (
+      p.is_archived !== true || p.archived_reason !== "NULL_DATE_ORPHAN_MERGED_ON_INSERT" ||
+      p.published_at !== null || p.fecha_fijacion !== null || p.pdf_available !== false ||
+      p.source !== "publicaciones" || p.work_item_id !== ctx.work_item_id ||
+      p.organization_id !== ctx.organization_id || p.source_radicado !== ctx.source_radicado ||
+      p.tipo_publicacion !== "Estado Electrónico" || !p.hash_fingerprint ||
+      typeof id !== "string" || !/^[1-9]\d{0,17}$/.test(id) || id === current ||
+      native?.estado?.article_id !== id || native.documento_atribucion?.radicado !== ctx.source_radicado ||
+      !p.raw_data?.key?.startsWith?.("estado:" + id + ":") ||
+      (p.raw_data?.estado?.article_id != null && p.raw_data.estado.article_id !== id)
+    ) return true;
+    return pair.some((x) =>
+      x.hash_fingerprint === p.hash_fingerprint || (p.pdf_url && p.pdf_url === x.pdf_url) ||
+      (p.pdf_storage_path && p.pdf_storage_path === x.pdf_storage_path)
+    ) ||
+      group.some((x) =>
+        x.sha256_auto === native.sha256_auto || x.sha256_auto === p.raw_data.sha256_auto ||
+        (x.gcs_url_pdf_estado && x.gcs_url_pdf_estado === native.gcs_url_pdf_estado) ||
+        (x.gcs_url_pdf_actuacion && x.gcs_url_pdf_actuacion === native.gcs_url_pdf_actuacion) ||
+        x.documentos_pdf?.some?.((d: any) => d.pdf_url && d.pdf_url === p.pdf_url)
+      );
+  });
+}
+
 export function verifiedRecoveredPair(group: any[], local: any[], queue: any[], ctx: Context, day: string) {
   try {
     const rad = ctx.source_radicado, first = group[0], id = first.estado.article_id;

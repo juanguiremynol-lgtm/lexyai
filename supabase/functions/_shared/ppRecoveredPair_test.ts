@@ -1,11 +1,50 @@
 import { strict as assert } from "node:assert";
-import { verifiedRecoveredPair } from "./ppRecoveredPair.ts";
+import { scopedRecoveredRows, verifiedRecoveredPair } from "./ppRecoveredPair.ts";
 import { planPP } from "./ppInventory.ts";
 import { deliverPPDelta } from "./ppDeltaDelivery.ts";
 
 const rad = "05001400300120260012300",
   ctx = { work_item_id: "work", organization_id: "org", source_radicado: rad };
 const day = "2026-12-14", pub = "2026-12-01", fix = "2026-12-02", id = "123";
+Deno.test("a merged placeholder with no date belongs only to its own article", () => {
+  const { group, local } = make();
+  const old = {
+    ...ctx,
+    source: "publicaciones",
+    is_archived: true,
+    archived_reason: "NULL_DATE_ORPHAN_MERGED_ON_INSERT",
+    published_at: null,
+    fecha_fijacion: null,
+    pdf_available: false,
+    tipo_publicacion: "Estado Electrónico",
+    hash_fingerprint: "other",
+    raw_data: {
+      article_id: "901",
+      key: "estado:901:90:",
+      raw_data: {
+        estado: { article_id: "901" },
+        documento_atribucion: { radicado: rad },
+      },
+    },
+  };
+  const rows = (x: any) => scopedRecoveredRows(group, [x, ...local], ctx);
+  assert.deepEqual(rows(old), local);
+  for (
+    const bad of [
+      { ...old, is_archived: false },
+      { ...old, archived_reason: "other" },
+      { ...old, pdf_available: true },
+      { ...old, raw_data: null },
+      { ...old, raw_data: { ...old.raw_data, article_id: id } },
+      { ...old, hash_fingerprint: local[0].hash_fingerprint },
+      { ...old, pdf_url: local[1].pdf_url },
+      { ...old, raw_data: { ...old.raw_data, sha256_auto: sha } },
+      { ...old, organization_id: "other" },
+    ]
+  ) {
+    assert.equal(rows(bad).length, 3);
+  }
+});
 const sha = "a".repeat(64), sheetSha = "b".repeat(64), rawSha = "c".repeat(64), crop = "d".repeat(64);
 const bucket = "https://storage.googleapis.com/andromeda-pp-documentos-2026/" + rad + "/";
 const proxy = (key: string) =>
