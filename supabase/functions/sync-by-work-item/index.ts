@@ -25,7 +25,7 @@ import { fetchStoredSamaiPage } from '../_shared/samaiStoredActPages.ts';
 import { assessDeliveryRow, beginDelivery, finishDelivery, type Delivery } from '../_shared/samaiStoredDelivery.ts';
 import { ensureSamaiStoredContinuation, samaiContinuationStop, SamaiContinuationError } from '../_shared/samaiStoredContinuation.ts';
 import { normalizeSamaiActuaciones } from '../_shared/providerAdapters/samaiAdapter.ts';
-import { actChanges, acknowledgeChanges, readCandidates, sameNative, type ActChanges } from '../_shared/actDeltaDelivery.ts';
+import { actChanges, acknowledgeChanges, conflictingFiling, readCandidates, sameNative, type ActChanges } from '../_shared/actDeltaDelivery.ts';
 import { validRetry, retryMatches, type DeltaRetry } from '../_shared/deltaRetry.ts';
 import { failureBucket, redundantSuccessTrace, type FailureLedger } from '../_shared/syncFailureEvidence.ts';
 
@@ -3539,7 +3539,8 @@ Deno.serve(withSyncTimeline(async (req) => {
       const historical=delivery ? assessDeliveryRow(delivery,act,knownActRows,decision,linkage.consecutivo??'00') : null;
       if(delta){
         const prior=existingActsForDedup.filter(row=>sameNative(row,act,delta!.source));
-        if(prior.length>1 || (prior.length && (decision.kind!=='match'||prior[0].id!==decision.row.id)) ||
+        if(prior.length>1 || (delta.source==='samai' && prior.length===1 && conflictingFiling(prior[0],act)) ||
+          (prior.length && (decision.kind!=='match'||prior[0].id!==decision.row.id)) ||
           (decision.kind==='match' && !prior.length)){
           persistLedger.parsed++;persistLedger.rejected++;result.errors.push('DELTA_NATIVE_IDENTITY_REVIEW');
           continue;
@@ -4017,10 +4018,20 @@ Deno.serve(withSyncTimeline(async (req) => {
       return jsonResponse(receipt, receipt.ok ? 200 : 409);
     }
     if(delta){
-      const confirmed=!result.errors.length&&persistenceIsComplete(persistLedger)&&
+      const hearingOnly=exclusivelyHearingReview(result.errors,hearingReviews);
+      const confirmed=(!result.errors.length||hearingOnly)&&persistenceIsComplete(persistLedger)&&
         await acknowledgeChanges(supabase,workItem,delta,batchRows);
       if(!confirmed)return jsonResponse({...result,ok:false,partial:true,source_complete:false,
         persistencia_completa:false,code:'DELTA_PERSISTENCE_UNCONFIRMED'},200);
+      if(hearingOnly){
+        const delivered=!delta.pending && (workItem.workflow_type!=='TUTELA'||unionConfirmed) &&
+          delta.page.next===delta.page.head;
+        result.hearing_document_review={count:hearingReviews.length,references:hearingReviews.slice(0,25),
+          only_unresolved_effect:delivered};
+        if(delivered)return jsonResponse({...result,ok:false,partial:true,source_complete:true,
+          persistencia_completa:true,source_query_attempted:false,code:'POST_INGEST_EFFECTS_PENDING',
+          source_run_id:delta.run,delta_revision:delta.page.head,changed_rows:batchRows.length},200);
+      }
       if(delta.pending || (workItem.workflow_type==='TUTELA'&&!unionConfirmed) || delta.page.next!==delta.page.head) return jsonResponse({...result,ok:false,partial:true,
         source_complete:false,persistencia_completa:false,result_code:'PENDING_UPSTREAM',
         code:workItem.workflow_type==='TUTELA'?'TUTELA_UNION_PENDING':delta.pending?'DELTA_BASELINE_UNVERIFIED':'DELTA_MORE_CHANGES',

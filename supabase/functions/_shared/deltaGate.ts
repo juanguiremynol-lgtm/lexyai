@@ -23,6 +23,10 @@ export async function deltaSignature(db: any, w: Matter, source: string): Promis
     .order("updated_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(1);
+  // Only a separately audited CPNU baseline can ever authorize this value.
+  // A missing row, a failed count or an empty change page is not a baseline.
+  if (!error && source === "cpnu" && count === 0 && Array.isArray(data) && data.length === 0)
+    return "0/cpnu/empty";
   if (error || !Number.isSafeInteger(count) || count < 1 ||
     !Array.isArray(data) || data.length !== 1) return null;
   const latest = data[0];
@@ -55,12 +59,18 @@ export async function deltaStatus(
       !/^(?:0|[1-9][0-9]{0,63})$/.test(v.revision) ||
       typeof v.signature !== "string" || !v.signature) return null;
 
+    if (v.signature === "0/cpnu/empty" &&
+        (source !== "cpnu" || v.revision !== "0" || v.verified !== true ||
+         v.verified_baseline?.reason !== "CPNU_FOUND_EMPTY" || v.verified_baseline?.n !== 0 ||
+         !Number.isFinite(Date.parse(v.verified_baseline?.observed)))) return null;
     if(!key) throw Error("DELTA_KEY_UNAVAILABLE");
     const page = await readDelta(Deno.env.get("ANDROMEDA_BASE_URL") || defaultBase, key,
       w.radicado, source, v.revision,30,details===true?'details':undefined);
     const proof = page.proof;
     if (!proof?.complete || !proof.observed) throw Error('DELTA_SOURCE_INCOMPLETE');
     const observedAt = Date.parse(proof.observed);
+    if(v.signature === "0/cpnu/empty" && observedAt < Date.parse(v.verified_baseline.observed))
+      throw Error("DELTA_CONFIRMATION_PENDING");
     const confirmedToday = observedAt <= Date.now() && calendar.format(observedAt) === day;
     if(page.changes.some(c=>c.op!=='UPSERT')) throw Error('DELTA_CHANGE_REVIEW_PENDING');
     if(!confirmedToday || (page.next!==page.head && (!details || !page.changes.length)))

@@ -70,6 +70,27 @@ Deno.test("the gate reuses only unchanged, verified, current evidence", async (t
       equal(reqs.at(-1)?.url, base + "/v1/cambios/" + w.radicado + "?source=cpnu&after=0&limit=30");
       body = page;
     });
+    await t.step("only an audited empty CPNU case with a fresh complete read is unchanged", async () => {
+      const cp = { ...receipt, source: "cpnu", revision: "0", signature: "0/cpnu/empty",
+        verified_baseline: { reason: "CPNU_FOUND_EMPTY", observed, n: 0 } };
+      const empty = { count: 0, data: [], error: null };
+      const proof0 = { ...proof, run: null };
+      const p = { ...page, source: "cpnu", after: "0", head: "0", next: "0", proof: proof0 };
+      body = p;
+      equal(await deltaGate(fixture(cp, empty).db, w, "cpnu", day), { observed, revision: "0", run: null });
+      for (const patch of [{ verified: false }, { verified_baseline: {} }, { revision: "1" }])
+        equal(await deltaGate(fixture({ ...cp, ...patch }, empty).db, w, "cpnu", day), null);
+      for (const patch of [{ count: null }, { error: {} }, { count: 1, data: [latest] }])
+        equal(await deltaGate(fixture(cp, { ...empty, ...patch }).db, w, "cpnu", day), null);
+      for (const patch of [{ complete: false }, { observed: "2026-12-12T03:19:59.000Z" }, {observed: null}]) {
+        body = { ...p, proof: { ...proof0, ...patch } };
+        equal(await deltaGate(fixture(cp, empty).db, w, "cpnu", day), null);
+      }
+      body = { ...p, head:"1", next:"1", changes:[{revision:"1",op:"UPSERT",entity:"cpnu_snapshots",ref:"1/7"}] };
+      equal(await deltaGate(fixture(cp,empty).db, w, "cpnu", day), null);
+      equal((await deltaStatus(fixture(cp, empty).db,w,"cpnu",day,"probe"))?.page.changes.length,1);
+      body = page;
+    });
     await t.step("no request for first visit, mismatched context or unverified receipt", async () => {
       const count = reqs.length;
       for (const prior of [null, ...[{ verified: false }, { verified: "true" }, { revision: "01" },

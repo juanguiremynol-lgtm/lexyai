@@ -2,7 +2,7 @@ import {deltaStatus,deltaSignature} from './deltaGate.ts';
 import {normalizeCpnuActuaciones} from './providerAdapters/cpnuAdapter.ts';
 import {normalizeSamaiActuaciones} from './providerAdapters/samaiAdapter.ts';
 import {toOrchestratorResult} from './providerAdapters/bridge.ts';
-import {originFromRow, sameStoredEvidence} from './actOriginIdentity.ts';
+import {extractActOrigin,originFromRow, sameStoredEvidence} from './actOriginIdentity.ts';
 import {ACT_IDENTITY_SELECT_COLUMNS} from './actBatchState.ts';
 type Matter={id:string,organization_id:string,radicado:string};
 const clean=(s:unknown)=>String(s??'').trim().replace(/^0+(?=\d)/,'');
@@ -44,22 +44,77 @@ export function sameNative(row:any,act:any,source:string){
   if(source==='samai'&&raw.source_act_id&&raw.source_act_id===act.raw_data?.source_act_id)return true;
   return originFromRow(row).indice===clean(act.indice);
 }
-export function sameContent(row:any,act:any,source:string){
+const text=(s:unknown)=>String(s??'').trim();
+const caption=(t:string,n:string)=>t+(n?' - '+n:'');
+const proc=(r:any)=>clean(r.raw_data?._idProceso??r.raw_data?.idProceso);
+export function sameContent(row:any,act:any,source:string,peers:any[]=[]){
   if(!sameNative(row,act,source)||row.act_date!==act.fecha||
     (row.fecha_registro_source||null)!==(act.fecha_registro||null))return false;
-  if(source==='cpnu' && clean(row.raw_data?._idProceso??row.raw_data?.idProceso)!==clean(act.raw_data?._idProceso))return false;
+  const raw=row.raw_data??{};
+  const title=text(act.actuacion), note=text(act.anotacion);
+  if(source==='cpnu'){
+    const process=clean(act.raw_data?._idProceso);
+    if(!process||proc(row)!==process||!title)return false;
+    const storedTitle=text(raw.actuacion), storedNote=text(raw.anotacion);
+    if(storedNote && storedNote!==note)return false;
+    if(storedTitle && storedTitle.toLowerCase()!==title.toLowerCase())return false;
+    if(sameStoredEvidence(row,caption(title,note),true))return true;
+    if(!storedTitle||storedNote!==note)return false;
+    const canonical=caption(storedTitle,note);
+    if(sameStoredEvidence(row,canonical,true))return true;
+    // A legacy consolidation sometimes copied a sibling's immutable caption.
+    // The canonical summary and full native fields must independently agree.
+    // Require a unique, separate owner for that caption in the same process.
+    if(!note||text(row.event_summary)!==canonical||clean(raw.origen_indice)!==clean(act.indice)||
+      clean(raw.indice)!==clean(act.indice)||!row.hash_fingerprint)return false;
+    return peers.filter(p=>p.id!==row.id&&p.source==='cpnu'&&proc(p)===process&&p.act_date===row.act_date&&
+      p.fecha_registro_source===row.fecha_registro_source&&p.hash_fingerprint&&p.hash_fingerprint!==row.hash_fingerprint&&
+      clean(p.raw_data?.indice)&&clean(p.raw_data.indice)!==clean(act.indice)&&
+      clean(p.raw_data.origen_indice)===clean(p.raw_data.indice)&&text(p.raw_data.actuacion)===storedTitle&&
+      text(p.raw_data.anotacion)&&text(p.raw_data.anotacion)!==note&&
+      p.description===row.description&&p.description===caption(storedTitle,text(p.raw_data.anotacion))).length===1;
+  }
   if(source==='samai'&&row.raw_data?.source_act_id&&row.raw_data.source_act_id!==act.raw_data?.source_act_id)return false;
+  if(source==='samai'&&conflictingFiling(row,act))return false;
   return sameStoredEvidence(row,act.actuacion+(act.anotacion?' - '+act.anotacion:''),true);
+}
+
+// A matching immutable description alone used to mask another filing in raw_data.
+export function conflictingFiling(row:any,act:any){
+  const ids=[originFromRow(row).solicitud,text(row.raw_data?.origen_solicitud),
+    extractActOrigin({anotacion:row.raw_data?.anotacion}).solicitud,
+    extractActOrigin({anotacion:act.anotacion}).solicitud].filter(Boolean);
+  return new Set(ids).size>1;
 }
 export async function acknowledgeChanges(db:any,w:Matter,d:ActChanges,refs:{id:string,fingerprint:string}[]){
   const ids=refs.map(r=>r.id);
   if(!ids.length||new Set(ids).size!==ids.length||ids.length!==d.actuaciones.length)return false;
   const {data,error}=await db.from('sync_act_identity_candidates_20261108').select(ACT_IDENTITY_SELECT_COLUMNS)
     .eq('work_item_id',w.id).eq('is_archived',false).in('id',ids);
-  if(error||!Array.isArray(data)||data.length!==ids.length||!refs.every((r,i)=>data.some(row=>
-    row.id===r.id&&r.fingerprint&&row.hash_fingerprint===r.fingerprint&&sameContent(row,d.actuaciones[i],d.source))))return false;
+  if(error||!Array.isArray(data)||data.length!==ids.length)return false;
+  const exceptions=[];
+  for(const [i,r] of refs.entries()){
+    const row=data.find(row=>row.id===r.id);
+    if(!row||!r.fingerprint||row.hash_fingerprint!==r.fingerprint)return false;
+    if(!sameContent(row,d.actuaciones[i],d.source))exceptions.push({row,act:d.actuaciones[i]});
+  }
+  if(exceptions.length){
+    if(d.source!=='cpnu')return false;
+    const days=[...new Set(exceptions.map(e=>e.row.act_date))];
+    // Only the affected dates, without documents or full provider payloads.
+    const extra=await db.from('work_item_acts').select('id,source,act_date,fecha_registro_source,hash_fingerprint,description,event_summary,indice:raw_data->>indice,origin:raw_data->>origen_indice,proc:raw_data->>_idProceso,title:raw_data->>actuacion,note:raw_data->>anotacion')
+      .eq('work_item_id',w.id).eq('organization_id',w.organization_id).eq('source','cpnu')
+      .eq('is_archived',false).in('act_date',days).limit(201);
+    if(extra.error||!Array.isArray(extra.data)||extra.data.length>=201)return false;
+    const peers=extra.data.map((p:any)=>({...p,raw_data:{indice:p.indice,origen_indice:p.origin,
+      _idProceso:p.proc,actuacion:p.title,anotacion:p.note}}));
+    for(const {row,act} of exceptions){
+      const fresh=peers.find((p:any)=>p.id===row.id&&p.hash_fingerprint===row.hash_fingerprint);
+      if(!fresh||!sameContent(fresh,act,d.source,peers))return false;
+    }
+  }
   const signature=await deltaSignature(db,w,d.source);
-  if(!signature)return false;
+  if(!signature||signature==='0/cpnu/empty')return false;
   const {data:saved,error:failure}=await db.from('cron_state').update({value:{...d.prior,revision:d.page.next,
     signature,observed:d.observed,run:d.run},updated_at:new Date().toISOString()})
     .eq('key','delta_verified_v1:'+w.id+':'+d.source).eq('value->>organization_id',w.organization_id)
