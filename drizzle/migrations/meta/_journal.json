@@ -834,6 +834,13 @@
       "when": 1796927910799,
       "tag": "0118_peticion_existing_mcp_enable_20261205",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1797256354533,
+      "tag": "0119_source_quality_delta_20261214",
+      "breakpoints": true
     }
   ]
 }
