@@ -1,5 +1,6 @@
 import { readDelta } from './deltaClient.ts';
 import { planPP } from './ppInventory.ts';
+import { verifiedRecoveredPair } from './ppRecoveredPair.ts';
 import { pubArticleIdFromRow } from './canonicalPublicacionMapper.ts';
 
 import { persistEstados, refreshAttached, type Matter } from './samaiEstadosDelta.ts';
@@ -23,11 +24,12 @@ export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string
   // Preflight rejects collisions within the incoming page before any writes.
   const preflight=planPP(records,[],ctx,day);
   const safe=new Set(preflight.insert.map(r=>pubArticleIdFromRow(r)));
-  let inserted=0,known=0,withheld=preflight.withheld,verified=0,queued=0;
+  let inserted=0,known=0,withheld=preflight.withheld,verified=0,queued=0,recovered=0;
+  const held = new Set<string>();
   const pending=page.changes.filter(x=>x.op!=='UPSERT').length;
   for(const record of records){
     const id=String(record.estado?.article_id);
-    if(!safe.has(id))continue;
+    if(!safe.has(id)){held.add(id);continue;}
     const rows=preflight.insert.filter(r=>pubArticleIdFromRow(r)===id);
     const date=rows[0].published_at!.slice(0,10);
     const sha=String(record.sha256_auto);
@@ -48,7 +50,7 @@ export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string
     };
     const existing=await lookup();
     const plan=planPP([record],existing,ctx,day);
-    if(plan.withheld){withheld++;continue;}
+    if(plan.withheld){held.add(id);withheld++;continue;}
     if(plan.insert.length){
       // Ordinary upsert can overwrite evidence on structural conflict.
       // One transactional insert for both roles, retaining the database uniqueness checks.
@@ -70,6 +72,30 @@ export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string
       queued+=job.data?.length??0;
     }
   }
+  // A native order and its table extract may arrive as two references. Only
+  // read back the exact reviewed pair. This path cannot write publications,
+  // merge ambiguous references or advance a cursor across an unresolved row.
+  for(const id of held){
+    const group=records.filter(x=>String(x.estado?.article_id)===id);
+    const first=group[0],sha=first?.sha256_auto,date=first?.estado?.fecha_publicacion_portal;
+    if(!/^[1-9]\d{0,17}$/.test(id)||!group.length||group.length>2||group.length>withheld||
+      !/^[a-f0-9]{64}$/.test(sha)||!/^\d{4}-\d{2}-\d{2}$/.test(date)||
+      group.some(x=>x.sha256_auto!==sha)||records.some(x=>String(x.estado?.article_id)!==id&&
+        (x.sha256_auto===sha||x.estado?.fecha_publicacion_portal===date)))continue;
+    const filter=['raw_data->>article_id.eq.'+id,'raw_data->estado->>article_id.eq.'+id,
+      'raw_data->raw_data->estado->>article_id.eq.'+id,'raw_data->raw_data->>sha256_auto.eq.'+sha,
+      'raw_data->>sha256_auto.eq.'+sha,'raw_data->>key.like.estado:'+id+':*','raw_data->>key.like.individual:'+id+':*',
+      'published_at.is.null','and(published_at.gte.'+date+'T00:00:00Z,published_at.lte.'+date+'T23:59:59.999999Z)'];
+    const found=await db.from('work_item_publicaciones').select(project+',organization_id,work_item_id,is_canonical,instancia_grado,provenance')
+      .eq('organization_id',w.organization_id).eq('work_item_id',w.id).or(filter.join(',')).limit(3);
+    if(found.error||found.data?.length!==2||!found.data.some((p:any)=>p.provenance?.pp_original_sheet_recovery))continue;
+    const receipts=await db.from('estado_attachment_queue')
+      .select('id,organization_id,work_item_id,publicacion_id,remote_url,status,storage_path,validation_evidence')
+      .eq('organization_id',w.organization_id).eq('work_item_id',w.id).in('publicacion_id',found.data.map((p:any)=>p.id)).limit(21);
+    if(receipts.error||!Array.isArray(receipts.data)||receipts.data.length>20||
+      !verifiedRecoveredPair(group,found.data,receipts.data,ctx,day))continue;
+    withheld-=group.length;known++;verified+=2;recovered++;
+  }
   const ok=!withheld&&!pending;
   // Explicit gap repair never moves the forward cursor.
   if(!articles && ok && (page.next!==after||!prior)){
@@ -82,7 +108,7 @@ export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string
   return {ok,code:ok?'PP_DELTA_ACCOUNTED':'PP_DELTA_REVIEW',reconciliation:true,source_only:source,
     source_complete:false,aggregate_scope_complete:false,source_query_attempted:false,
     inserted_count:inserted,verified_count:verified,known_count:known,withheld_count:withheld+pending,
-    queued_count:queued,changed_rows:records.length,source_observed_at:page.proof?.observed??null,
+    queued_count:queued,recovered_pairs:recovered,changed_rows:records.length,source_observed_at:page.proof?.observed??null,
     pp_window_confirmed:false,inventory_accounted:ok,more:page.next!==page.head,
     origin:page.proof,acknowledged_revision:articles?null:ok?page.next:after};
 }
