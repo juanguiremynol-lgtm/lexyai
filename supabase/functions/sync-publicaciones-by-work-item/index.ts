@@ -2184,7 +2184,8 @@ Deno.serve(withSyncTimeline(async (req) => {
             .eq('provider_key',channel).eq('scope','PUBS').maybeSingle();
           if(error)throw Error('DELTA_SCOPE_UNAVAILABLE');
           if(link?.enabled===true){
-            const fast=await monitorDelta(supabase,{id:work_item_id,organization_id:workItem.organization_id,radicado:normalizedRadicado},
+            const fast=await monitorDelta(supabase,{id:work_item_id,organization_id:workItem.organization_id,radicado:normalizedRadicado,
+              expectedParties:{demandantes:(workItem as any).demandantes??null,demandados:(workItem as any).demandados??null}},
               new Date(Date.now()-18000000).toISOString().slice(0,10),channel,strictDelta);
             if(fast)return jsonResponse(workItem.workflow_type==='TUTELA'
               ? {...fast,source_only:channel,aggregate_scope_complete:false} : fast,200);

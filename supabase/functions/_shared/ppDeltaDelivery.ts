@@ -2,7 +2,7 @@ import { readDelta } from './deltaClient.ts';
 import { planPP } from './ppInventory.ts';
 import { pubArticleIdFromRow } from './canonicalPublicacionMapper.ts';
 
-type Matter={id:string;organization_id:string;radicado:string};
+import { persistEstados, type Matter } from './samaiEstadosDelta.ts';
 const endpoint='https://andromeda-read-api-11974381924.us-central1.run.app';
 const check=(b:boolean,c:string)=>{if(!b)throw new Error(c);};
 const project='id,source,source_radicado,raw_data,hash_fingerprint,tipo_publicacion,title,pdf_url,pdf_available,pdf_storage_path,published_at,fecha_fijacion,fecha_providencia,is_archived,recurso_consecutivo';
@@ -91,7 +91,7 @@ export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string
  * case's historical check is independent from its current source run. */
 export async function monitorDelta(db:any,w:Matter,day:string,source:'publicaciones'|'samai_estados', strict=false){
   const key='delta_scope_v1:'+w.id+':'+source;
-  const {data,error}=await db.from('cron_state').select('value').eq('key',key).maybeSingle();
+  const {data,error}=await db.from('cron_state').select('value,updated_at').eq('key',key).maybeSingle();
   if(error)throw Error('DELTA_SCOPE_UNAVAILABLE');
   const baseline=data?.value;
   if(!baseline || baseline.radicado!==w.radicado || baseline.organization_id!==w.organization_id ||
@@ -102,15 +102,10 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
     new Date(Date.parse(v)-18000000).toISOString().slice(0,10)===day;
   if(source==='samai_estados'){
     const page=await readDelta(Deno.env.get('ANDROMEDA_BASE_URL')||endpoint,Deno.env.get('ANDROMEDA_API_KEY')||'',
-      w.radicado,source,baseline.revision);
+      w.radicado,source,baseline.revision,30,strict?'details':undefined);
     if(page.changes.length){
       if(!strict)return null; // Native adapter also binds URL-only orders.
-      // The SAMAI changes feed names changes but does not carry verified
-      // order URLs. Never acknowledge an undelivered revision.
-      const code='SAMAI_ESTADOS_DELTA_NEEDS_ADAPTER';
-      return {...common,ok:false,partial:true,source_complete:false,persistencia_completa:false,
-        result_code:'PENDING_UPSTREAM',code,error_code:code,changed_rows:page.changes.length,
-        delta_revision:baseline.revision,source_observed_at:page.proof?.observed};
+      return {...common,...await persistEstados(db,w,page,day,data)};
     }
     const verified=baseline.verified===true && page.proof?.complete===true && current(page.proof.observed);
     const proof=page.proof;
