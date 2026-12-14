@@ -68,7 +68,8 @@ export function sameContent(row:any,act:any,source:string,peers:any[]=[]){
     if(!note||text(row.event_summary)!==canonical||clean(raw.origen_indice)!==clean(act.indice)||
       clean(raw.indice)!==clean(act.indice)||!row.hash_fingerprint)return false;
     return peers.filter(p=>p.id!==row.id&&p.source==='cpnu'&&proc(p)===process&&p.act_date===row.act_date&&
-      p.fecha_registro_source===row.fecha_registro_source&&p.hash_fingerprint&&p.hash_fingerprint!==row.hash_fingerprint&&
+      (p.fecha_registro_source===row.fecha_registro_source || p.confirmedInPage===true)&&
+      p.hash_fingerprint&&p.hash_fingerprint!==row.hash_fingerprint&&
       clean(p.raw_data?.indice)&&clean(p.raw_data.indice)!==clean(act.indice)&&
       clean(p.raw_data.origen_indice)===clean(p.raw_data.indice)&&text(p.raw_data.actuacion)===storedTitle&&
       text(p.raw_data.anotacion)&&text(p.raw_data.anotacion)!==note&&
@@ -106,8 +107,14 @@ export async function acknowledgeChanges(db:any,w:Matter,d:ActChanges,refs:{id:s
       .eq('work_item_id',w.id).eq('organization_id',w.organization_id).eq('source','cpnu')
       .eq('is_archived',false).in('act_date',days).limit(201);
     if(extra.error||!Array.isArray(extra.data)||extra.data.length>=201)return false;
-    const peers=extra.data.map((p:any)=>({...p,raw_data:{indice:p.indice,origen_indice:p.origin,
-      _idProceso:p.proc,actuacion:p.title,anotacion:p.note}}));
+    const peers=extra.data.map((p:any)=>{
+      const peer={...p,raw_data:{indice:p.indice,origen_indice:p.origin,
+        _idProceso:p.proc,actuacion:p.title,anotacion:p.note}};
+      // Two filings on one day may be registered on different days. Accept
+      // that only if this page also verifies the sibling's own native dates.
+      const i=refs.findIndex(r=>r.id===p.id&&r.fingerprint===p.hash_fingerprint);
+      return {...peer,confirmedInPage:i>=0 && sameContent(peer,d.actuaciones[i],'cpnu')};
+    });
     for(const {row,act} of exceptions){
       const fresh=peers.find((p:any)=>p.id===row.id&&p.hash_fingerprint===row.hash_fingerprint);
       if(!fresh||!sameContent(fresh,act,d.source,peers))return false;

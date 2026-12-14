@@ -34,7 +34,7 @@ import { failureBucket, redundantSuccessTrace, type FailureLedger } from '../_sh
 const HISTORICAL_REPAIR_SCOPE: HistoricalRepairScope | null = null;
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { normalizeTraceError } from "../_shared/normalizeError.ts";
-import { withSyncTimeline } from "../_shared/syncTimeline.ts";
+import { recordSyncTimelineEvent, withSyncTimeline } from "../_shared/syncTimeline.ts";
 import { occurredByToday, persistenceIsComplete, requiredSourcesComplete, ingestionOutcome, recordEmptyInitialCompletion } from "../_shared/syncCompletion.ts";
 import { isCronCaller } from "../_shared/cronAuth.ts";
 import { canonicalizeRole, parseSujetosProcesalesString } from "../_shared/partyNormalization.ts";
@@ -1724,8 +1724,13 @@ Deno.serve(withSyncTimeline(async (req) => {
     let unionConfirmed=false;
     const deltaDay=new Date(Date.now()-18000000).toISOString().slice(0,10);
     const strictDelta=payload._stored_delta_only;
+    // A stored continuation may recheck an unchanged CPNU cursor in a tutela.
+    // It cannot advance a cursor or complete the joint CPNU/SAMAI gate.
+    const tutelaProbe=workItem.workflow_type==='TUTELA' && !!strictDelta &&
+      validRetry(strictDelta,deltaDay,workItem.workflow_type,true);
     if (Object.hasOwn(payload,'_stored_delta_only') &&
-      (!strictDelta || !storedActsRequested || batchRequested || !validRetry(strictDelta,deltaDay,workItem.workflow_type))) {
+      (!strictDelta || !storedActsRequested || batchRequested ||
+       (!tutelaProbe && !validRetry(strictDelta,deltaDay,workItem.workflow_type)))) {
       return errorResponse('DELTA_RETRY_CONTEXT','La recuperación incremental no corresponde al ciclo activo.',409,traceId);
     }
     const loadDelta=async (source:'cpnu'|'samai')=>{
@@ -2003,7 +2008,20 @@ Deno.serve(withSyncTimeline(async (req) => {
        ['CGP','LABORAL','EJECUTIVO','PENAL_906'].includes(workItem.workflow_type)){
       try{delta=await loadDelta('cpnu');}catch(e){return deltaFailure('cpnu',e);}
     }
-    if(strictDelta&&!delta) return deltaFailure(strictDelta.source,new Error('DELTA_RETRY_CURSOR_UNAVAILABLE'));
+    if(strictDelta&&!delta&&!tutelaProbe) return deltaFailure(strictDelta.source,new Error('DELTA_RETRY_CURSOR_UNAVAILABLE'));
+    const recordTutelaCpnu=async (d:ActChanges,acknowledged:number)=>{
+      if(workItem.workflow_type!=='TUTELA'||d.source!=='cpnu'||d.pending||d.prior.verified!==true||
+        d.page.next!==d.page.head||d.actuaciones.length!==acknowledged||
+        (!acknowledged&&(d.page.changes.length||d.page.after!==d.page.head)))return;
+      await recordSyncTimelineEvent({
+        work_item_id,organization_id:workItem.organization_id,operation:'acts',provider:'cpnu',
+        function_name:'sync-by-work-item',adapter_version:'cpnu-source-receipt-v1',
+        status:acknowledged?'success':'empty',started_at:new Date(syncStartTime).toISOString(),
+        metadata:{trace_id:traceId,source_observed_at:d.observed,source_query_attempted:false,
+          source_complete:true,persistencia_completa:true,commit_uncertain:false,persistence_uncertain:false,
+          source_only:'cpnu',aggregate_scope_complete:false,delta_revision:d.page.head,changed_rows:acknowledged}
+      });
+    };
     // The normal tutela admission covers two independent feeds. A continuation
     // authorized for CPNU alone is never allowed to touch SAMAI. Never seal
     // both channels with evidence from one. Preserve the other cursor on error.
@@ -2019,10 +2037,14 @@ Deno.serve(withSyncTimeline(async (req) => {
       // the next bounded pass, keeping its own original cursor.
       unionConfirmed=feeds.length===2 && feeds.every(d=>!d.pending&&d.page.next===d.page.head&&
         (d===delta||d.actuaciones.length===0));
+      const cpnu=feeds.find(d=>d.source==='cpnu');
+      if(cpnu && cpnu.actuaciones.length===0 && (!unionConfirmed || delta!==cpnu))
+        await recordTutelaCpnu(cpnu,0);
       if(unionConfirmed&&delta)delta.observed=feeds.map(f=>f.observed).sort()[0];
       if(!delta && outcomes.some(o=>o.status==='rejected'))
         return deltaFailure('cpnu',new Error('DELTA_TUTELA_SOURCE_PENDING'));
     }
+    if(strictDelta&&!delta)return deltaFailure(strictDelta.source,new Error('DELTA_RETRY_CURSOR_UNAVAILABLE'));
     if(delta){
       batchFeed={ok:true,actuaciones:delta.actuaciones.map(a=>({...a})),provider:delta.source,
         sourceObservedAt:delta.observed,sourceReadComplete:true};
@@ -4032,6 +4054,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           persistencia_completa:true,source_query_attempted:false,code:'POST_INGEST_EFFECTS_PENDING',
           source_run_id:delta.run,delta_revision:delta.page.head,changed_rows:batchRows.length},200);
       }
+      if(workItem.workflow_type==='TUTELA'&&!unionConfirmed)await recordTutelaCpnu(delta,batchRows.length);
       if(delta.pending || (workItem.workflow_type==='TUTELA'&&!unionConfirmed) || delta.page.next!==delta.page.head) return jsonResponse({...result,ok:false,partial:true,
         source_complete:false,persistencia_completa:false,result_code:'PENDING_UPSTREAM',
         code:workItem.workflow_type==='TUTELA'?'TUTELA_UNION_PENDING':delta.pending?'DELTA_BASELINE_UNVERIFIED':'DELTA_MORE_CHANGES',

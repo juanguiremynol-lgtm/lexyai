@@ -15,11 +15,12 @@ export type DeltaRetry = {
 
 const digits = (s: unknown): s is string => typeof s === "string" && /^(0|[1-9][0-9]{0,18})$/.test(s);
 
-export function validRetry(r: DeltaRetry, day: string, workflow: string) {
+export function validRetry(r: DeltaRetry, day: string, workflow: string, allowTutelaProbe=false) {
   return !!r && r.day === day &&
     (r.source === "samai"
       ? workflow === "CPACA"
-      : r.source === "cpnu" && ["CGP", "LABORAL", "EJECUTIVO", "PENAL_906"].includes(workflow)) &&
+      : r.source === "cpnu" && (["CGP", "LABORAL", "EJECUTIVO", "PENAL_906"].includes(workflow) ||
+        (allowTutelaProbe && workflow==="TUTELA" && r.pending===false && r.after===r.head))) &&
     digits(r.after) && digits(r.next) && digits(r.head) &&
     BigInt(r.after) <= BigInt(r.next) && BigInt(r.next) <= BigInt(r.head) &&
     (r.next !== r.after || (r.next === r.head && !r.pending)) &&

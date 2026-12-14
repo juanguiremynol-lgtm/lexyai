@@ -20,6 +20,9 @@ Deno.test('CPNU requires a separate, unambiguous owner of a historical caption',
     assert(!sameContent(old,act,'cpnu',peers));
   assert(!sameContent({...old,event_summary:'Otro'},act,'cpnu',[sibling]));
   assert(!sameContent(old,{...act,anotacion:'DOS'},'cpnu',[sibling]));
+  const later={...sibling,fecha_registro_source:'2026-12-15'};
+  assert(!sameContent(old,act,'cpnu',[later]));
+  assert(sameContent(old,act,'cpnu',[{...later,confirmedInPage:true}]));
 });
 Deno.test('SAMAI rejects a sibling filing even if native index and immutable caption match',()=>{
   const a={...act,anotacion:'solicitud No. 1000123'};
@@ -51,4 +54,19 @@ Deno.test('failed or ambiguous secondary read never advances the cursor',async()
   proof={data:records};
   assert(await acknowledgeChanges(db,w,feed,refs));
   assert.equal(writes,1);
+  const later={...sibling,fecha_registro_source:'2026-12-15'};
+  records[1].fecha_registro_source=later.fecha_registro_source;
+  assert(!await acknowledgeChanges(db,w,feed,refs));
+  const from=db.from;
+  db.from=(name:string)=>{
+    const q=from(name);
+    if(name==='sync_act_identity_candidates_20261108')q.in=()=>({data:[old,later]});
+    return q;
+  };
+  const two=[...refs,{id:'b',fingerprint:'b'}];
+  feed.actuaciones.push({...act,indice:'2',anotacion:'DOS'});
+  assert(!await acknowledgeChanges(db,w,feed,two));
+  feed.actuaciones[1].fecha_registro=later.fecha_registro_source;
+  assert(await acknowledgeChanges(db,w,feed,two));
+  assert.equal(writes,2);
 });

@@ -23,21 +23,23 @@ Deno.test({
       }) as unknown as typeof Deno.serve;
       await import("../sync-by-work-item/index.ts");
       for (const source of ["cpnu", "samai"]) {
-        for (const mode of ["same", "absent", "moved", "stale", "wrong-source", "paused"]) {
+        for (const mode of ["same", "absent", "moved", "stale", "wrong-source", "paused",
+          ...(source==="cpnu"?["tutela","tutela-stale","tutela-moved","tutela-write","tutela-pending"]:[])]) {
           await t.step(source + " " + mode, async () => {
             const day = bogotaDay(), now = new Date().toISOString(), run = source === "samai" ? "test" : null;
             const packet = {
               day,
               source: mode === "wrong-source" ? (source === "cpnu" ? "samai" : "cpnu") : source,
               after: "0",
-              next: "0",
-              head: "0",
+              next: mode==="tutela-write"?"1":"0",
+              head: mode==="tutela-write"?"1":"0",
               observed: now,
               run,
-              pending: false,
+              pending: mode==="tutela-pending",
             };
             const calls: string[] = [], stamps: string[] = [];
             let pages = 0;
+            const timeline:any[]=[];
             globalThis.fetch = async (input, init) => {
               const req = new Request(input, init), url = new URL(req.url), path = url.pathname;
               if (url.origin === env.ANDROMEDA_BASE_URL && path === "/v1/cambios/" + radicado) {
@@ -56,7 +58,7 @@ Deno.test({
                   head: after,
                   changes: [],
                   records: [],
-                  proof: { run, observed: mode === "stale" ? "2020-02-03T00:00:00Z" : now, complete: true },
+                  proof: { run, observed: mode.endsWith("stale") ? "2020-02-03T00:00:00Z" : now, complete: true },
                 });
               }
               if (url.origin !== env.SUPABASE_URL || !path.startsWith("/rest/v1/")) {
@@ -72,7 +74,7 @@ Deno.test({
                     owner_id: crypto.randomUUID(),
                     organization_id: org,
                     radicado,
-                    workflow_type: source === "samai" ? "CPACA" : "CGP",
+                    workflow_type: mode.startsWith("tutela")?"TUTELA":source === "samai" ? "CPACA" : "CGP",
                     monitoring_enabled: true,
                     scraping_enabled: true,
                     lifecycle_state: "ACTIVE",
@@ -92,7 +94,7 @@ Deno.test({
                         organization_id: org,
                         source,
                         radicado,
-                        revision: mode === "moved" ? "1" : "0",
+                        revision: mode.endsWith("moved") ? "1" : "0",
                         signature: "1/latest/" + Date.parse(now),
                       },
                     },
@@ -122,6 +124,7 @@ Deno.test({
                 const p = await req.json();
                 if (p.last_synced_at) stamps.push(p.last_synced_at);
               } else if (!path.endsWith("/work_item_sync_timeline")) calls.push(path);
+              else timeline.push(await req.json());
               return new Response(null, { status: 204 });
             };
             const res = await handler(
@@ -141,7 +144,17 @@ Deno.test({
             const data = await res.json();
             assert.deepEqual(calls, []);
             assert.equal(!!data.ok, mode === "same", JSON.stringify(data));
-            assert.equal(pages, ["same", "moved", "stale"].includes(mode) ? 1 : 0);
+            assert.equal(pages, ["same", "moved", "stale","tutela","tutela-stale","tutela-moved"].includes(mode) ? 1 : 0);
+            const scoped=timeline.filter(e=>e.metadata?.source_only==='cpnu');
+            assert.equal(scoped.length,mode==='tutela'?1:0);
+            if(mode==='tutela'){
+              assert.equal(data.code,'TUTELA_UNION_PENDING');
+              assert.equal(data.source_complete,false);
+              assert.equal(scoped[0].metadata.aggregate_scope_complete,false);
+              assert.equal(scoped[0].metadata.source_observed_at,now);
+              assert.equal(scoped[0].status,'empty');
+              assert.equal(scoped[0].provider,'cpnu');
+            }
             assert.deepEqual(stamps, mode === "same" ? [now] : []);
             if (mode === "same") {
               assert.equal(data.code, "DELTA_UNCHANGED");
