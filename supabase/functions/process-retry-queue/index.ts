@@ -11,7 +11,7 @@ import { isExclusiveSamaiPublication, retryItemDisposition, samaiEnrollmentDecis
 import { publicationDailyDeferral } from "./dailyPublication.ts";
 
 Deno.serve(async req => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: { ...corsHeaders, "X-Andromeda-Retry-Version":"2026-12-15.pause1" } });
+  if (req.method === "OPTIONS") return new Response("ok", { headers: { ...corsHeaders, "X-Andromeda-Retry-Version":"2026-12-15.pause2" } });
   const gate = await requirePrivilegedCaller(req, corsHeaders);
   if (!gate.ok && gate.response) return gate.response;
   const url = Deno.env.get("SUPABASE_URL"), key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -55,7 +55,10 @@ Deno.serve(async req => {
         outcome = "DEFERRED"; code = "MONITORING_PAUSED"; delaySeconds = 86400;
       } else if (item?.scraping_enabled === false && initial !== "pp_poll") {
         // A PP receipt poll can only read a previously admitted run.
-        outcome = "DEFERRED"; code = "SCRAPING_DISABLED"; delaySeconds = 86400;
+        // finish_sync_retry accepts a closed set of deferral codes.
+        // Persist the specific switch separately from the pause category.
+        outcome = "DEFERRED"; code = "MONITORING_PAUSED"; delaySeconds = 86400;
+        result = { trace_id:traceId, reason:"SCRAPING_DISABLED", source_query_attempted:false };
       } else if (task.attempt >= task.max_attempts) {
         outcome = "EXHAUSTED"; code = task.last_error_code ?? "RETRY_EXHAUSTED";
       } else {

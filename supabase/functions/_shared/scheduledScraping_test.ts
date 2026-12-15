@@ -18,6 +18,9 @@ Deno.test('disabled automatic scraping stops before admission and cannot fall ba
   const pause=queue.indexOf('item?.scraping_enabled === false && initial !== "pp_poll"');
   assert(queue.includes('monitoring_enabled,scraping_enabled,lifecycle_state'));
   assert(pause>0 && pause<queue.indexOf('await dispatchRetry('));
+  const branch=queue.slice(pause,queue.indexOf('} else if (task.attempt',pause));
+  assert.match(branch,/outcome = "DEFERRED"; code = "MONITORING_PAUSED"; delaySeconds = 86400/);
+  assert.match(branch,/reason:"SCRAPING_DISABLED", source_query_attempted:false/);
 });
 Deno.test('excluded work never certifies empty or success in either consumer',()=>{
   assert.equal(remediationVerdict(skip,'RETRY_ACTS').outcome,'SKIPPED');
