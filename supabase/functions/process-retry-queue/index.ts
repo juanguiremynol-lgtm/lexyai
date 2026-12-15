@@ -11,7 +11,7 @@ import { isExclusiveSamaiPublication, retryItemDisposition, samaiEnrollmentDecis
 import { publicationDailyDeferral } from "./dailyPublication.ts";
 
 Deno.serve(async req => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method === "OPTIONS") return new Response("ok", { headers: { ...corsHeaders, "X-Andromeda-Retry-Version":"2026-12-15.pause1" } });
   const gate = await requirePrivilegedCaller(req, corsHeaders);
   if (!gate.ok && gate.response) return gate.response;
   const url = Deno.env.get("SUPABASE_URL"), key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -42,7 +42,7 @@ Deno.serve(async req => {
       if (!task?.lease_token) { if (followupOnly) break; continue; }
       const traceId = crypto.randomUUID();
       const { data: item, error: itemError } = await db.from("work_items")
-        .select("id,monitoring_enabled,lifecycle_state,deleted_at,workflow_type").eq("id", task.work_item_id).maybeSingle();
+        .select("id,monitoring_enabled,scraping_enabled,lifecycle_state,deleted_at,workflow_type").eq("id", task.work_item_id).maybeSingle();
       if (itemError) throw itemError;
       let outcome: "SUCCESS" | "RETRY" | "EXHAUSTED" | "INELIGIBLE" | "DEFERRED" = "RETRY";
       let code: string | null = null;
@@ -53,6 +53,9 @@ Deno.serve(async req => {
         outcome = "INELIGIBLE"; code = disposition === "MISSING" ? "ITEM_NOT_FOUND" : "ITEM_DELETED";
       } else if (disposition === "PAUSED") {
         outcome = "DEFERRED"; code = "MONITORING_PAUSED"; delaySeconds = 86400;
+      } else if (item?.scraping_enabled === false && initial !== "pp_poll") {
+        // A PP receipt poll can only read a previously admitted run.
+        outcome = "DEFERRED"; code = "SCRAPING_DISABLED"; delaySeconds = 86400;
       } else if (task.attempt >= task.max_attempts) {
         outcome = "EXHAUSTED"; code = task.last_error_code ?? "RETRY_EXHAUSTED";
       } else {

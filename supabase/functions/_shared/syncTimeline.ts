@@ -208,6 +208,8 @@ export function withSyncTimeline(
 
     let status: SyncTimelineEvent["status"];
     if (authRejected) status = "rejected";
+    else if (strOr(parsed?.status) === "SKIPPED" && resultCode === "ROUTING_SKIP_SCRAPING_DISABLED" &&
+      !inserted && parsed?.source_query_attempted === false) status = "skipped";
     else if (strOr(parsed?.status) === "DAILY_LIMIT") status = "deduplicated";
     else if (pendingUpstream) status = "pending_upstream";
     else if (parsed?.partial === true) status = "partial";

@@ -1,5 +1,6 @@
 /** Authentication and semantic outcomes for the privileged remediation worker. */
 import { isPrivilegedCaller } from './privilegedCaller.ts';
+import { isScrapingSkip } from './scheduledScraping.ts';
 
 export async function authorizeSupervisor(req: Request, admin: any): Promise<'system' | 'admin' | null> {
   if (await isPrivilegedCaller(req)) return 'system';
@@ -37,6 +38,9 @@ export function remediationVerdict(data: unknown, actionType?: string): { outcom
   const status = typeof r.status === 'string' ? r.status.toLowerCase() : '';
   const code = typeof r.code === 'string' ? r.code : typeof r.result_code === 'string' ? r.result_code : '';
   const hasErrors = r.errors != null && (!Array.isArray(r.errors) || r.errors.length > 0);
+  if (actionType === 'RETRY_ACTS' && isScrapingSkip(r)) {
+    return {outcome:'SKIPPED',code};
+  }
   const review = r.hearing_document_review as { count?: number; references?: unknown[]; only_unresolved_effect?: boolean } | null;
   if (actionType === 'RETRY_ACTS' && r.ok === false && r.partial === true && r.source_complete === true &&
       code === 'POST_INGEST_EFFECTS_PENDING' && !r.scraping_initiated && !r.pending_upstream &&

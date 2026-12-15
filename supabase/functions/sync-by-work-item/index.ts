@@ -18,6 +18,7 @@
 
 import { admitDailyUpdate, admitCpnuContinuation, continuationProviders, samaiContinuationProviders, dailyDuplicateBody, rememberAdmission, type DailyAdmission } from '../_shared/dailyUpdateGate.ts';
 import { mayConsumeStoredCpnu, mayConsumeStoredSamai } from '../_shared/storedActAdmission.ts';
+import { refuseScheduledScrape, SCRAPING_SKIP } from '../_shared/scheduledScraping.ts';
 import { extractActOrigin, resolveActIdentity, toActIdentityCandidate, buildAnexosInventario, type CandidateRow, type HistoricalRepairScope } from "../_shared/actOriginIdentity.ts";
 import { loadAllActiveActIdentities, compactActIdentityRow, resolvePersistedAct, ActLoadError, enrichPersistedAct } from "../_shared/actBatchState.ts";
 import { compactSamaiBatchAct, observedTodayInBogota, parseSamaiBatchRequest, samaiBatchPrefix, SAMAI_BATCH_SIZE, storedSamaiPages } from "../_shared/samaiStoredBatches.ts";
@@ -1422,7 +1423,7 @@ async function executeViaOrchestrator(
 
 Deno.serve(withSyncTimeline(async (req) => {
   if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-Actuaciones-Version': '2026-11-13.2' } });
+    return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-Actuaciones-Version': '2026-12-15.pause1' } });
   }
 
   // Health check short-circuit
@@ -1719,6 +1720,15 @@ Deno.serve(withSyncTimeline(async (req) => {
     }
     if (isContinuation && (force_refresh === true || allow_buscar !== false)) {
       return jsonResponse(dailyDuplicateBody(work_item_id, traceId, { admitted: false, reason: 'CONTINUATION_EXTRACTION_FORBIDDEN' }), 200);
+    }
+    // A scheduled retry must not fall back to a full provider read when
+    // loadDelta declines a work item with scraping disabled. Only explicit
+    // stored delivery or an already-admitted job may use their existing gates.
+    if (refuseScheduledScrape(_scheduled,workItem.scraping_enabled,storedActsRequested,isContinuation)) {
+      return jsonResponse({ok:false, status:'SKIPPED', code:SCRAPING_SKIP,
+        result_code:SCRAPING_SKIP, source_query_attempted:false,
+        source_complete:false, work_item_id, trace_id:traceId, provider_attempts:[],
+        inserted_count:0, skipped_count:0, errors:[]});
     }
     let delta:ActChanges|null=null;
     let unionConfirmed=false;

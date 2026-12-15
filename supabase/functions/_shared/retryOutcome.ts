@@ -1,4 +1,5 @@
 import { boundedSourceErrorCode } from "./dailyUpdateGate.ts";
+import { isScrapingSkip } from "./scheduledScraping.ts";
 
 /** Transport acceptance is not completed ingestion; retained rows prove nothing. */
 export function retryOutcome(httpStatus: number, payload: Record<string, unknown> | null): {
@@ -15,6 +16,9 @@ export function retryOutcome(httpStatus: number, payload: Record<string, unknown
   }
   // The source may be disabled after the queue's precheck and before the
   // dispatcher checks it. This is a terminal exclusion, not a failed query.
+  if (isScrapingSkip(payload)) {
+    return { outcome: "INELIGIBLE", code: "SCRAPING_DISABLED" };
+  }
   if (payload.result_code === "ROUTING_SKIP_SOURCE_DISABLED" && payload.status === "SKIPPED") {
     return { outcome: "INELIGIBLE", code: "SOURCE_NOT_ENABLED" };
   }

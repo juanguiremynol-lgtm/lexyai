@@ -2043,7 +2043,7 @@ async function auditOrganization(
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: { ...corsHeaders, "X-Andromeda-Remediation-Version": "2026-11-13.1" } });
+    return new Response("ok", { headers: { ...corsHeaders, "X-Andromeda-Remediation-Version": "2026-12-15.pause1" } });
   }
 
   const startTime = Date.now();
