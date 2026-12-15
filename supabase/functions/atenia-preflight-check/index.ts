@@ -51,7 +51,7 @@ Deno.serve(async (req) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-      return new Response(JSON.stringify({ status: "OK", function: "atenia-preflight-check", revision: "20261120-evidence-v3" }), {
+      return new Response(JSON.stringify({ status: "OK", function: "atenia-preflight-check", revision: "20261215-delta-metadata" }), {
         status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -163,9 +163,23 @@ Deno.serve(async (req) => {
       },
     ];
 
-    // Run built-in checks in parallel
+    // Daily activity delivery uses the shared change reader. A metadata-only
+    // request (no cursor, no details) verifies that exact contract, without
+    // downloading the test matter's entire history or advancing its cursor.
+    // An unavailable key must never trigger a fallback to the large feed.
+    const readerKey = Deno.env.get("ANDROMEDA_API_KEY");
+    const readerBase = (Deno.env.get("ANDROMEDA_BASE_URL") ||
+      "https://andromeda-read-api-11974381924.us-central1.run.app").replace(/\/+$/, "");
     const builtInResults = await Promise.all(
-      builtIns.map((p) => checkBuiltInProvider(p, p.apiKey))
+      builtIns.map((p) => {
+        if ((platformDaily || readerKey) && (p.name === "CPNU" || p.name === "SAMAI")) {
+          const source = p.name.toLowerCase();
+          return checkBuiltInProvider({...p, baseUrl:readerBase, deltaSource:source,
+            testEndpoint:(rad) => `/v1/cambios/${encodeURIComponent(rad)}?source=${source}&limit=1`
+          }, readerKey ?? "");
+        }
+        return checkBuiltInProvider(p, p.apiKey);
+      })
     );
     results.push(...builtInResults);
 
@@ -364,6 +378,7 @@ async function checkBuiltInProvider(
     testEndpoint: (r: string) => string;
     testBody?: (r: string) => string;
     testRadicado: string;
+    deltaSource?: string;
   },
   apiKey: string
 ): Promise<PreflightResult> {
@@ -392,14 +407,20 @@ async function checkBuiltInProvider(
       latency_ms: 0,
       error: `Missing ${provider.name}_X_API_KEY (and no EXTERNAL_X_API_KEY fallback)`,
     };
-    result.failure_reason = `No API key configured for ${provider.name}`;
+    result.failure_reason = provider.deltaSource ? "Missing ANDROMEDA_API_KEY" : `No API key configured for ${provider.name}`;
     return result;
   }
 
-  // Combined connectivity + auth + data shape in one authenticated request
+  // Keep the warning at 5 seconds. Allow a bounded cold start and retain
+  // the elapsed time even when a request never reaches the HTTP layer.
+  const t0 = Date.now();
   try {
     const url = `${provider.baseUrl}${provider.testEndpoint(provider.testRadicado)}`;
-    const t0 = Date.now();
+    if (provider.deltaSource) {
+      const endpoint = new URL(provider.baseUrl);
+      if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
+        throw new Error("Invalid change reader endpoint");
+    }
     const method = provider.method ?? "GET";
     const headers: Record<string, string> = {
       "x-api-key": apiKey,
@@ -410,7 +431,9 @@ async function checkBuiltInProvider(
       method,
       headers,
       body: method === "POST" && provider.testBody ? provider.testBody(provider.testRadicado) : undefined,
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(18_000),
+      redirect: "error",
+      cache: "no-store",
     });
     const latency = Date.now() - t0;
 
@@ -429,7 +452,9 @@ async function checkBuiltInProvider(
     if (res.status === 200) {
       try {
         const body = await res.json();
-        const shapeOk = matchesProbeShape(provider.name, provider.testRadicado, body);
+        const shapeOk = provider.deltaSource
+          ? matchesDeltaMetadata(provider.deltaSource,provider.testRadicado,body)
+          : matchesProbeShape(provider.name, provider.testRadicado, body);
         result.checks.data_shape = { ok: shapeOk, latency_ms: latency,
           sample_fields: body && typeof body === "object" ? Object.keys(body).slice(0, 10) : [],
           error: shapeOk ? undefined : "Unrecognized or unsuccessful provider response" };
@@ -440,7 +465,9 @@ async function checkBuiltInProvider(
       result.checks.data_shape = { ok: false, latency_ms: latency, error: `Unexpected status ${res.status}` };
     }
   } catch (err) {
-    result.checks.connectivity = { ok: false, latency_ms: 0, error: (err as Error).message };
+    const latency = Date.now()-t0;
+    result.checks.connectivity = { ok: false, latency_ms: latency, error: (err as Error).message };
+    result.checks.response_time = { ok:false, latency_ms:latency, threshold_ms:5000 };
     result.failure_reason = `Connectivity failed: ${(err as Error).message}`;
     return result;
   }
@@ -455,6 +482,20 @@ async function checkBuiltInProvider(
   }
 
   return result;
+}
+
+// This is a transport and schema check only. Even a valid partial proof
+// must never be reported as coverage of this or any other matter.
+function matchesDeltaMetadata(source:string, radicado:string, value:unknown):boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const b=value as Record<string,unknown>, p=b.proof as Record<string,unknown>|undefined;
+  return /^\d{23}$/.test(radicado) && b.ok===true && !b.error && b.source===source &&
+    b.radicado===radicado && b.after===null && typeof b.head==="string" &&
+    /^(0|[1-9][0-9]{0,18})$/.test(b.head) && b.next===b.head &&
+    Array.isArray(b.changes) && b.changes.length===0 && !("records" in b) &&
+    !!p && typeof p.complete==="boolean" && (p.observed===null ||
+      (typeof p.observed==="string" && Number.isFinite(Date.parse(p.observed)))) &&
+    (!p.complete || (p.observed!==null && (source!=="samai" || (typeof p.run==="string" && !!p.run))));
 }
 
 function matchesProbeShape(provider: string, radicado: string, value: unknown): boolean {

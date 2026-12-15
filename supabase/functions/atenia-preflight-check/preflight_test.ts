@@ -9,14 +9,17 @@ Deno.test({ name: "preflight verifies sample shape, distinguishes warnings, and 
     CPNU_BASE_URL: "https://cpnu.invalid", PUBLICACIONES_BASE_URL: "https://pp.invalid",
     SAMAI_ESTADOS_BASE_URL: "https://estados.invalid",
   };
-  const prior = Object.keys(env).map(k => [k, Deno.env.get(k)] as const);
+  const prior = [...Object.keys(env),"ANDROMEDA_BASE_URL","ANDROMEDA_API_KEY"].map(k => [k, Deno.env.get(k)] as const);
   let handler!: (req: Request) => Promise<Response>;
   let rejectInsert = false, malformed = true, logged = 0;
   let wrongPpCase = false;
   let admission = "RUN";
   const writes: Array<Record<string, unknown>> = [];
   const routes: string[] = [];
+  let mutation: Record<string, unknown> = {};
   try {
+    Deno.env.delete("ANDROMEDA_API_KEY");
+    Deno.env.delete("ANDROMEDA_BASE_URL");
     for (const [key, value] of Object.entries(env)) Deno.env.set(key, value);
     Deno.serve = ((fn: typeof handler) => { handler = fn; }) as unknown as typeof Deno.serve;
     await import("./index.ts");
@@ -37,6 +40,16 @@ Deno.test({ name: "preflight verifies sample shape, distinguishes warnings, and 
         throw new Error("unexpected database route: " + pathname);
       }
       routes.push(pathname);
+      if(hostname==="reader.invalid"){
+        const u=new URL(request.url),source=u.searchParams.get("source");
+        assert.equal(request.headers.get("x-api-key"),"reader-test");
+        assert.equal(request.method,"GET");
+        assert.equal(u.searchParams.get("limit"),"1");
+        assert.deepEqual(Array.from(u.searchParams.keys()).sort(),["limit","source"]);
+        assert.match(pathname,/^\/v1\/cambios\/\d{23}$/);
+        return Response.json({ok:true,source,radicado:pathname.split("/").at(-1),
+          head:"15",next:"15",after:null,changes:[],proof:{complete:false,observed:null,run:null},...mutation});
+      }
       if (hostname === "pp.invalid") {
         return malformed ? Response.json({ detail: "Not found" }, { status: 404 })
           : Response.json({ radicado_completo: wrongPpCase ? "05001400301520240193001" : pathname.split("/").at(-1),
@@ -90,6 +103,23 @@ Deno.test({ name: "preflight verifies sample shape, distinguishes warnings, and 
     assert.equal((await probe({"x-cron-key":"test-cron"}, "MANUAL")).status, 403);
     assert.equal(routes.length, routeCount);
     assert.equal(logged, 3);
+    admission = "RUN";
+    Deno.env.set("ANDROMEDA_BASE_URL","https://reader.invalid/");
+    Deno.env.set("ANDROMEDA_API_KEY","reader-test");
+    const run = async () => (await probe({"x-cron-key":"test-cron"},"PRE_DAILY_SYNC")).json();
+    const fresh=await run();
+    assert.equal(fresh.overall,"ALL_PASS");
+    assert.equal(routes.slice(routeCount).filter(r=>r.startsWith("/v1/cambios/")).length,2);
+    for (const change of [{radicado:"00000000000000000000000"},{next:"10"},{after:"0"},
+                           {changes:[1]},{records:[]},{source:"another"},{proof:{complete:true,observed:null}}]){
+      mutation=change;
+      const bad=await run();
+      assert.equal(bad.results.find((r:{provider:string})=>r.provider==="SAMAI").checks.data_shape.ok,false);
+    }
+    Deno.env.delete("ANDROMEDA_API_KEY");
+    const noKey=await run();
+    assert.equal(noKey.results.find((r:{provider:string})=>r.provider==="SAMAI").overall,"FAIL");
+    assert.ok(!routes.slice(routeCount).some(p=>/^\/(buscar|snapshot)/.test(p)));
   } finally {
     Deno.serve = originalServe;
     globalThis.fetch = originalFetch;

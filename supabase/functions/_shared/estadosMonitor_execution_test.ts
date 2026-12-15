@@ -44,8 +44,41 @@ Deno.test("OPTIONS identifies the monitor revision without a database or provide
   globalThis.fetch = () => { throw new Error("unexpected call"); };
   try {
     const response=await runEstadosMonitor(new Request("https://example.invalid",{method:"OPTIONS"}),"samai_estados");
-    assert(response.headers.get("X-Andromeda-Monitor-Revision")==="pp-scoped-native-proof-20261121");
+    assert(response.headers.get("X-Andromeda-Monitor-Revision")==="stored-scopes-20261215");
   } finally { globalThis.fetch=oldFetch; }
+});
+Deno.test("stored PP recent proof remains independent from history and success clocks",async()=>{
+  const base = {...ppProof(false), ok:false, partial:true, source_complete:false, provider_used:"publicaciones",
+    source_query_attempted:false, result_code:"PENDING_UPSTREAM", delta:true,trace_source:"CLOUD_DELTA",
+    changed_rows:0, inserted_count:0, code:"PP_DAILY_PLAN_UNVERIFIED", error_code:"PP_DAILY_PLAN_UNVERIFIED",
+    pp_window_confirmed:true, persistencia_completa:true, withheld_count:0, errors:[]};
+  for (const [change,valid] of [
+    [{},true], [{withheld_count:1},false], [{persistencia_completa:false},false],
+    [{pp_window_confirmed:false},false], [{commit_uncertain:true},false], [{changed_rows:1},false],
+    [{source_observed_at:"2025-01-02T10:00:00Z"},false],
+    [{backend_trace:{...base.backend_trace,backend_run_id:"invalid"}},false],
+    [{backend_trace:{...base.backend_trace,consulta_completa:false}},false],
+    [{backend_trace:{...base.backend_trace,consulta_completa_plan_diario:true}},false],
+    [{changed_rows:1,pp_window:{...base.pp_window,outcome:"SUCCESS_WITH_DATA"}},true],
+  ] as const) {
+    const {calls}=await exercise({...base,...change});
+    const seal=calls.find(x=>x.path.endsWith("finish_public_monitor_item"))!.body;
+    const ev=(seal._result as {monitor_evidence:Record<string,unknown>}).monitor_evidence;
+    assert(ev.recent_window_verified===valid && ev.daily_plan_verified===false);
+    assert(seal._success===false && seal._retryable===true);
+    assert(!calls.some(x=>x.path.endsWith("work_items") && ("last_sync_attempt_at" in x.body || "pp_ultima_sync" in x.body)));
+  }
+});
+Deno.test("SAMAI admission race is retryable only for the exact stored-only conflict",async()=>{
+  const code="SAMAI_STORED_ONLY_NO_TERMINAL_ADMISSION";
+  for (const [channel,status,waiting] of [["samai_estados",409,true],["publicaciones",409,false],
+                                          ["samai_estados",403,false]] as const) {
+    const {calls}=await exercise({ok:false,code,error:code},true,channel,status);
+    const seal=calls.find(x=>x.path.endsWith("finish_public_monitor_item"))!.body;
+    assert(seal._success===false && (seal._error_code===code)===waiting);
+    if(waiting)assert(seal._retryable===true);
+    assert(!calls.some(x=>x.path.endsWith("work_items") && "last_sync_attempt_at" in x.body));
+  }
 });
 Deno.test("a mixed tutela response keeps the SAMAI adapter cause distinct from the PP run cause",async()=>{
   const ppCause = "PP_RUN_PARCIAL: CENTRO_AUTOR_NO_IDENTIFICADO";

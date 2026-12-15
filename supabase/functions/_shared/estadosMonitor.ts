@@ -5,8 +5,7 @@ import { samaiAccountingComplete } from "./samaiPublicationAccounting.ts";
 import { PP_ESTADOS_WORKFLOWS, SAMAI_ESTADOS_WORKFLOWS } from "./providerRouting.ts";
 import { bogotaDay } from "./dailyCompletion.ts";
 
-// One case per hop: a hop must fit the ~150s edge wall clock, and one read
-// may take up to ITEM_TIMEOUT_MS. 60 hops cover the largest channel (44).
+// One case per hop: larger portfolios resume from the durable queue.
 const BATCH_SIZE = 1;
 const COOLDOWN_MS = 1_500;
 // Must exceed the callee's own PUB_SAFETY_TIMEOUT_MS (110s) so real reads finish.
@@ -52,6 +51,32 @@ export function channelVerdict(channel: Channel, result: Record<string, unknown>
   const mixed = used === "publicaciones+samai_estados";
   const unverified = { success: false, code: "PROVIDER_UNRESOLVED", attributed: false, clockEligible: false };
   const window = result.pp_window as Record<string, unknown> | undefined;
+  // A stored delta can prove the recent interval but still lack continuity
+  // before it. Preserve that evidence without certifying an empty day,
+  // advancing the source clock or treating a partial plan as success.
+  if (channel === "publicaciones" && transportOK && exclusive &&
+      common.code === "PP_DAILY_PLAN_UNVERIFIED" && !common.success &&
+      result.code === common.code && result.error_code === common.code &&
+      result.ok === false && result.partial === true && result.source_complete === false &&
+      result.result_code === "PENDING_UPSTREAM" && result.delta === true &&
+      result.trace_source === "CLOUD_DELTA" && result.source_query_attempted === false &&
+      result.pp_window_confirmed === true && result.persistencia_completa === true &&
+      result.withheld_count === 0 && Array.isArray(result.errors) && result.errors.length === 0 &&
+      result.persistence_uncertain !== true && result.commit_uncertain !== true &&
+      window?.daily_plan_complete === false && window.to === bogotaDay()) {
+    const trace = result.backend_trace as Record<string, unknown> | undefined;
+    const time = result.source_observed_at;
+    const changed = result.changed_rows;
+    const accounted = typeof changed === "number" && Number.isSafeInteger(changed) && changed >= 0 &&
+      window.outcome === (changed === 0 ? "SUCCESS_EMPTY" : "SUCCESS_WITH_DATA");
+    if (accounted && trace?.consulta_completa === true && trace.consulta_completa_plan_diario === false &&
+        typeof trace.backend_run_id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(trace.backend_run_id) &&
+        typeof time === "string" && time === trace.intento_observado_en && /(?:Z|[+-]\d\d:\d\d)$/.test(time) &&
+        Date.parse(time) <= Date.now() && bogotaDay(new Date(time)) === window.to) {
+      return { success: false, code: common.code, attributed: true, clockEligible: false,
+        recentVerified: true, retryPlan: true };
+    }
+  }
   const samaiOnlyPending = transportOK && mixed && result.error_code === "SAMAI_INVENTORY_INCOMPLETE" &&
     result.result_code === "PENDING_UPSTREAM" && result.pending_upstream === true && result.inserted_count === 0 &&
     Array.isArray(result.errors) && result.errors.length === 0 && window?.outcome === "SUCCESS_EMPTY";
@@ -95,7 +120,7 @@ export function channelVerdict(channel: Channel, result: Record<string, unknown>
 
 export async function runEstadosMonitor(req: Request, channel: Channel): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: { ...corsHeaders,
-    "X-Andromeda-Monitor-Revision": "pp-scoped-native-proof-20261121" } });
+    "X-Andromeda-Monitor-Revision": "stored-scopes-20261215" } });
   if (req.method !== "POST") return response({ error: "Método no permitido" }, 405);
   if (!isCronCaller(req)) return response({ error: "No autorizado" }, 401);
   const url = Deno.env.get("SUPABASE_URL");
@@ -141,6 +166,7 @@ export async function runEstadosMonitor(req: Request, channel: Channel): Promise
     let success = false;
     let retryable = true;
     let transportOK = false;
+    let waitingForAdmission = false;
     let errorCode: string | null = null;
     let result: Record<string, unknown> = {};
     try {
@@ -153,6 +179,9 @@ export async function runEstadosMonitor(req: Request, channel: Channel): Promise
       });
       transportOK = sync.ok;
       result = await sync.json().catch(() => ({ http_status: sync.status }));
+      waitingForAdmission = channel === "samai_estados" && sync.status === 409 &&
+        result.ok === false && result.code === "SAMAI_STORED_ONLY_NO_TERMINAL_ADMISSION" &&
+        result.error === result.code && result.source_query_attempted !== true;
       const verdict = publicReadVerdict(transportOK, result, sync.status);
       success = verdict.success;
       retryable = verdict.retryable;
@@ -182,7 +211,13 @@ export async function runEstadosMonitor(req: Request, channel: Channel): Promise
       if (deferError || deferred !== true) return response({ error: "BREAKER_DEFER_FAILED", run_id: runId }, 503);
       return response({ ok: false, pending: true, error: breakerCode, retry_at: retryAt, run_id: runId });
     }
-    const scoped = channelVerdict(channel, result, {success, retryable, code: errorCode}, transportOK);
+    // SAMAI and PP start concurrently. A tutela may have to wait for the
+    // shared pubs admission. Use the existing bounded retry budget and do
+    // not attribute a provider call, set a source clock or invent a receipt.
+    const scoped = waitingForAdmission
+      ? { success:false, code:"SAMAI_STORED_ONLY_NO_TERMINAL_ADMISSION", attributed:false,
+          clockEligible:false, retryPlan:true, recentVerified:false }
+      : channelVerdict(channel, result, {success, retryable, code: errorCode}, transportOK);
     result = { ...result, monitor_evidence: { channel, attributed: scoped.attributed, common_error_code: errorCode,
       ...(channel === "publicaciones" ? { recent_window_verified: scoped.recentVerified === true, daily_plan_verified: scoped.success } : {}) } };
     success = scoped.success;
