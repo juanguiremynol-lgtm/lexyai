@@ -8,7 +8,7 @@ const MANAGE_TOOLS = [
   "resolve_alert", "set_notification_state", "resolve_email_question", "add_email_association", "resolve_deadline_reviews",
   "resolve_detected_process",
   "assign_work_item_radicado",
-  "create_client", "update_client",
+  "create_client", "update_client", "record_formal_followup",
 ];
 
 export default defineTool({
@@ -40,6 +40,12 @@ export default defineTool({
     a.tools.register_peticion_presentation = {
       available: peticionTool?.available === true,
       execution_available: peticionTool?.execution_available === true,
+    };
+    const followup = await settleQuery<unknown>(() => sb.rpc("mcp_formal_followup_availability" as never));
+    const formal = followup.ok ? followup.data as { available?: boolean; execution_available?: boolean } | null : null;
+    a.tools.record_formal_followup = {
+      available: formal?.available === true,
+      execution_available: formal?.execution_available === true,
     };
     const verified = level !== "none" && c.authenticated === true;
     const hasGrant = verified && (level === "manage" || level === "first_party");

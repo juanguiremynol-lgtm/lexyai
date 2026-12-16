@@ -14,6 +14,7 @@ export default defineTool({
     "Fetches one legal matter with recent actuaciones and estados. The latest actuación in the summary comes from the dated stored rows when available, with its origin and the matter's original summary shown separately. Per-source verified_success requires a complete scope observed today in Bogotá and PP's required daily plan; a complete recent window with a partial/unknown daily plan stays pending. vigilancia_institucional distinguishes enabled monitoring, actual source enrollment and verified coverage with observation IDs. Evidence distinguishes a stored read from a new query and does not certify historical coverage. Publication association warnings remain visible as history, never accredited; absence of a warning is not proof. Counts are bounded page counts. For PETICION it also returns `peticion`: sheet creation date vs presentation date, source and support, components, per-component first business day, due date, live status (ACTIVE/OVERDUE/ANSWERED/PENDING_EVIDENCE or FALTA_FECHA_PRESENTACION), provisional vs effective due, legal basis, next tutela review date and active alerts.",
   inputSchema: {
     id: z.string().uuid().optional().describe("work_item UUID."),
+    tracking_key: z.string().regex(/^sgc-[0-9a-f]{64}$/).optional().describe("Clave exacta del seguimiento formal de Windows para releer su recibo."),
     radicado: z
       .string()
       .trim()
@@ -27,7 +28,7 @@ export default defineTool({
       .describe("Si es true devuelve el objeto work_item crudo completo (~150 campos internos). Default false."),
   },
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-  handler: async ({ id, radicado, verbose }, ctx) => {
+  handler: async ({ id, radicado, verbose, tracking_key }, ctx) => {
     const unauth = requireAuth(ctx);
     if (unauth) return errorResult(unauth);
     if (!id && !radicado) return errorResult("Indica el id o el radicado del asunto.");
@@ -37,6 +38,14 @@ export default defineTool({
       return errorResult(resolved.error ?? "Asunto no encontrado (o no pertenece a tu cuenta).");
     }
     const item = resolved.item as Record<string, any>;
+    let seguimiento_formal: unknown;
+    if (tracking_key) {
+      const { data, error } = await sb.rpc("mcp_read_formal_followup", {
+        p_work_item_id: item.id, p_tracking_key: tracking_key,
+      } as never);
+      if (error) return errorResult(`No se pudo releer el seguimiento formal: ${error.message}`);
+      seguimiento_formal = data;
+    }
     const { data: checks, error: checksError } = await sb.from("work_item_sync_timeline")
       .select("id, provider, operation, status, error_code, records_inserted, records_skipped, started_at, finished_at, created_at, metadata")
       .eq("work_item_id", item.id).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(50);
@@ -164,6 +173,7 @@ export default defineTool({
           explicacion: "Una consulta reciente o una muestra de estados no acredita la cobertura histórica completa del asunto.",
         },
         terminos_activos: deadlines ?? [],
+        ...(tracking_key ? { seguimiento_formal } : {}),
         ...(item.workflow_type === "PETICION" ? { peticion } : {}),
         audiencias: hearings ?? [],
         consultas: queryStates,
