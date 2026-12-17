@@ -841,6 +841,13 @@
       "when": 1797256354533,
       "tag": "0119_source_quality_delta_20261214",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1797468052800,
+      "tag": "0120_mcp_record_formal_followup",
+      "breakpoints": true
     }
   ]
 }
