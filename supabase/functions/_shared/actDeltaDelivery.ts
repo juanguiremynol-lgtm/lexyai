@@ -1,3 +1,4 @@
+import {observedTodayInBogota} from './samaiStoredBatches.ts';
 import {deltaStatus,deltaSignature} from './deltaGate.ts';
 import {normalizeCpnuActuaciones} from './providerAdapters/cpnuAdapter.ts';
 import {normalizeSamaiActuaciones} from './providerAdapters/samaiAdapter.ts';
@@ -128,4 +129,27 @@ export async function acknowledgeChanges(db:any,w:Matter,d:ActChanges,refs:{id:s
     .eq('value->>radicado',w.radicado).eq('value->>revision',d.page.after).eq('value->>signature',d.prior.signature)
     .select('key').maybeSingle();
   return !!saved?.key&&!failure;
+}
+
+
+export function storedTutelaCpnuMatch(row:{hash_fingerprint?:string|null},act:Record<string,unknown>,rad:string){
+  return !!row.hash_fingerprint && /^\d{23}$/.test(rad) &&
+    (act.raw_data as Record<string, unknown> | undefined)?.llaveProceso===rad && sameContent(row,act,'cpnu');
+}
+
+// A stored CPNU replay of a dual-source tutela cannot close its SAMAI scope.
+// Only pass refs confirmed by sameContent at the actual read-back points.
+export function storedTutelaCpnuReceipt(input:{
+  trace:string; observed?:string; complete?:boolean; count:number;
+  attempts:{provider:string;status:string;actuacionesCount?:number}[];
+  refs:{id:string;fingerprint:string}[];
+}){
+  const {trace,observed,complete,count,attempts,refs}=input;
+  if(!trace||complete!==true||!observedTodayInBogota(observed)||attempts.length!==1||
+    attempts[0].provider!=='cpnu'||attempts[0].status!=='success'||attempts[0].actuacionesCount!==count||
+    refs.length!==count||refs.some(r=>!r.id||!r.fingerprint)||
+    new Set(refs.map(r=>r.id)).size!==count||new Set(refs.map(r=>r.fingerprint)).size!==count)return null;
+  return {trace_id:trace,source_observed_at:observed,source_only:'cpnu',aggregate_scope_complete:false,
+    source_query_attempted:false,source_complete:true,persistencia_completa:true,
+    commit_uncertain:false,persistence_uncertain:false,verified_rows:count};
 }

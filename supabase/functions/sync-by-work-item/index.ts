@@ -26,7 +26,7 @@ import { fetchStoredSamaiPage } from '../_shared/samaiStoredActPages.ts';
 import { assessDeliveryRow, beginDelivery, finishDelivery, type Delivery } from '../_shared/samaiStoredDelivery.ts';
 import { ensureSamaiStoredContinuation, samaiContinuationStop, SamaiContinuationError } from '../_shared/samaiStoredContinuation.ts';
 import { normalizeSamaiActuaciones } from '../_shared/providerAdapters/samaiAdapter.ts';
-import { actChanges, acknowledgeChanges, conflictingFiling, readCandidates, sameNative, type ActChanges } from '../_shared/actDeltaDelivery.ts';
+import { storedTutelaCpnuReceipt, storedTutelaCpnuMatch, actChanges, acknowledgeChanges, conflictingFiling, readCandidates, sameNative, type ActChanges } from '../_shared/actDeltaDelivery.ts';
 import { validRetry, retryMatches, type DeltaRetry } from '../_shared/deltaRetry.ts';
 import { failureBucket, redundantSuccessTrace, type FailureLedger } from '../_shared/syncFailureEvidence.ts';
 
@@ -3291,6 +3291,27 @@ Deno.serve(withSyncTimeline(async (req) => {
     result.source_observed_at = fetchResult.sourceObservedAt;
     console.log(`[sync-by-work-item] Provider ${fetchResult.provider} returned ${fetchResult.actuaciones.length} actuaciones`);
 
+    // Keep the aggregate outcome and the SAMAI enrollment independent. The
+    // wrapper counts inserted rows once. This evidence event only certifies
+    // the CPNU scope, including replays where every row was already present.
+    const recordStoredCpnu = async (feed: FetchResult) => {
+      if (!preserveTutelaSummary || feed.provider !== 'cpnu' || result.provider_order_reason !== 'stored_cpnu' ||
+          result.source_query_attempted !== false || result.cpnu_buscar_used || result.cpnu_buscar_deferred ||
+          result.errors.length || result.partial || result.persistence_unknown?.length || !result.ok) return;
+      const metadata = storedTutelaCpnuReceipt({
+        trace: traceId, observed: feed.sourceObservedAt, complete: feed.sourceReadComplete,
+        attempts: result.provider_attempts, count: feed.actuaciones.length, refs: batchRows,
+      });
+      if (metadata) await recordSyncTimelineEvent({
+        work_item_id, organization_id: workItem.organization_id, operation: 'acts', provider: 'cpnu',
+        function_name: 'sync-by-work-item', adapter_version: 'cpnu-stored-receipt-v1',
+        status: batchRows.length ? 'success' : 'empty', started_at: new Date(syncStartTime).toISOString(),
+        metadata,
+      });
+    };
+    const storedCpnuMatch = (row: { hash_fingerprint?: string | null }, act: ActuacionRaw) =>
+      preserveTutelaSummary && storedTutelaCpnuMatch(row, act, normalizeRadicado(workItem.radicado || ''));
+
     // Handle empty actuaciones — settled empty, but NOT an error.
     // Provider responded correctly but returned zero records.
     // BUG FIX 2.2: This is expected for newly filed cases. Treat as ok=true with status 'empty'.
@@ -3327,6 +3348,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           await sealReadOutcome(supabase, work_item_id, fetchResult, result.provider_attempts, false, true);
         }
         result.source_complete = true;
+        if (preserveTutelaSummary) await recordStoredCpnu(fetchResult);
       }
       
       // Log trace for forensics
@@ -3610,7 +3632,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           persistLedger.skippedDuplicate++;
           persistLedger.outcomes.push({ bucket: 'SKIPPED_DUPLICATE', fingerprint: persisted.hash_fingerprint, reason: 'existing origin confirmed after enrichment' });
           await applyPersistedHearing(persisted);
-          if (batchClaim||delta) batchRows.push({ id: persisted.id, fingerprint: persisted.hash_fingerprint });
+          if (batchClaim || delta || storedCpnuMatch(persisted, act)) batchRows.push({ id: persisted.id, fingerprint: persisted.hash_fingerprint });
         } catch (error) {
           failedEnrichmentIds.add(decision.row.id);
           persistLedger.parsed++;
@@ -3925,7 +3947,7 @@ Deno.serve(withSyncTimeline(async (req) => {
           historical.entry.outcome=counts.inserted_count>0?'INSERTED':'EXISTING_IDENTITY';
           if (!counts.inserted_count) continue;
         }
-        if ((batchClaim||delta) && persistedAct.hash_fingerprint) {
+        if ((batchClaim || delta || storedCpnuMatch(persistedAct, act)) && persistedAct.hash_fingerprint) {
           batchRows.push({ id: persistedAct.id, fingerprint: persistedAct.hash_fingerprint });
         }
         await applyPersistedHearing(persistedAct);
@@ -5124,6 +5146,9 @@ Deno.serve(withSyncTimeline(async (req) => {
 
     if (completeAfterEnrichment && !ledgerHasLoss && !verificationFailed) {
       result.source_complete = true;
+      if (preserveTutelaSummary && persistenceIsComplete(persistLedger) && persistLedger.parsed === fetchResult.actuaciones.length && !effectsPending) {
+        await recordStoredCpnu(fetchResult);
+      }
       if(!preserveTutelaSummary && fetchResult.provider==='cpnu' && persistenceIsComplete(persistLedger) &&
         !result.errors.length && !effectsPending) Object.assign(result,{persistencia_completa:true});
       if (!preserveTutelaSummary) {

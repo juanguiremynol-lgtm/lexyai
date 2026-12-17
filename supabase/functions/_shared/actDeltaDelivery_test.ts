@@ -1,5 +1,5 @@
 import {strict as assert} from 'node:assert';
-import {conflictingFiling,sameContent,acknowledgeChanges} from './actDeltaDelivery.ts';
+import {storedTutelaCpnuMatch,storedTutelaCpnuReceipt,conflictingFiling,sameContent,acknowledgeChanges} from './actDeltaDelivery.ts';
 const day='2026-12-14';
 const row={id:'a',source:'cpnu',description:'Auto - UNO',act_date:day,fecha_registro_source:day,
   hash_fingerprint:'a',raw_data:{indice:'1',origen_indice:'1',_idProceso:'12',actuacion:'Auto',anotacion:'UNO'}};
@@ -69,4 +69,38 @@ Deno.test('failed or ambiguous secondary read never advances the cursor',async()
   feed.actuaciones[1].fecha_registro=later.fecha_registro_source;
   assert(await acknowledgeChanges(db,w,feed,two));
   assert.equal(writes,2);
+});
+
+Deno.test('a verified CPNU snapshot replay acknowledges one source only, including a certified empty',()=>{
+  const trace = crypto.randomUUID(), now = new Date().toISOString();
+  for(const count of [0,1,9]){
+    const refs = Array.from({length:count},(_,i)=>({id:'id'+i, fingerprint:'fp'+i}));
+    const attempt = {provider:'cpnu',status:'success',actuacionesCount:count};
+    const proof = {trace,observed:now,complete:true,attempts:[attempt],count,refs};
+    const result=storedTutelaCpnuReceipt(proof);
+    assert.equal(result?.source_only,'cpnu');
+    assert.equal(result?.aggregate_scope_complete,false);
+    assert.equal(result?.source_observed_at,now);
+    assert.equal(result?.persistencia_completa,true);
+    for(const patch of [{complete:false},{observed:'2020-01-01T10:00:00Z'},
+       {observed:new Date(Date.now()+86_400_000).toISOString()},{attempts:[]},
+       {attempts:[attempt,attempt]},{attempts:[{...attempt,provider:'samai'}]},
+       {attempts:[{...attempt,status:'restricted'}]},{count:count+1}]){
+      assert.equal(storedTutelaCpnuReceipt({...proof,...patch}),null);
+    }
+    if(count>1){
+      assert.equal(storedTutelaCpnuReceipt({...proof,refs:refs.slice(1)}),null);
+      assert.equal(storedTutelaCpnuReceipt({...proof,refs:refs.map(()=>refs[0])}),null);
+    }
+  }
+});
+
+Deno.test('CPNU stored receipt requires the full instance and unchanged native content',()=>{
+  const rad='0'.repeat(23);
+  const incoming={...act,raw_data:{...act.raw_data,llaveProceso:rad}};
+  assert(storedTutelaCpnuMatch(row,incoming,rad));
+  assert(!storedTutelaCpnuMatch(row,incoming,rad.slice(0,-1)+'1'));
+  assert(!storedTutelaCpnuMatch(row,act,rad));
+  for(const patch of [{source:'samai'},{hash_fingerprint:null},{act_date:null},{fecha_registro_source:null}])
+    assert(!storedTutelaCpnuMatch({...row,...patch},incoming,rad));
 });
