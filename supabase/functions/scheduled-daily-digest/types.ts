@@ -63,6 +63,7 @@ export interface ActuacionRow {
   /** Provider that established the act. */
   source: string | null;
   act_date: string | null;
+  fecha_registro_source?: string | null;
   detected_at: string | null;
   description: string | null;
   act_type: string | null;
@@ -84,7 +85,9 @@ export interface EstadoRow {
   source: string | null;
   title: string | null;
   fecha_fijacion: string | null;
-  fecha_actuacion: string | null;
+  fecha_publicacion_portal?: string | null;
+  fecha_providencia?: string | null;
+  fecha_actuacion?: string | null;
   detected_at: string | null;
   observacion: string | null;
   documents: DigestDocument[];
@@ -171,6 +174,9 @@ export const BOUND_PARTY_SHORT: Record<string, string> = {
 };
 
 export interface WorkItemInfo {
+  organization_id?: string | null;
+  lifecycle_state?: string | null;
+  scraping_enabled?: boolean | null;
   id: string;
   title: string | null;
   radicado: string | null;
@@ -382,6 +388,10 @@ export interface SourceQualityRow {
   routing_skipped_count?: number;
   /** The workflow types this source is responsible for. */
   chain?: string[];
+  extraction_disabled_count?: number;
+  tutela_count?: number;
+  enrollment_missing_count?: number;
+  disabled_enrollment_count?: number;
 }
 
 /**
