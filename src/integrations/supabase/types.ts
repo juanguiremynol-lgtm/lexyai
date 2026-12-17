@@ -9964,6 +9964,116 @@ export type Database = {
           },
         ]
       }
+      formal_followup_events: {
+        Row: {
+          authority: string
+          evidence: NonNullable<Json>
+          id: string
+          kind: string
+          occurred_at: string
+          owner_id: string
+          source_id: string
+          tracking_key: string
+        }
+        ComputedFields: never
+        Insert: {
+          authority: string
+          evidence: NonNullable<Json>
+          id?: string
+          kind: string
+          occurred_at: string
+          owner_id: string
+          source_id: string
+          tracking_key: string
+        }
+        Update: {
+          authority?: string
+          evidence?: NonNullable<Json>
+          id?: string
+          kind?: string
+          occurred_at?: string
+          owner_id?: string
+          source_id?: string
+          tracking_key?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "formal_followup_events_owner_id_tracking_key_fkey"
+            columns: ["owner_id", "tracking_key"]
+            isOneToOne: false
+            referencedRelation: "formal_followups"
+            referencedColumns: ["owner_id", "tracking_key"]
+          },
+        ]
+      }
+      formal_followups: {
+        Row: {
+          authority: string
+          owner_id: string
+          task_id: string | null
+          tracking_key: string
+          work_item_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          authority: string
+          owner_id: string
+          task_id?: string | null
+          tracking_key: string
+          work_item_id: string
+        }
+        Update: {
+          authority?: string
+          owner_id?: string
+          task_id?: string | null
+          tracking_key?: string
+          work_item_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "formal_followups_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "work_item_tasks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "formal_followups_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "formal_followups_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "monitoring_coverage_v"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "formal_followups_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_live_work_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "formal_followups_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_monitored_work_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "formal_followups_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "work_items"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       gcp_lifecycle_outbox: {
         Row: {
           actor: string | null
@@ -30052,6 +30162,10 @@ export type Database = {
         }
         Returns: Json
       }
+      mcp_formal_followup_availability: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       mcp_list_email_questions: {
         Args: { p_cursor?: string; p_limit?: number }
         Returns: Json
@@ -30099,6 +30213,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
+      mcp_read_formal_followup: {
+        Args: { p_tracking_key: string; p_work_item_id: string }
+        Returns: Json
+      }
       mcp_reclassify_work_item: {
         Args: {
           p_expected_updated_at: string
@@ -30112,6 +30230,16 @@ export type Database = {
       }
       mcp_reconcile_updates: {
         Args: { p_limit?: number; p_since: string; p_work_item_id?: string }
+        Returns: Json
+      }
+      mcp_record_formal_followup: {
+        Args: {
+          p_authority: string
+          p_event: Json
+          p_idempotency_key: string
+          p_tracking_key: string
+          p_work_item_id: string
+        }
         Returns: Json
       }
       mcp_register_filing: {
