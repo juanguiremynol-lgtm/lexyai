@@ -79,6 +79,8 @@ export function scopeFechasPorPerder(r: FechasPorPerderResult, radicados: (strin
 }
 import { digestConnectionIssue } from "../_shared/emailConnectionHealth.ts";
 import { digestCoverageIncomplete, digestHasContent, digestSubject } from "./content.ts";
+import { resolvePPDateRoles } from "../_shared/ppDateRoles.ts";
+import { explainScope, tutelaCoverage } from "./coverageScope.ts";
 import { isNonJudicial } from "./types.ts";
 import {
   classifySourceRunQuality,
@@ -222,9 +224,10 @@ Deno.serve(async (req) => {
     const monitoredQuery = supabase
       .from("v_monitored_work_items")
       .select(
-        "id, owner_id, organization_id, title, radicado, authority_name, workflow_type, clase_proceso, last_successful_sync_at, last_attempted_sync_at, last_error_code, created_at",
+        "id, owner_id, organization_id, title, radicado, authority_name, workflow_type, lifecycle_state, scraping_enabled, clase_proceso, last_successful_sync_at, last_attempted_sync_at, last_error_code, created_at",
+        { count: "exact" },
       );
-    const { data: monitored, error: monErr } = await (onlyUser ? monitoredQuery.eq("owner_id", onlyUser) : monitoredQuery);
+    const { data: monitored, error: monErr, count: monitoredCount } = await (onlyUser ? monitoredQuery.eq("owner_id", onlyUser) : monitoredQuery);
     if (monErr) throw monErr;
 
     const byOwner = new Map<string, WorkItemInfo[]>();
@@ -261,7 +264,7 @@ Deno.serve(async (req) => {
     // that would have carried the movement actually read the portfolio. This
     // block is computed once per invocation (source health is firm-independent)
     // and travels into every recipient's payload.
-    const sourceWindowFrom = new Date(Date.now() - DEFAULT_WINDOW_HOURS * 3600_000).toISOString();
+    const sourceWindowFrom = new Date(Date.parse(windowTo) - DEFAULT_WINDOW_HOURS * 3600_000).toISOString();
     const sourceQuality: SourceQualityRow[] = [];
     const coverageExceptions: CoverageExceptionRow[] = [];
     const coveragePersistence: CoveragePersistenceRow[] = [];
@@ -269,7 +272,7 @@ Deno.serve(async (req) => {
       const { data: q, error: qErr } = await supabase.rpc("source_collection_quality", {
         _source: src,
         _from: sourceWindowFrom,
-        _to: nowIso,
+        _to: windowTo,
       });
       const row = qErr ? null : ((Array.isArray(q) ? q[0] : q) as Record<string, unknown> | null);
       if (!row) {
@@ -338,7 +341,7 @@ Deno.serve(async (req) => {
       const { data: exc, error: excErr } = await supabase.rpc("source_coverage_exceptions", {
         _source: src,
         _from: sourceWindowFrom,
-        _to: nowIso,
+        _to: windowTo,
       });
       if (excErr) {
         console.warn("[scheduled-daily-digest] source_coverage_exceptions failed", src, excErr.message);
@@ -428,9 +431,9 @@ Deno.serve(async (req) => {
         s.authoritative = false;
       }
     }
-    // LW2 — a source whose whole chain answered is complete, whatever another
-    // source did that day. The two facts are never merged into one verdict.
-    const coverageIncomplete = digestCoverageIncomplete(sourceQuality);
+    const baseSources = !onlyUser && monitored && monitored.length === monitoredCount
+      ? sourceQuality.map((row) => explainScope(row, monitored))
+      : sourceQuality;
 
 
     for (const [ownerId, items] of byOwner) {
@@ -592,12 +595,13 @@ Deno.serve(async (req) => {
         function fetchActsPage(offset: number) {
           return supabase
             .from("work_item_acts")
-            .select("id, work_item_id, source, act_date, detected_at, description, act_type, event_summary, despacho, documentos, documentos_observados_en, organization_id, is_notifiable")
+            .select("id, work_item_id, source, act_date, fecha_registro_source, detected_at, description, act_type, event_summary, despacho, documentos, documentos_observados_en, organization_id, is_notifiable")
             .in("work_item_id", judicialIds)
             .eq("is_archived", false)
             .gt("detected_at", windowFrom)
             .lte("detected_at", windowTo)
             .order("detected_at", { ascending: false })
+            .order("id", { ascending: true })
             .range(offset, offset + PAGE - 1);
         }
         const rawActsAll: NonNullable<Awaited<ReturnType<typeof fetchActsPage>>["data"]> = [];
@@ -621,6 +625,7 @@ Deno.serve(async (req) => {
             .gt("detected_at", windowFrom)
             .lte("detected_at", windowTo)
             .order("detected_at", { ascending: false })
+            .order("id", { ascending: true })
             .range(offset, offset + PAGE - 1);
         }
         const rawPubsAll: NonNullable<Awaited<ReturnType<typeof fetchPubsPage>>["data"]> = [];
@@ -845,7 +850,7 @@ Deno.serve(async (req) => {
           }
           return {
             id: a.id, work_item_id: a.work_item_id, source: a.source,
-            act_date: a.act_date, detected_at: a.detected_at,
+            act_date: a.act_date, fecha_registro_source: a.fecha_registro_source, detected_at: a.detected_at,
             description: a.description, act_type: a.act_type,
             annotation: a.event_summary ?? null, despacho: a.despacho,
             documents: docs,
@@ -896,7 +901,11 @@ Deno.serve(async (req) => {
           return {
             id: p.id, work_item_id: p.work_item_id, source: p.source,
             title: p.title, fecha_fijacion: p.fecha_fijacion,
-            fecha_actuacion: p.fecha_providencia ?? null,
+            // Only the explicit date from the PP portal. A stored published_at
+            // may identify a SAMAI providencia or carry a legacy fallback.
+            fecha_publicacion_portal: p.source === "publicaciones"
+              ? resolvePPDateRoles(p.raw_data?.raw_data ?? p.raw_data, null)?.portal ?? null : null,
+            fecha_providencia: p.fecha_providencia ?? null,
             detected_at: p.detected_at, observacion: p.annotation,
             documents: docs,
             // For estados, `pdf_available IS NULL` is the unasked state:
@@ -1156,11 +1165,15 @@ Deno.serve(async (req) => {
         // source that never delivered authoritative detail is NOT an empty day:
         // staying silent would let the lawyer read our silence as judicial
         // silence. That is precisely the misrepresentation of 2026-07-27.
+        const recipientSources = [...baseSources,
+          ...await tutelaCoverage(supabase, judicialItems, baseSources, sourceWindowFrom, windowTo)];
+        const coverageIncomplete = digestCoverageIncomplete(recipientSources);
         const ppDateRadicados = judicialItems.filter((i: any) => i.workflow_type === "CPACA").map((i: any) => i.radicado);
         const fpp: FechasPorPerderResult = ppDateRadicados.length
           ? scopeFechasPorPerder(await loadFechasPorPerder(), ppDateRadicados)
           : { status: "ok", rows: [] };
         const unavailableChecks = [
+          feedTruncated ? "todas las novedades del período" : "",
           hearingsError || futureHearingsError ? "las audiencias completas" : "",
           deadlinesError ? "los términos vigentes" : "",
           manualReviewsError || manualTotalError ? "todos los términos en revisión" : "",
@@ -1222,7 +1235,7 @@ Deno.serve(async (req) => {
           fechasPorPerderUnavailable: fpp.status === "unavailable",
           unavailableChecks,
           windowFrom, windowTo,
-          coverageWindowFrom: sourceWindowFrom, coverageWindowTo: nowIso,
+          coverageWindowFrom: sourceWindowFrom, coverageWindowTo: windowTo,
           neverRead,
           monitoredCount: judicialItems.length,
           actuaciones, estados, hearings, deadlines,
@@ -1241,7 +1254,7 @@ Deno.serve(async (req) => {
           })),
           connectionIssues,
           autoPaused,
-          sourceQuality,
+          sourceQuality: recipientSources,
           coverageIncomplete,
           coverageExceptions: myCoverageExceptions,
           coveragePersistence: myCoveragePersistence,

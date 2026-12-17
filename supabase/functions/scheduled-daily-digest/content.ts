@@ -18,9 +18,8 @@ export function digestCoverageIncomplete(rows: readonly {
 }[]): boolean {
   return rows.length === 0 || rows.some((row) =>
     !row.authoritative || row.check_failed === true ||
-    !Number.isFinite(row.expected_count) || row.expected_count < 0 ||
-    !Number.isFinite(row.usable_confirmed_count) || row.usable_confirmed_count < 0 ||
-    (row.expected_count > 0 && row.usable_confirmed_count < row.expected_count)
+    !Number.isSafeInteger(row.expected_count) || row.expected_count < 0 ||
+    !Number.isSafeInteger(row.usable_confirmed_count) || row.usable_confirmed_count !== row.expected_count
   );
 }
 

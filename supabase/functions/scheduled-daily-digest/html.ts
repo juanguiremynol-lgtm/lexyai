@@ -12,7 +12,7 @@ import {
   type ProvidenciaCrossRef,
 } from "./types.ts";
 
-export const DIGEST_RENDERER_REVISION = "20261212-resumen-tabular-v3";
+export const DIGEST_RENDERER_REVISION = "20261217-alcance-por-fuente-v4";
 
 const colors = { ink: "#0b243f", muted: "#4b6075", line: "#dce5ee", blue: "#075b82" };
 const timeZone = "America/Bogota";
@@ -130,21 +130,31 @@ function coverage(p: DigestPayload): string {
   const head = "padding:9px 8px;background:#f1f5f9;font-size:12px;line-height:16px;color:#3c536b;";
   const cell = `padding:10px 8px;border-bottom:1px solid ${colors.line};`;
   const sources = p.sourceQuality.map((s) => {
-    const valid = !s.check_failed && Number.isFinite(s.expected_count) && s.expected_count > 0 &&
-      Number.isFinite(s.usable_confirmed_count) && s.usable_confirmed_count >= 0;
+    const valid = !s.check_failed && Number.isSafeInteger(s.expected_count) && s.expected_count > 0 &&
+      Number.isSafeInteger(s.usable_confirmed_count) && s.usable_confirmed_count >= 0 && s.usable_confirmed_count <= s.expected_count;
     const gaps = sourceGaps(s);
     const counts = `${gaps.usable}/${gaps.expected} lecturas confirmadas`;
     const excluded = s.excluded_by_profile ? `${s.excluded_by_profile} fuera del alcance de esta fuente` : "";
-    const noCases = !s.check_failed && s.expected_count === 0 && s.authoritative;
+    const noCases = !s.check_failed && s.expected_count === 0 && s.usable_confirmed_count === 0 && s.authoritative;
+    const disabled = s.extraction_disabled_count;
+    const supplemental = s.chain?.length === 1 && s.chain[0] === "TUTELA";
     const notes = [
-      valid && gaps.sinRespuesta > 0 ? `${gaps.sinRespuesta} sin respuesta` : "",
+      valid && disabled ? `${gaps.expected - disabled} con extracción habilitada · ${disabled} con extracción deshabilitada` : "",
+      valid && s.tutela_count ? (s.tutela_count === 1 ? "1 tutela incluida" : `${s.tutela_count} tutelas incluidas`) : "",
+      s.disabled_enrollment_count ? `${s.disabled_enrollment_count} con inscripción deshabilitada, fuera del total` : "",
+      s.enrollment_missing_count ? `${s.enrollment_missing_count} sin inscripción verificable` : "",
+      valid && supplemental && s.pending_upstream_count ? `${s.pending_upstream_count} con recibo incompleto` : "",
+      valid && supplemental && s.attempted_count < gaps.expected ? `${gaps.expected - s.attempted_count} sin recibo individual` : "",
+      valid && !supplemental && gaps.sinRespuesta > 0 ? `${gaps.sinRespuesta} ${disabled ? "sin observación acreditada" : "sin respuesta"}` : "",
       valid && s.restricted_count > 0 ? `${s.restricted_count} con acceso restringido` : "",
       valid && s.success_empty_count > 0 ? `${s.success_empty_count} sin novedades en lecturas confirmadas` : "",
       !s.authoritative && valid && !gaps.sinLecturaConfirmada ? "Verificación parcial" : "",
       excluded,
     ].filter(Boolean);
     const detail = notes.length ? `<div style="font-weight:400;font-size:12px;line-height:17px;color:${colors.muted};margin-top:2px;">${esc(notes.join(" · "))}</div>` : "";
-    const label = `<th scope="row" align="left" style="${cell}font-size:14px;line-height:18px;">${esc(s.label)}${detail}</th>`;
+    const name = s.source === "samai_estados" && s.chain?.length === 1 && s.chain[0] === "CPACA"
+      ? "SAMAI Estados (CPACA)" : s.label;
+    const label = `<th scope="row" align="left" style="${cell}font-size:14px;line-height:18px;">${esc(name)}${detail}</th>`;
     if (!valid) return `<tr>${label}<td colspan="2" align="center" style="${cell}font-size:13px;">${noCases ? "Sin asuntos aplicables" : "Verificación no disponible"}</td></tr>`;
     const pct = Math.min(100, Math.floor(100 * gaps.usable / gaps.expected));
     const gauge = `<table ${table} aria-hidden="true" style="margin-top:5px;"><tr>
@@ -161,7 +171,12 @@ ${pct < 100 ? `<td height="4" width="${100-pct}%" bgcolor="#dce7ec" style="font-
     : `<table ${table} style="background:#fff6e2;border-left:4px solid #edae2f;"><tr><td style="padding:11px 14px;color:#754107;">
 <strong style="font-size:15px;">Cobertura por verificar</strong><div style="font-size:13px;line-height:19px;">La vigilancia quedó incompleta. Aún pueden existir novedades pendientes.</div>
 </td></tr></table>`;
-  return `${notice}${grid}${scope}${period}`;
+  const notes = sources ? [
+    line("Las novedades cuentan incorporaciones en el período. La cobertura exige observación y persistencia confirmadas. Publicaciones Procesales exige también el plan diario completo."),
+    p.sourceQuality.some((s) => s.chain?.length === 1 && s.chain[0] === "TUTELA")
+      ? line("Las filas de tutelas en SAMAI corresponden a tus asuntos. Las demás cifras de cobertura son globales.") : "",
+  ].join("") : "";
+  return `${notice}${grid}${notes}${scope}${period}`;
 }
 
 function movementRow(kind: "Estado" | "Actuación", title: string, meta: string, detail: string): string {
@@ -183,13 +198,16 @@ function caseUpdates(p: DigestPayload): string {
     const radicado = item?.radicado && item?.title && item.title !== item.radicado
       ? `<div style="margin-top:4px;font-size:13px;line-height:18px;color:${colors.muted};">Rad. <span style="word-break:break-all;">${esc(item.radicado)}</span></div>` : "";
     const states = group.estados.map((state) => movementRow("Estado", state.title || "Publicación judicial",
-      `${estadoSourceLabel(state.source)} · Fijación ${civil(state.fecha_fijacion)}` +
+      `${estadoSourceLabel(state.source)} · Fijación ${state.fecha_fijacion ? civil(state.fecha_fijacion) : "sin confirmar"}` +
+        (state.fecha_publicacion_portal ? ` · Publicación ${civil(state.fecha_publicacion_portal)}` : "") +
+        (state.fecha_providencia ? ` · Providencia ${civil(state.fecha_providencia)}` : "") +
         (state.fecha_actuacion ? ` · Actuación ${civil(state.fecha_actuacion)}` : ""),
       (state.observacion && state.observacion !== state.title ? line(esc(clipped(state.observacion, 155))) : "") +
       crossReference(state.crossRef, "actuación") +
       documents(state.documents, state.document_availability, state.crossRef?.documents_borrowed ? "la actuación" : null))).join("");
     const acts = group.actuaciones.map((act) => movementRow("Actuación", act.description || act.act_type || "Actuación judicial",
-      `${actuacionSourceLabel(act.source)} · ${civil(act.act_date)}`,
+      `${actuacionSourceLabel(act.source)} · ${civil(act.act_date)}` +
+        (act.fecha_registro_source ? ` · Registro ${civil(act.fecha_registro_source)}` : ""),
       (act.annotation && act.annotation !== act.description ? line(esc(clipped(act.annotation, 155))) : "") +
       crossReference(act.crossRef, "estado") +
       documents(act.documents, act.document_availability, act.crossRef?.documents_borrowed ? "la publicación en estado" : null))).join("");

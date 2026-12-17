@@ -200,3 +200,38 @@ Deno.test("Large digest remains table-based and keeps all 26 entries", () => {
   assert.ok(html.includes("andromeda-simbolo-v2.png"));
   assert.ok(new TextEncoder().encode(html).length < 90_000);
 });
+
+Deno.test("Coverage explains extraction settings and separates CPACA and tutela readings from incorporated events", () => {
+  const common = {
+    expected_count: 3, usable_confirmed_count: 2, attempted_count: 2, success_count: 2,
+    success_empty_count: 0, not_found_count: 0, restricted_count: 0, pending_upstream_count: 0, error_count: 0,
+    state: "SOURCE_DEGRADED_PARTIAL" as const, authoritative: false,
+  };
+  const html = buildDigestHtml({ ...base, coverageIncomplete: false, sourceQuality: [
+    { ...common, source: "publicaciones", label: "Publicaciones", extraction_disabled_count: 1 },
+    { ...common, source: "samai_estados", label: "SAMAI Estados", chain: ["CPACA"] },
+    { ...common, source: "samai_estados", label: "SAMAI Estados (tutelas)", chain: ["TUTELA"] },
+  ] });
+  assert.match(html, /2 con extracción habilitada · 1 con extracción deshabilitada/);
+  assert.match(html, /2\/3 lecturas confirmadas/);
+  assert.match(html, /SAMAI Estados \(CPACA\)/);
+  assert.match(html, /SAMAI Estados \(tutelas\)/);
+  assert.match(html, /1 novedad registrada/);
+  assert.match(html, /Cobertura por verificar/);
+  assert.match(html, /plan diario completo/);
+});
+
+Deno.test("Publication, ruling, fixing and registration dates remain independent", () => {
+  const html = buildDigestHtml({
+    ...base,
+    actuaciones: [{ ...act, act_date: "2025-02-01", fecha_registro_source: "2025-02-02" }],
+    estados: [{
+      id: "event", work_item_id: item.id, title: "Resolución", source: "publicaciones",
+      fecha_fijacion: null, fecha_publicacion_portal: "2025-02-03", fecha_providencia: "2025-02-01",
+      detected_at: at, observacion: null, documents: [], document_availability: "NO_CONSULTADO",
+    }],
+  });
+  for (const text of ["CPNU · 1 de feb", "Registro 2 de feb", "Publicación 3 de feb", "Providencia 1 de feb", "Fijación sin confirmar"]) {
+    assert.ok(html.includes(text), text);
+  }
+});
