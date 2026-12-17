@@ -145,6 +145,11 @@
               "format": "uuid",
               "description": "work_item UUID."
             },
+            "tracking_key": {
+              "type": "string",
+              "pattern": "^sgc-[0-9a-f]{64}$",
+              "description": "Clave exacta del seguimiento formal de Windows para releer su recibo."
+            },
             "radicado": {
               "type": "string",
               "description": "Radicado en cualquier forma: 23 dígitos, con guiones, con espacios, base de 21 dígitos, 22 dígitos sin el cero inicial o base+instancia."
@@ -1887,6 +1892,133 @@
             "componentes",
             "evidence_id",
             "evidence_sha256",
+            "idempotency_key"
+          ],
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "outputSchema": null
+      },
+      {
+        "name": "record_formal_followup",
+        "title": "Registrar el seguimiento de una actuación formal acreditada",
+        "description": "Records an evidence-backed formal event and an internal follow-up task on the exact active matter. Use the same tracking key for sending, receipt, assignment, bounce, transfer and response. Retries preserve identity. Does not send messages, create matters, assign a radicado or calculate deadlines.",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "work_item_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "tracking_key": {
+              "type": "string",
+              "pattern": "^sgc-[0-9a-f]{64}$"
+            },
+            "authority": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320
+            },
+            "event": {
+              "type": "object",
+              "properties": {
+                "clase": {
+                  "type": "string",
+                  "enum": [
+                    "ENVIO",
+                    "PRESENTACION",
+                    "ACUSE",
+                    "REPARTO",
+                    "REBOTE",
+                    "TRASLADO",
+                    "RESPUESTA"
+                  ]
+                },
+                "origen_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "fecha": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "evidence_ref": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                },
+                "id_canal": {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                "documento": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "adjuntos": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  }
+                },
+                "sha256_eml": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "referencia": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "clase",
+                "origen_id",
+                "fecha",
+                "evidence_ref"
+              ],
+              "additionalProperties": false
+            },
+            "idempotency_key": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 200,
+              "description": "Clave única (8-200 caracteres) para esta acción concreta. Si la respuesta se pierde, repite la llamada con la MISMA clave y los mismos datos: se devuelve el resultado ya confirmado sin repetir el cambio. Reusar la clave con otros datos es un error."
+            }
+          },
+          "required": [
+            "work_item_id",
+            "tracking_key",
+            "authority",
+            "event",
             "idempotency_key"
           ],
           "additionalProperties": false,
