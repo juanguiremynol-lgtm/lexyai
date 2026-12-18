@@ -51,30 +51,37 @@ export function channelVerdict(channel: Channel, result: Record<string, unknown>
   const mixed = used === "publicaciones+samai_estados";
   const unverified = { success: false, code: "PROVIDER_UNRESOLVED", attributed: false, clockEligible: false };
   const window = result.pp_window as Record<string, unknown> | undefined;
-  // A stored delta can prove the recent interval but still lack continuity
-  // before it. Preserve that evidence without certifying an empty day,
-  // advancing the source clock or treating a partial plan as success.
-  if (channel === "publicaciones" && transportOK && exclusive &&
-      common.code === "PP_DAILY_PLAN_UNVERIFIED" && !common.success &&
+  // Stored PP receipts may recheck the same plan within the existing attempt
+  // budget. A partial plan never advances either of the source clocks.
+  const issuer = "AUTHOR_DESPACHO_NOT_RESOLVED";
+  if (channel === "publicaciones" && transportOK && exclusive && !common.success &&
+      (common.code === "PP_DAILY_PLAN_UNVERIFIED" || common.code === issuer) &&
       result.code === common.code && result.error_code === common.code &&
       result.ok === false && result.partial === true && result.source_complete === false &&
       result.result_code === "PENDING_UPSTREAM" && result.delta === true &&
       result.trace_source === "CLOUD_DELTA" && result.source_query_attempted === false &&
-      result.pp_window_confirmed === true && result.persistencia_completa === true &&
-      result.withheld_count === 0 && Array.isArray(result.errors) && result.errors.length === 0 &&
+      result.persistencia_completa === true && result.withheld_count === 0 &&
+      Array.isArray(result.errors) && result.errors.length === 0 &&
       result.persistence_uncertain !== true && result.commit_uncertain !== true &&
       window?.daily_plan_complete === false && window.to === bogotaDay()) {
     const trace = result.backend_trace as Record<string, unknown> | undefined;
     const time = result.source_observed_at;
     const changed = result.changed_rows;
-    const accounted = typeof changed === "number" && Number.isSafeInteger(changed) && changed >= 0 &&
+    const recentVerified = common.code === "PP_DAILY_PLAN_UNVERIFIED" &&
+      result.pp_window_confirmed === true && trace?.consulta_completa === true &&
+      typeof changed === "number" && Number.isSafeInteger(changed) && changed >= 0 &&
       window.outcome === (changed === 0 ? "SUCCESS_EMPTY" : "SUCCESS_WITH_DATA");
-    if (accounted && trace?.consulta_completa === true && trace.consulta_completa_plan_diario === false &&
+    // AUTHOR identifies the publishing court. The generic AUTH filter also
+    // matches this word. Accept only its precise, zero-write PP response.
+    const publisherPending = common.code === issuer && !result.error && result.persistence_unknown == null &&
+      result.pp_window_confirmed === false && trace?.consulta_completa === false &&
+      window.outcome === "PARTIAL" && window.daily_plan_reason === issuer &&
+      changed === 0 && result.inserted_count === 0 && result.verified_count === 0;
+    if ((recentVerified || publisherPending) && trace?.consulta_completa_plan_diario === false &&
         typeof trace.backend_run_id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(trace.backend_run_id) &&
         typeof time === "string" && time === trace.intento_observado_en && /(?:Z|[+-]\d\d:\d\d)$/.test(time) &&
         Date.parse(time) <= Date.now() && bogotaDay(new Date(time)) === window.to) {
-      return { success: false, code: common.code, attributed: true, clockEligible: false,
-        recentVerified: true, retryPlan: true };
+      return { success: false, code: common.code, attributed: true, clockEligible: false, recentVerified, retryPlan: true };
     }
   }
   const samaiOnlyPending = transportOK && mixed && result.error_code === "SAMAI_INVENTORY_INCOMPLETE" &&
@@ -120,7 +127,7 @@ export function channelVerdict(channel: Channel, result: Record<string, unknown>
 
 export async function runEstadosMonitor(req: Request, channel: Channel): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: { ...corsHeaders,
-    "X-Andromeda-Monitor-Revision": "stored-scopes-20261215" } });
+    "X-Andromeda-Monitor-Revision": channel === "publicaciones" ? "pp-stored-publisher-20261218" : "stored-scopes-20261215" } });
   if (req.method !== "POST") return response({ error: "Método no permitido" }, 405);
   if (!isCronCaller(req)) return response({ error: "No autorizado" }, 401);
   const url = Deno.env.get("SUPABASE_URL");

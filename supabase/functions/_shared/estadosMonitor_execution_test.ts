@@ -45,7 +45,50 @@ Deno.test("OPTIONS identifies the monitor revision without a database or provide
   try {
     const response=await runEstadosMonitor(new Request("https://example.invalid",{method:"OPTIONS"}),"samai_estados");
     assert(response.headers.get("X-Andromeda-Monitor-Revision")==="stored-scopes-20261215");
+    const pp=await runEstadosMonitor(new Request("https://example.invalid",{method:"OPTIONS"}),"publicaciones");
+    assert(pp.headers.get("X-Andromeda-Monitor-Revision")==="pp-stored-publisher-20261218");
   } finally { globalThis.fetch=oldFetch; }
+});
+Deno.test("unresolved PP publisher can recheck stored evidence without granting coverage or advancing clocks",async()=>{
+  const code="AUTHOR_DESPACHO_NOT_RESOLVED";
+  const proof=ppProof(false);
+  const base={...proof,ok:false,partial:true,provider_used:"publicaciones",source_complete:false,
+    code,error_code:code,result_code:"PENDING_UPSTREAM",delta:true,trace_source:"CLOUD_DELTA",
+    source_query_attempted:false,persistencia_completa:true,pp_window_confirmed:false,
+    pp_window:{...proof.pp_window,outcome:"PARTIAL",daily_plan_reason:code},
+    backend_trace:{...proof.backend_trace,consulta_completa:false},
+    errors:[],inserted_count:0,changed_rows:0,withheld_count:0,verified_count:0};
+  for(const [patch,status,channel,retry] of [
+    [{},200,"publicaciones",true], [{},200,"samai_estados",false],
+    [{},401,"publicaciones",false], [{},403,"publicaciones",false], [{},503,"publicaciones",false],
+    [{error_code:"PUBLIC_SHAREPOINT_AUTH_REQUIRED"},200,"publicaciones",false],
+    [{error_code:"UNAUTHORIZED"},200,"publicaciones",false],
+    [{source_query_attempted:true},200,"publicaciones",false],
+    [{trace_source:"OTHER"},200,"publicaciones",false],
+    [{provider_used:"publicaciones+samai_estados"},200,"publicaciones",false],
+    [{errors:["AUTH_REQUIRED"]},200,"publicaciones",false],
+    [{error:"FORBIDDEN"},200,"publicaciones",false],
+    [{commit_uncertain:true},200,"publicaciones",false],
+    [{persistence_uncertain:true},200,"publicaciones",false],
+    [{persistence_unknown:["item"]},200,"publicaciones",false],
+    [{persistencia_completa:false},200,"publicaciones",false],
+    [{withheld_count:1},200,"publicaciones",false],
+    [{changed_rows:1},200,"publicaciones",false],
+    [{pp_window:{...base.pp_window,daily_plan_reason:"UNAUTHORIZED"}},200,"publicaciones",false],
+    [{pp_window:{...base.pp_window,to:"2020-05-10"}},200,"publicaciones",false],
+    [{backend_trace:{...base.backend_trace,consulta_completa:true}},200,"publicaciones",false],
+  ] as const){
+    const {calls}=await exercise({...base,...patch},true,channel,status);
+    const seal=calls.find(x=>x.path.endsWith("finish_public_monitor_item"))!.body;
+    assert(seal._success===false && seal._retryable===retry);
+    if(retry){
+      assert(seal._error_code===code);
+      const label=calls.find(x=>x.path.endsWith("work_items"))!.body;
+      assert(label.pp_estado==="pending" && !("pp_ultima_sync" in label) && !("last_sync_attempt_at" in label));
+      const ev=(seal._result as {monitor_evidence:Record<string,unknown>}).monitor_evidence;
+      assert(ev.daily_plan_verified===false && ev.recent_window_verified===false);
+    }
+  }
 });
 Deno.test("stored PP recent proof remains independent from history and success clocks",async()=>{
   const base = {...ppProof(false), ok:false, partial:true, source_complete:false, provider_used:"publicaciones",
