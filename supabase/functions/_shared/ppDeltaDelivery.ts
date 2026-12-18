@@ -136,12 +136,42 @@ export async function proveEmptyPP(db:any,w:Matter,prior:any,result:Awaited<Retu
   return true;
 }
 
+// The strict monitor has already checked daily admission, active monitoring,
+// scraping and the exact PUBS enrollment. Newly enrolled matters can lack the
+// initial scope. Never infer a verified historical baseline from that absence.
+async function initialScope(db:any,w:Matter,source:'publicaciones'|'samai_estados',key:string){
+  if(!w.id||!w.organization_id||!/^\d{23}$/.test(w.radicado))return null;
+  // Include archived and shared records. Existing history must be reconciled.
+  const local=await db.from('work_item_publicaciones').select('id')
+    .eq('work_item_id',w.id).eq('organization_id',w.organization_id)
+    .or('source.eq.'+source+',sources.cs.{'+source+'}').limit(1);
+  check(!local.error&&Array.isArray(local.data),'DELTA_SCOPE_UNAVAILABLE');
+  if(local.data.length)return null;
+  if(source==='publicaciones'){
+    const cursor=await db.from('cron_state').select('value').eq('key','pp_delta_v1:'+w.id).maybeSingle();
+    check(!cursor.error,'DELTA_SCOPE_UNAVAILABLE');
+    const c=cursor.data?.value;
+    if(cursor.data!==null&&(!c||c.organization_id!==w.organization_id||c.work_item_id!==w.id||
+      c.radicado!==w.radicado||c.source_radicado!==w.radicado||c.source!==source||c.revision!=='0'))return null;
+  }
+  const value={organization_id:w.organization_id,radicado:w.radicado,source,revision:'0',verified:false,signature:null};
+  // Insert only. A concurrent initializer or an uncertain write cannot grant
+  // this invocation a verified scope or allow it to reset a delivery cursor.
+  const made=await db.from('cron_state').insert({key,value,updated_at:new Date().toISOString()})
+    .select('value,updated_at').maybeSingle();
+  if(made.error?.code==='23505')throw Error('DELTA_SCOPE_RACE');
+  check(!made.error&&!!made.data?.updated_at&&made.data.value?.revision==='0'&&
+    made.data.value.verified===false&&made.data.value.signature===null,'DELTA_COMMIT_UNCERTAIN');
+  return made.data;
+}
+
 /** Use only after the normal authenticated daily admission. The enrolled
  * case's historical check is independent from its current source run. */
 export async function monitorDelta(db:any,w:Matter,day:string,source:'publicaciones'|'samai_estados', strict=false){
   const key='delta_scope_v1:'+w.id+':'+source;
-  const {data,error}=await db.from('cron_state').select('value,updated_at').eq('key',key).maybeSingle();
+  const {data:stored,error}=await db.from('cron_state').select('value,updated_at').eq('key',key).maybeSingle();
   if(error)throw Error('DELTA_SCOPE_UNAVAILABLE');
+  const data=strict&&stored===null?await initialScope(db,w,source,key):stored;
   const baseline=data?.value;
   if(!baseline || baseline.radicado!==w.radicado || baseline.organization_id!==w.organization_id ||
       baseline.source!==source)return null;
@@ -152,9 +182,16 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
   if(source==='samai_estados'){
     const page=await readDelta(Deno.env.get('ANDROMEDA_BASE_URL')||endpoint,Deno.env.get('ANDROMEDA_API_KEY')||'',
       w.radicado,source,baseline.revision,30,strict?'details':undefined);
+    // readDelta accepts only bounded provider codes. Keep the recovery code
+    // independent from a provider-side reason and never promote a partial proof.
+    const detail=page.proof?.complete===false&&page.proof.cause?{provider_cause:page.proof.cause}:{};
     const prior=strict&&page.proof?.complete===true&&current(page.proof.observed)?await refreshAttached(db,w,data):data;
     if(page.changes.length){
       if(!strict)return null; // Native adapter also binds URL-only orders.
+      if(baseline.verified!==true)return {...common,...detail,ok:false,partial:true,
+        code:'DELTA_SAMAI_BASELINE',error_code:'DELTA_SAMAI_BASELINE',
+        source_observed_at:page.proof?.observed,source_run_id:page.proof?.run,
+        source_complete:false,persistencia_completa:false};
       return {...common,...await persistEstados(db,w,page,day,prior)};
     }
     const verified=baseline.verified===true && page.proof?.complete===true && current(page.proof.observed);
@@ -165,18 +202,19 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
     if(err)throw Error('DELTA_SIGNATURE_UNAVAILABLE');
     const ok=verified&&!!last?.[0]&&prior.value.signature===last[0].id+'/'+Date.parse(last[0].updated_at);
     if(verified&&!ok)throw Error('DELTA_LOCAL_BASELINE_CHANGED');
-    return {...common,source_observed_at:proof?.observed,source_run_id:proof?.run,source_complete:ok,
+    return {...common,...detail,source_observed_at:proof?.observed,source_run_id:proof?.run,source_complete:ok,
       ok,persistencia_completa:ok,partial:!ok,code:ok?'DELTA_UNCHANGED':'SAMAI_INVENTORY_INCOMPLETE',
       result_code:ok?'SUCCESS_EMPTY':'PENDING_UPSTREAM',delta_revision:page.head};
   }
   const result=await deliverPPDelta(db,w,day);
   const proof=result.origin;
+  const detail=proof?.complete===false&&proof.cause?{provider_cause:proof.cause}:{};
   if(!proof?.run || !current(proof.observed)){
     if(!strict)return null;
     // Changed articles may have been saved. Keep their receipts without
     // treating their existence as proof of a current-day observation.
     const code='PP_DAILY_WINDOW_UNVERIFIED';
-    return {...common,ok:false,partial:true,source_complete:false,persistencia_completa:result.ok,
+    return {...common,...detail,ok:false,partial:true,source_complete:false,persistencia_completa:result.ok,
       inserted_count:result.inserted_count,changed_rows:result.changed_rows,verified_count:result.verified_count,
       withheld_count:result.withheld_count,delta_revision:result.acknowledged_revision,
       source_observed_at:proof?.observed,pp_window_confirmed:false,result_code:'PENDING_UPSTREAM',code,error_code:code};
@@ -186,7 +224,7 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
   const complete=plan&&(baseline.verified===true||(strict&&await proveEmptyPP(db,w,data,result,day)));
   const cause=result.withheld_count?'PP_DELTA_REVIEW':!recent?proof.cause??'PP_DAILY_WINDOW_UNVERIFIED':
     !plan?'PP_DAILY_PLAN_UNVERIFIED':'PP_BASELINE_UNVERIFIED';
-  return {...common,inserted_count:result.inserted_count,changed_rows:result.changed_rows,
+  return {...common,...detail,inserted_count:result.inserted_count,changed_rows:result.changed_rows,
     delta_revision:result.acknowledged_revision,verified_count:result.verified_count,withheld_count:result.withheld_count,
     trace_source:'CLOUD_DELTA',source_observed_at:proof.observed,source_complete:complete,persistencia_completa:result.ok,
     pp_window_confirmed:recent,ok:complete,partial:!complete,code:complete?'PP_DELTA_CONFIRMED':cause,
