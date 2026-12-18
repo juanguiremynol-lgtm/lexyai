@@ -12,7 +12,7 @@ import {
   type ProvidenciaCrossRef,
 } from "./types.ts";
 
-export const DIGEST_RENDERER_REVISION = "20261217-alcance-por-fuente-v4";
+export const DIGEST_RENDERER_REVISION = "20261218-cobertura-por-destinatario-v5";
 
 const colors = { ink: "#0b243f", muted: "#4b6075", line: "#dce5ee", blue: "#075b82" };
 const timeZone = "America/Bogota";
@@ -137,15 +137,16 @@ function coverage(p: DigestPayload): string {
     const excluded = s.excluded_by_profile ? `${s.excluded_by_profile} fuera del alcance de esta fuente` : "";
     const noCases = !s.check_failed && s.expected_count === 0 && s.usable_confirmed_count === 0 && s.authoritative;
     const disabled = s.extraction_disabled_count;
-    const supplemental = s.chain?.length === 1 && s.chain[0] === "TUTELA";
+    const individual = s.enrollment_missing_count !== undefined;
     const notes = [
-      valid && disabled ? `${gaps.expected - disabled} con extracción habilitada · ${disabled} con extracción deshabilitada` : "",
+      disabled ? `${disabled} con extracción deshabilitada, fuera del total` : "",
       valid && s.tutela_count ? (s.tutela_count === 1 ? "1 tutela incluida" : `${s.tutela_count} tutelas incluidas`) : "",
       s.disabled_enrollment_count ? `${s.disabled_enrollment_count} con inscripción deshabilitada, fuera del total` : "",
       s.enrollment_missing_count ? `${s.enrollment_missing_count} sin inscripción verificable` : "",
-      valid && supplemental && s.pending_upstream_count ? `${s.pending_upstream_count} con recibo incompleto` : "",
-      valid && supplemental && s.attempted_count < gaps.expected ? `${gaps.expected - s.attempted_count} sin recibo individual` : "",
-      valid && !supplemental && gaps.sinRespuesta > 0 ? `${gaps.sinRespuesta} ${disabled ? "sin observación acreditada" : "sin respuesta"}` : "",
+      valid && individual && s.pending_upstream_count ? `${s.pending_upstream_count} con recibo incompleto` : "",
+      valid && individual && s.attempted_count + (s.enrollment_missing_count ?? 0) < gaps.expected
+        ? `${gaps.expected - s.attempted_count - (s.enrollment_missing_count ?? 0)} sin recibo individual` : "",
+      valid && !individual && gaps.sinRespuesta > 0 ? `${gaps.sinRespuesta} sin respuesta` : "",
       valid && s.restricted_count > 0 ? `${s.restricted_count} con acceso restringido` : "",
       valid && s.success_empty_count > 0 ? `${s.success_empty_count} sin novedades en lecturas confirmadas` : "",
       !s.authoritative && valid && !gaps.sinLecturaConfirmada ? "Verificación parcial" : "",
@@ -173,8 +174,7 @@ ${pct < 100 ? `<td height="4" width="${100-pct}%" bgcolor="#dce7ec" style="font-
 </td></tr></table>`;
   const notes = sources ? [
     line("Las novedades cuentan incorporaciones en el período. La cobertura exige observación y persistencia confirmadas. Publicaciones Procesales exige también el plan diario completo."),
-    p.sourceQuality.some((s) => s.chain?.length === 1 && s.chain[0] === "TUTELA")
-      ? line("Las filas de tutelas en SAMAI corresponden a tus asuntos. Las demás cifras de cobertura son globales.") : "",
+    line("Cada fila cuenta tus asuntos con vigilancia habilitada para esa fuente. Una tutela puede requerir las cuatro consultas."),
   ].join("") : "";
   return `${notice}${grid}${notes}${scope}${period}`;
 }

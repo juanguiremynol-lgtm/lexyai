@@ -44,6 +44,39 @@ function noContradiction(r: Row) {
   }
 }
 
+Deno.test("a scoped PP reading keeps its source without certifying the tutela union", async () => {
+  const {rows} = await run({ok:true, provider_used:"publicaciones", source_only:"publicaciones",
+    aggregate_scope_complete:false, ...completePP, pp_window:{daily_plan_complete:true, outcome:"SUCCESS_EMPTY"}});
+  assertEquals(rows[0].metadata.source_only, "publicaciones");
+  assertEquals(rows[0].metadata.aggregate_scope_complete, false);
+});
+
+Deno.test("only the matching source receipt follows its wrapper, never a request field", async () => {
+  const time = new Date().toISOString();
+  const payload = {ok:true,work_item_id:WI,provider_used:"cpnu",trace_id:"scope",source_observed_at:time,
+    source_query_attempted:false,source_complete:true,skipped_count:3,errors:[]};
+  const event = {work_item_id:WI,provider:"cpnu",operation:"acts",adapter_version:"cpnu-stored-receipt-v1",
+    status:"success" as const,metadata:{trace_id:"scope",source_only:"cpnu",aggregate_scope_complete:false,
+      source_complete:true,persistencia_completa:true,commit_uncertain:false,persistence_uncertain:false,
+      source_observed_at:time}};
+  for (const [i,fault] of [{},{work_item_id:"other"},{trace_id:"another"},{source_observed_at:null},
+    {source_query_attempted:true},{persistence_uncertain:true},{commit_uncertain:true},{errors:["uncertain"]},
+    {provider_used:"samai"},{partial:true},{source_complete:false},{ok:false},null].entries()) {
+    const handler = withSyncTimeline((_req, afterUnion) => {
+      if(fault !== null) afterUnion(event);
+      return Response.json({...payload,...fault});
+    },{function_name:"sync-by-work-item",default_operation:"acts"});
+    const rows = await capture(() => handler(new Request("http://x/", {method:"POST",
+      headers:{"content-type":"application/json"},body:JSON.stringify({work_item_id:WI,scoped:event})})));
+    assertEquals(rows.length, i===0 ? 2 : 1, JSON.stringify(fault));
+    if (i===0) {
+      assertEquals(rows[0].records_skipped,3);
+      assertEquals(rows[1].records_skipped,0);
+      assertEquals(rows[1].metadata,event.metadata);
+    }
+  }
+});
+
 Deno.test("wrapper: preserves explicit source completeness and distinguishes missing evidence", async () => {
   for (const [body, expected] of [
     [{ ok: true, provider_used: "publicaciones", source_complete: true }, true],

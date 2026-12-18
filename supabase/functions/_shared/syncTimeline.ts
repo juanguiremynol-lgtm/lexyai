@@ -114,7 +114,7 @@ interface WrapperOptions {
  * work_item gets recorded into work_item_sync_timeline.
  */
 export function withSyncTimeline(
-  handler: (req: Request) => Promise<Response> | Response,
+  handler: (req: Request, afterUnion: (receipt: SyncTimelineEvent) => void) => Promise<Response> | Response,
   opts: WrapperOptions,
 ): (req: Request) => Promise<Response> {
   return async (req: Request) => {
@@ -139,7 +139,10 @@ export function withSyncTimeline(
       }
     } catch { /* ignore */ }
 
-    const response = await handler(req);
+    // Request-local only. Neither request parameters nor a caller-supplied
+    // trace ID can create a source receipt or attach it to another request.
+    let scoped: SyncTimelineEvent | undefined;
+    const response = await handler(req, (receipt) => { scoped = receipt; });
 
     // Don't record CORS preflights or health probes.
     // The historical path has its own bounded evidence embedded in the row.
@@ -265,7 +268,8 @@ export function withSyncTimeline(
         commit_uncertain: parsed?.commit_uncertain === true,
         source_query_attempted: typeof parsed?.source_query_attempted === "boolean" ? parsed.source_query_attempted : null,
         reused_completed_read: parsed?.reused_completed_read === true,
-        source_only: parsed?.source_only === 'samai_estados' ? 'samai_estados' : undefined,
+        source_only: parsed?.source_only === 'samai_estados' ? 'samai_estados'
+          : provider === 'publicaciones' && parsed?.source_only === 'publicaciones' ? 'publicaciones' : undefined,
         aggregate_scope_complete: parsed?.aggregate_scope_complete === false ? false : undefined,
         stored_result_read: parsed?.stored_result_read ?? undefined,
         invoker_function: req.headers.get("x-invoker-function"),
@@ -277,6 +281,27 @@ export function withSyncTimeline(
         hearing_document_review: parsed?.hearing_document_review ?? undefined,
       },
     }).catch(() => { /* swallowed */ });
+
+    // The combined tutela verdict remains pending. Its provider_used field
+    // identifies the selected feed, so writing it last would hide CPNU from
+    // latest-by-provider readers even when the CPNU page was fully proven.
+    // Do not count the inserts twice or let a scoped receipt seal the union.
+    const pendingUnion = status === "pending_upstream" && eventErrorCode === "TUTELA_UNION_PENDING" &&
+      scoped?.adapter_version === "cpnu-source-receipt-v1";
+    const storedOnly = verifiedOutcome.error_code === null && parsed?.source_complete === true &&
+      (status === "success" || status === "empty") && scoped?.adapter_version === "cpnu-stored-receipt-v1";
+    if (scoped && (pendingUnion || storedOnly) && opts.function_name === "sync-by-work-item" && response.ok &&
+        provider === "cpnu" && parsed?.work_item_id === workItemId && scoped.work_item_id === workItemId &&
+        scoped.provider === "cpnu" && scoped.operation === "acts" &&
+        scoped.metadata?.source_only === "cpnu" && scoped.metadata.aggregate_scope_complete === false &&
+        scoped.metadata.source_complete === true && scoped.metadata.persistencia_completa === true &&
+        scoped.metadata.commit_uncertain === false && scoped.metadata.persistence_uncertain === false &&
+        strOr(parsed.trace_id) && strOr(parsed.source_observed_at) &&
+        scoped.metadata.trace_id === parsed.trace_id && scoped.metadata.source_observed_at === parsed.source_observed_at &&
+        parsed.source_query_attempted === false && !parsed.commit_uncertain && !parsed.persistence_uncertain &&
+        !parsed.persistence_unknown?.length && !parsed.errors?.length) {
+      await recordSyncTimelineEvent(scoped);
+    }
 
     // Seal the daily channel admitted by this request (token-fenced; evidence
     // only — a terminal status never re-admits the same Bogotá day).

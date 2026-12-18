@@ -174,6 +174,7 @@ export const BOUND_PARTY_SHORT: Record<string, string> = {
 };
 
 export interface WorkItemInfo {
+  owner_id?: string | null;
   organization_id?: string | null;
   lifecycle_state?: string | null;
   scraping_enabled?: boolean | null;
@@ -333,10 +334,9 @@ export interface DigestPayload {
 }
 
 /**
- * TT5 — per-source collection accounting, as returned by
- * `public.source_collection_quality`. `usable_confirmed_count` counts answered
- * reads only (success + success_empty + not_found); PENDING_UPSTREAM never
- * counts as coverage.
+ * TT5 — per-recipient collection accounting. Only individually confirmed,
+ * persisted success and empty receipts count. Disabled extraction is
+ * disclosed outside the operational denominator.
  */
 export interface SourceQualityRow {
   source: string;

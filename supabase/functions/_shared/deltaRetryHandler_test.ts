@@ -154,6 +154,15 @@ Deno.test({
               assert.equal(scoped[0].metadata.source_observed_at,now);
               assert.equal(scoped[0].status,'empty');
               assert.equal(scoped[0].provider,'cpnu');
+              // Readers take the last per-source receipt. A pending union
+              // cannot erase this same attempt's verified CPNU observation.
+              assert.equal(timeline.length,2);
+              assert.equal(timeline[0].status,'pending_upstream');
+              assert.equal(timeline[0].error_code,'TUTELA_UNION_PENDING');
+              assert.equal(timeline[0].metadata.trace_id,scoped[0].metadata.trace_id);
+              assert.equal(timeline[1],scoped[0]);
+              assert.equal(timeline[1].metadata.persistencia_completa,true);
+              assert.equal(timeline[1].records_inserted,0);
             }
             assert.deepEqual(stamps, mode === "same" ? [now] : []);
             if (mode === "same") {

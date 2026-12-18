@@ -35,7 +35,7 @@ import { failureBucket, redundantSuccessTrace, type FailureLedger } from '../_sh
 const HISTORICAL_REPAIR_SCOPE: HistoricalRepairScope | null = null;
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { normalizeTraceError } from "../_shared/normalizeError.ts";
-import { recordSyncTimelineEvent, withSyncTimeline } from "../_shared/syncTimeline.ts";
+import { recordSyncTimelineEvent, withSyncTimeline, type SyncTimelineEvent } from "../_shared/syncTimeline.ts";
 import { occurredByToday, persistenceIsComplete, requiredSourcesComplete, ingestionOutcome, recordEmptyInitialCompletion } from "../_shared/syncCompletion.ts";
 import { isCronCaller } from "../_shared/cronAuth.ts";
 import { canonicalizeRole, parseSujetosProcesalesString } from "../_shared/partyNormalization.ts";
@@ -1421,7 +1421,7 @@ async function executeViaOrchestrator(
 
 // ============= MAIN HANDLER =============
 
-Deno.serve(withSyncTimeline(async (req) => {
+Deno.serve(withSyncTimeline(async (req, afterUnion) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-Actuaciones-Version': '2026-12-15.pause1' } });
   }
@@ -1431,7 +1431,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: 'acts-retry-delta-20261212' }), {
+    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: 'acts-scoped-receipt-20261218' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
@@ -2023,14 +2023,16 @@ Deno.serve(withSyncTimeline(async (req) => {
       if(workItem.workflow_type!=='TUTELA'||d.source!=='cpnu'||d.pending||d.prior.verified!==true||
         d.page.next!==d.page.head||d.actuaciones.length!==acknowledged||
         (!acknowledged&&(d.page.changes.length||d.page.after!==d.page.head)))return;
-      await recordSyncTimelineEvent({
+      const receipt: SyncTimelineEvent = {
         work_item_id,organization_id:workItem.organization_id,operation:'acts',provider:'cpnu',
         function_name:'sync-by-work-item',adapter_version:'cpnu-source-receipt-v1',
         status:acknowledged?'success':'empty',started_at:new Date(syncStartTime).toISOString(),
         metadata:{trace_id:traceId,source_observed_at:d.observed,source_query_attempted:false,
           source_complete:true,persistencia_completa:true,commit_uncertain:false,persistence_uncertain:false,
           source_only:'cpnu',aggregate_scope_complete:false,delta_revision:d.page.head,changed_rows:acknowledged}
-      });
+      };
+      if (!unionConfirmed && d === delta) afterUnion(receipt);
+      else await recordSyncTimelineEvent(receipt);
     };
     // The normal tutela admission covers two independent feeds. A continuation
     // authorized for CPNU alone is never allowed to touch SAMAI. Never seal
@@ -3302,7 +3304,7 @@ Deno.serve(withSyncTimeline(async (req) => {
         trace: traceId, observed: feed.sourceObservedAt, complete: feed.sourceReadComplete,
         attempts: result.provider_attempts, count: feed.actuaciones.length, refs: batchRows,
       });
-      if (metadata) await recordSyncTimelineEvent({
+      if (metadata) afterUnion({
         work_item_id, organization_id: workItem.organization_id, operation: 'acts', provider: 'cpnu',
         function_name: 'sync-by-work-item', adapter_version: 'cpnu-stored-receipt-v1',
         status: batchRows.length ? 'success' : 'empty', started_at: new Date(syncStartTime).toISOString(),

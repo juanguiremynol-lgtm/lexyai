@@ -212,7 +212,9 @@ Deno.test("Coverage explains extraction settings and separates CPACA and tutela 
     { ...common, source: "samai_estados", label: "SAMAI Estados", chain: ["CPACA"] },
     { ...common, source: "samai_estados", label: "SAMAI Estados (tutelas)", chain: ["TUTELA"] },
   ] });
-  assert.match(html, /2 con extracción habilitada · 1 con extracción deshabilitada/);
+  assert.match(html, /1 con extracción deshabilitada, fuera del total/);
+  assert.match(html, /Cada fila cuenta tus asuntos/);
+  assert.doesNotMatch(html, /globales/);
   assert.match(html, /2\/3 lecturas confirmadas/);
   assert.match(html, /SAMAI Estados \(CPACA\)/);
   assert.match(html, /SAMAI Estados \(tutelas\)/);

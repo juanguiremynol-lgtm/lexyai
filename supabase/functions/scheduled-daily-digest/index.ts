@@ -80,13 +80,8 @@ export function scopeFechasPorPerder(r: FechasPorPerderResult, radicados: (strin
 import { digestConnectionIssue } from "../_shared/emailConnectionHealth.ts";
 import { digestCoverageIncomplete, digestHasContent, digestSubject } from "./content.ts";
 import { resolvePPDateRoles } from "../_shared/ppDateRoles.ts";
-import { explainScope, tutelaCoverage } from "./coverageScope.ts";
+import { recipientCoverage } from "./coverageScope.ts";
 import { isNonJudicial } from "./types.ts";
-import {
-  classifySourceRunQuality,
-  mayAssertAuthoritativeNoNovedades,
-  SOURCE_LABEL,
-} from "../_shared/sourceRunQuality.ts";
 import type {
   ActuacionRow,
   ConnectionIssueRow,
@@ -96,7 +91,6 @@ import type {
   HearingRow,
   NeverReadRow,
   ReconciliationNoticeRow,
-  SourceQualityRow,
   CoverageExceptionRow,
   CoveragePersistenceRow,
   AutoPausedItemRow,
@@ -158,7 +152,11 @@ interface TokenSpec {
 Deno.serve(async (req) => {
   fechasPorPerderPromise = null; // fresh per invocation
   if (req.method === "OPTIONS") {
-    return new Response(null, { headers: { ...corsHeaders, "X-Digest-Renderer-Revision": DIGEST_RENDERER_REVISION } });
+    return new Response(null, { headers: {
+      ...corsHeaders,
+      "X-Digest-Renderer-Revision": DIGEST_RENDERER_REVISION,
+      "X-Digest-Coverage-Revision": "20261218-recipient-receipts-v1",
+    } });
   }
 
   // AUDIT FINDING 2 — the digest reads every firm's matters and enqueues mail.
@@ -221,14 +219,27 @@ Deno.serve(async (req) => {
 
   try {
     // ── STRUCTURAL SOURCE: the canonical monitored view. Nothing else. ──
-    const monitoredQuery = supabase
-      .from("v_monitored_work_items")
-      .select(
+    const monitored: WorkItemInfo[] = [];
+    const seenIds = new Set<string>();
+    let total: number | null = null;
+    do {
+      const query = supabase.from("v_monitored_work_items").select(
         "id, owner_id, organization_id, title, radicado, authority_name, workflow_type, lifecycle_state, scraping_enabled, clase_proceso, last_successful_sync_at, last_attempted_sync_at, last_error_code, created_at",
         { count: "exact" },
-      );
-    const { data: monitored, error: monErr, count: monitoredCount } = await (onlyUser ? monitoredQuery.eq("owner_id", onlyUser) : monitoredQuery);
-    if (monErr) throw monErr;
+      ).order("id").range(monitored.length, monitored.length + 499);
+      const { data, error, count } = await (onlyUser ? query.eq("owner_id", onlyUser) : query);
+      if (error) throw error;
+      if (!data || count === null || (total !== null && total !== count) || (!data.length && monitored.length < count)) {
+        throw new Error("DIGEST_PORTFOLIO_INCOMPLETE");
+      }
+      total = count;
+      for (const item of data) {
+        if (!item.id || seenIds.has(item.id)) throw new Error("DIGEST_PORTFOLIO_AMBIGUOUS");
+        seenIds.add(item.id);
+        monitored.push(item as unknown as WorkItemInfo);
+      }
+    } while (monitored.length < total);
+    if (monitored.length !== total) throw new Error("DIGEST_PORTFOLIO_INCOMPLETE");
 
     const byOwner = new Map<string, WorkItemInfo[]>();
     const orgOf = new Map<string, string | null>();
@@ -262,10 +273,10 @@ Deno.serve(async (req) => {
     // ── TT6 — COLLECTION QUALITY BEFORE ANY ZERO-NOVEDADES CLAIM ────────────
     // Zero ingested rows is not evidence of judicial silence unless the source
     // that would have carried the movement actually read the portfolio. This
-    // block is computed once per invocation (source health is firm-independent)
-    // and travels into every recipient's payload.
+    // block checks availability once per invocation. Recipient totals are
+    // derived below from the recipient's own eligible IDs and receipts.
     const sourceWindowFrom = new Date(Date.parse(windowTo) - DEFAULT_WINDOW_HOURS * 3600_000).toISOString();
-    const sourceQuality: SourceQualityRow[] = [];
+    const unavailableSources = new Set<string>();
     const coverageExceptions: CoverageExceptionRow[] = [];
     const coveragePersistence: CoveragePersistenceRow[] = [];
     for (const src of ["cpnu", "publicaciones", "samai", "samai_estados"]) {
@@ -274,68 +285,11 @@ Deno.serve(async (req) => {
         _from: sourceWindowFrom,
         _to: windowTo,
       });
-      const row = qErr ? null : ((Array.isArray(q) ? q[0] : q) as Record<string, unknown> | null);
-      if (!row) {
-        // AUDIT FINDING 9 — silence here used to REMOVE the source from the
-        // report, and a report with no degraded sources reads as "cobertura
-        // completa". A failed check is not a clean check: the source enters the
-        // report as unverifiable, which keeps the digest from asserting silence.
-        if (qErr) {
-          console.warn("[scheduled-daily-digest] source_collection_quality failed", src, qErr.message);
-        }
-        sourceQuality.push({
-          source: src,
-          label: SOURCE_LABEL[src] ?? src,
-          expected_count: 0,
-          attempted_count: 0,
-          usable_confirmed_count: 0,
-          success_count: 0,
-          success_empty_count: 0,
-          not_found_count: 0,
-          restricted_count: 0,
-          pending_upstream_count: 0,
-          error_count: 0,
-          state: qErr ? "SOURCE_RUN_FAILED" : "SOURCE_STALE",
-          authoritative: false,
-          check_failed: true,
-          check_failed_reason: qErr?.message ?? "la verificación de cobertura no devolvió datos",
-          chain: [],
-        });
-        continue;
+      const row = qErr ? null : (Array.isArray(q) ? q[0] : q);
+      if (!row || row.source !== src || row.source_quality_state === "SOURCE_RUN_FAILED") {
+        unavailableSources.add(src);
+        console.warn("[scheduled-daily-digest] source_collection_quality unavailable", src);
       }
-
-      const counts = {
-        source: src,
-        expected_count: Number(row.expected_count ?? 0),
-        attempted_count: Number(row.attempted_count ?? 0),
-        usable_confirmed_count: Number(row.usable_confirmed_count ?? 0),
-        success_count: Number(row.success_count ?? 0),
-        success_empty_count: Number(row.success_empty_count ?? 0),
-        not_found_count: Number(row.not_found_count ?? 0),
-        restricted_count: Number(row.restricted_count ?? 0),
-        pending_upstream_count: Number(row.pending_upstream_count ?? 0),
-        error_count: Number(row.error_count ?? 0),
-      };
-      // The SQL classifier is authoritative; the TS mirror is the fallback and
-      // the guard against a stale/absent DB verdict.
-      const state = (typeof row.source_quality_state === "string"
-        ? row.source_quality_state
-        : classifySourceRunQuality(counts)) as SourceQualityRow["state"];
-      sourceQuality.push({
-        ...counts,
-        state,
-        label: SOURCE_LABEL[src] ?? src,
-        authoritative: mayAssertAuthoritativeNoNovedades(state),
-        // YY1(e) — the profiles' effect on the denominator, always disclosed.
-        expected_before_profile: Number(row.expected_before_profile ?? counts.expected_count),
-        excluded_by_profile: Number(row.excluded_by_profile ?? 0),
-        // LW1/LW2 — chain denominator, answered reads, and the skips that are
-        // counted nowhere.
-        answered_count: Number(row.answered_count ?? counts.usable_confirmed_count),
-        restricted_matter_count: Number(row.restricted_matter_count ?? counts.restricted_count),
-        routing_skipped_count: Number(row.routing_skipped_count ?? 0),
-        chain: Array.isArray(row.chain) ? (row.chain as string[]) : [],
-      });
 
       // LW3/LW4 — name the matters behind the gap instead of counting them.
       const { data: exc, error: excErr } = await supabase.rpc("source_coverage_exceptions", {
@@ -361,12 +315,13 @@ Deno.serve(async (req) => {
 
       // LX — how old each gap is. Eleven matters pending for one day is a
       // provider hiccup; eleven pending for thirty is a defect we own.
-      const { data: pers, error: persErr } = await supabase.rpc("source_coverage_persistence", {
+      const { data: pers, error: persErr, count: persCount } = await supabase.rpc("source_coverage_persistence", {
         _source: src,
         _lookback_days: 60,
-      });
-      if (persErr) {
-        console.warn("[scheduled-daily-digest] source_coverage_persistence failed", src, persErr.message);
+      }, { count: "exact" });
+      if (persErr || !Array.isArray(pers) || persCount !== pers.length) {
+        unavailableSources.add(src);
+        console.warn("[scheduled-daily-digest] source_coverage_persistence unavailable", src);
       } else {
         for (const r of (pers ?? []) as Record<string, unknown>[]) {
           coveragePersistence.push({
@@ -408,34 +363,6 @@ Deno.serve(async (req) => {
         r.gap_class = "EN_VERIFICACION";
       }
     }
-    // AUD4 — never-delivered is a HISTORY fact (zero rows ever from the
-    // channel), not a status string. A matter that has never received a row is
-    // not a "leído sin movimiento" read even when today's attempt says EMPTY:
-    // it leaves the answered count and is reported as never delivered.
-    const windowDay = new Date(new Date(sourceWindowFrom).getTime() - 5 * 3600_000).toISOString().slice(0, 10);
-    const EMPTY_OUTCOMES = new Set(["RUN_SUCCESS_EMPTY", "EMPTY", "SUCCESS_EMPTY"]);
-    for (const s of sourceQuality) {
-      if (s.check_failed) continue;
-      const never = coveragePersistence.filter((r) =>
-        r.source === s.source && r.gap_class === "NEVER_ANSWERED" &&
-        (r.last_day ?? "") >= windowDay && EMPTY_OUTCOMES.has(String(r.last_outcome ?? "").toUpperCase())
-      ).length;
-      if (!never) continue;
-      const take = Math.min(never, s.success_empty_count);
-      s.success_empty_count -= take;
-      s.usable_confirmed_count = Math.max(0, s.usable_confirmed_count - take);
-      s.answered_count = Math.max(0, (s.answered_count ?? s.usable_confirmed_count) - take);
-      (s as unknown as Record<string, unknown>).never_delivered_count = take;
-      if (take > 0) {
-        s.state = "SOURCE_DEGRADED_PARTIAL";
-        s.authoritative = false;
-      }
-    }
-    const baseSources = !onlyUser && monitored && monitored.length === monitoredCount
-      ? sourceQuality.map((row) => explainScope(row, monitored))
-      : sourceQuality;
-
-
     for (const [ownerId, items] of byOwner) {
       let claimedRunId: string | null = null;
       try {
@@ -562,8 +489,7 @@ Deno.serve(async (req) => {
         const wiMap = new Map<string, WorkItemInfo>(items.map((i) => [i.id, i]));
         // AUDIT FINDING 4 — coverage diagnostics are computed once, globally,
         // for every firm on the platform. Radicados, titles and identifiers of
-        // another firm must never reach this recipient's email; only the
-        // aggregate provider-health counters stay global.
+        // another firm must never reach this recipient's email.
         const ownedIds = new Set(ids);
         const myCoverageExceptions = coverageExceptions.filter((e) => ownedIds.has(e.work_item_id));
         const myCoveragePersistence = coveragePersistence.filter((r) => ownedIds.has(r.work_item_id));
@@ -1165,8 +1091,8 @@ Deno.serve(async (req) => {
         // source that never delivered authoritative detail is NOT an empty day:
         // staying silent would let the lawyer read our silence as judicial
         // silence. That is precisely the misrepresentation of 2026-07-27.
-        const recipientSources = [...baseSources,
-          ...await tutelaCoverage(supabase, judicialItems, baseSources, sourceWindowFrom, windowTo)];
+        const recipientSources = await recipientCoverage(supabase, ownerId, judicialItems, sourceWindowFrom, windowTo,
+          { failedSources: unavailableSources, persistence: myCoveragePersistence });
         const coverageIncomplete = digestCoverageIncomplete(recipientSources);
         const ppDateRadicados = judicialItems.filter((i: any) => i.workflow_type === "CPACA").map((i: any) => i.radicado);
         const fpp: FechasPorPerderResult = ppDateRadicados.length
