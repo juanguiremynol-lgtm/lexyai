@@ -94,7 +94,9 @@ export function compareReadings(items: WorkItemInfo[], today: Reading[], before:
     const kind = r.status === "restricted" ? "RESTRICTED" : r.status === "absent" ? "NO_RECEIPT" :
       r.status === "registration" ? "NO_ENROLLMENT" : r.status === "history" ? "UNVERIFIED_EMPTY" : "INCOMPLETE";
     const identity = { source: r.source, work_item_id: m.id, radicado: null, title: null };
-    if (!good(r)) exceptions.push({ ...identity, kind, attempts: r.attempts, last_attempt_at: r.last_attempt_at, label: r.label });
+    if (!good(r)) exceptions.push({ ...identity, kind, attempts: r.attempts, last_attempt_at: r.last_attempt_at, label: r.label,
+      recurringUnchanged: status === "CHRONIC" && !!r.incidentKey && prev?.incidentKey === r.incidentKey &&
+        prev.status === r.status && prev.attempts === r.attempts && feedComplete && !changed.has(m.id) });
     const digits = (m.radicado ?? "").replace(/\D/g, "");
     persistence.push({ ...identity, kind: good(r) ? null : kind, status, despacho: null,
       consecutive_days: status === "CHRONIC" ? 2 : good(r) ? 0 : 1, since_date: null,

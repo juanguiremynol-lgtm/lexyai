@@ -1,4 +1,5 @@
 import { digestLogoUrl } from "../_shared/digestBrand.ts";
+import { inJudicialRecess } from "../_shared/judicialRecess.ts";
 import { sourceGaps } from "../_shared/sourceRunQuality.ts";
 import { digestCoverageIncomplete } from "./content.ts";
 import {
@@ -12,7 +13,7 @@ import {
   type ProvidenciaCrossRef,
 } from "./types.ts";
 
-export const DIGEST_RENDERER_REVISION = "20261219-cobertura-diaria-v6";
+export const DIGEST_RENDERER_REVISION = "20261219-vacancia-v7";
 
 const colors = { ink: "#0b243f", muted: "#4b6075", line: "#dce5ee", blue: "#075b82" };
 const timeZone = "America/Bogota";
@@ -303,7 +304,10 @@ function additionalItems(p: DigestPayload): string {
   const changed = movement.length ? line(esc(`Incidencias por expediente y fuente frente al corte de ayer · ${movement.join(" · ")}`)) : "";
   const reasons: Record<string, string> = { NO_RECEIPT: "Sin recibo individual", NO_ENROLLMENT: "Inscripción por verificar",
     UNVERIFIED_EMPTY: "Lectura vacía por verificar", INCOMPLETE: "Lectura incompleta", RESTRICTED: "Acceso restringido", READ_FAILED: "Error de lectura", PENDING_UPSTREAM: "Pendiente del proveedor" };
-  const detailed = [...p.coverageExceptions].sort((a, b) => (b.last_attempt_at || "").localeCompare(a.last_attempt_at || ""));
+  // Keep every gap in the totals. Use the limited case-level detail for
+  // new, changed and uncertain incidents before unchanged repeat warnings.
+  const detailed = p.coverageExceptions.filter((r) => !r.recurringUnchanged)
+    .sort((a, b) => (b.last_attempt_at || "").localeCompare(a.last_attempt_at || ""));
   const latest = detailed.slice(0, 3).map((r) => {
     const gap = gaps.find((g) => g.source === r.source && g.work_item_id === r.work_item_id);
     const provider = r.label || p.sourceQuality.find((s) => s.source === r.source)?.label || r.source;
@@ -406,6 +410,9 @@ ${masthead(p)}
 <tr><td align="left" class="inside" style="padding:25px 30px 30px;color:${colors.ink};font-size:15px;line-height:21px;">
 <h1 style="margin:0;font:700 32px/38px ${serif};color:${colors.ink};letter-spacing:-.6px;">${esc(name)}</h1>
 ${line(esc(period))}
+${inJudicialRecess(new Date(p.windowTo))
+    ? line("Vacancia judicial hasta el 10 de enero de 2027 inclusive. La vigilancia continúa. Puede haber publicaciones durante este período.")
+    : ""}
 ${summary(p)}
 ${section("Alertas", operationalAlerts(p))}
 ${coverage(p)}

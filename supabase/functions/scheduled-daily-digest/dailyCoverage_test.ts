@@ -130,6 +130,21 @@ Deno.test("only comparable checked days can establish recurring or resolved inci
   assert.equal(uncertain.persistence.find((r)=>r.work_item_id==="3")?.status,"NO_BASELINE");
 });
 
+Deno.test("repeated problems remain in coverage and changes remain visible", () => {
+  const prior: Reading = { ...empty, status:"incomplete", incidentKey:"unresolved" };
+  const result = (today: Reading, news = false, feed = true) =>
+    compareReadings([item], [today], [prior], end, new Set(news ? [item.id] : []), feed);
+  const recurring = result(prior);
+  assert.equal(recurring.exceptions[0].recurringUnchanged, true);
+  assert.equal(recurring.portfolio.unconfirmed, 1);
+  assert.equal(recurring.portfolio.quiet, 0);
+  for (const changed of [result({ ...prior, incidentKey: "different" }), result({ ...prior, status: "restricted" }),
+    result({ ...prior, incidentKey: undefined }), result(prior, true), result(prior, false, false),
+    result({ ...prior, attempts: 2 }), result({ ...prior, enrollmentAt: to })]) {
+    assert.equal(changed.exceptions[0].recurringUnchanged, false);
+  }
+});
+
 Deno.test("only an explicit zero is a confirmed absence of annexes",()=>{
   assert.equal(actDocumentAvailability(0,0,{estado:"desconocido"}),"INVENTARIO_PENDIENTE");
   assert.equal(actDocumentAvailability(0,0,{estado:"desconocido",anunciados:1}),"ANUNCIADO_SIN_ENLACE");

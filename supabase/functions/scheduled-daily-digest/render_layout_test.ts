@@ -52,6 +52,19 @@ const base: DigestPayload = {
 };
 const link = "https://example.org/digest-document?t=sample&kind=1";
 
+Deno.test("recess keeps filings, incomplete coverage and changed issues visible", () => {
+  const issue = { source: "publicaciones", work_item_id: item.id, radicado: null, title: null,
+    attempts: 1, last_attempt_at: at, kind: "READ_FAILED", label: "alerta-nueva" };
+  const html = buildDigestHtml({ ...base, windowTo: "2027-01-01T13:00:00Z",
+    coverageExceptions: [{ ...issue, label: "aviso-repetido", recurringUnchanged: true }, issue] });
+  for (const text of ["Vacancia judicial", "Cobertura por verificar", "Se incorpora memorial", "alerta-nueva"]) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.ok(!html.includes("aviso-repetido"));
+  const after = buildDigestHtml({ ...base, windowTo: "2027-01-11T05:00:00Z" });
+  assert.ok(!after.includes("Vacancia judicial"));
+});
+
 Deno.test("Text-only clients keep the name, dates, warning and case when images are blocked", () => {
   const html = buildDigestHtml(base).replace(/<img [^>]+>/g, "");
   for (

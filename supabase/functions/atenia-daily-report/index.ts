@@ -8,8 +8,10 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { assessDailySyncChain } from "../_shared/dailySyncChainEvidence.ts";
+import { inJudicialRecess, quietLookback } from "../_shared/judicialRecess.ts";
 
 const corsHeaders = {
+  "X-Recess-Revision": "20261219-1",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
@@ -329,20 +331,26 @@ async function toolWorkItemFreshness(sb: any): Promise<Record<string, unknown>> 
     return hours > 24;
   });
 
-  // ITER58 — "the provider answered" is not "the matter is being watched".
-  // A matter that syncs successfully every day and has received nothing for a
-  // month is the shape of a binding failure, not of a quiet docket.
-  let silent: Record<string, unknown> = { count: 0, items: [] };
-  try {
-    const { data: sil, error } = await sb.rpc("portfolio_silent_success", { p_days: 30 });
-    if (!error && sil) silent = sil as Record<string, unknown>;
-  } catch (_e) { /* reported as unavailable below */ }
+  // Do not turn collective judicial holidays into a provider incident.
+  // Missing/stale syncs above and individual provider errors remain visible.
+  const now = new Date();
+  const recess = inJudicialRecess(now);
+  const quietDays = quietLookback(now, 30);
+  let silent: Record<string, unknown> | null = null;
+  if (!recess) {
+    try {
+      const { data: sil, error } = await sb.rpc("portfolio_silent_success", { p_days: quietDays });
+      if (!error && sil) silent = sil as Record<string, unknown>;
+    } catch (_e) { /* reported as unavailable below */ }
+  }
 
   return {
     stale_items: stale.length,
     total_monitored: (data || []).length,
     oldest: (data || []).slice(0, 5),
-    silent_success_30d: Number((silent as any)?.count ?? 0),
+    silence_check: recess ? "VACANCIA_JUDICIAL" : silent ? "CHECKED" : "UNAVAILABLE",
+    silence_lookback_days: quietDays,
+    silent_success_30d: silent ? Number(silent.count ?? 0) : null,
     silent_success_items: ((silent as any)?.items ?? []).slice(0, 15),
   };
 }
@@ -725,7 +733,7 @@ function generateTxtReport(
   }
   if (freshResult?.status === "OK" && (freshResult.output as any)?.silent_success_30d > 0) {
     errors.push(
-      `${(freshResult.output as any).silent_success_30d} expediente(s) con sincronización exitosa y CERO movimientos hace 30+ días (silencio sospechoso)`,
+      `${(freshResult.output as any).silent_success_30d} expediente(s) con sincronización exitosa y sin movimientos en el período de revisión de ${(freshResult.output as any).silence_lookback_days} días`,
     );
     for (const s of ((freshResult.output as any).silent_success_items || []).slice(0, 5)) {
       errors.push(`  ${s.radicado ?? s.work_item_id}: ${s.dias_sin_movimiento} días sin movimiento (${s.despacho ?? 'despacho sin identificar'})`);

@@ -456,6 +456,7 @@ export interface CoveragePersistenceRow {
 }
 
 export interface CoverageExceptionRow {
+  recurringUnchanged?: boolean;
   label?: string;
   source: string;
   kind: "PENDING_UPSTREAM" | "RESTRICTED" | "READ_FAILED" | string;

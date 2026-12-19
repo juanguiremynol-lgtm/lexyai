@@ -14,6 +14,7 @@
  * inserting any notification.
  */
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { inJudicialRecess, quietLookback } from "../_shared/judicialRecess.ts";
 import {
   buildSilenceNotice,
   channelEvidence,
@@ -27,6 +28,7 @@ import {
 } from "../_shared/silenceNotice.ts";
 
 const corsHeaders = {
+  "X-Recess-Revision": "20261219-1",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
@@ -63,8 +65,16 @@ Deno.serve(async (req) => {
   const url = new URL(req.url);
   const dryRun = url.searchParams.get("dry_run") !== "0";
   const now = new Date();
-  // Dry-run preview only. The scheduled path (dry_run=0) always uses the
-  // ratified 45-day threshold; this exists so the copy can be inspected on
+  // Monthly informational notices only. The daily receipt checks, real
+  // publications, technical failures and deadlines use independent paths.
+  // Skip the whole reminder batch, including its per-matter database reads.
+  if (inJudicialRecess(now)) {
+    return json({ ok: true, dry_run: dryRun, deferred: "VACANCIA_JUDICIAL",
+      evaluados: 0, avisos: 0, detalle: [], umbral_dias: SILENCE_DAYS, edad_minima_dias: MIN_AGE_DAYS });
+  }
+  const quietDays = quietLookback(now, SILENCE_DAYS);
+  // Dry-run preview only. The scheduled path uses 45 days outside the
+  // collective recess. This exists so the copy can be inspected on
   // matters that are not yet eligible.
   const previewDays = dryRun ? Number(url.searchParams.get("previsualizar_umbral") ?? "") : NaN;
   const umbral = Number.isFinite(previewDays) && previewDays > 0
@@ -170,7 +180,9 @@ Deno.serve(async (req) => {
       avisos.push({ work_item_id: wi.id, tipo: "EXCLUDED", criterio: describeSilence(evaluation), escrito: false });
       continue;
     }
-    if (!shouldNotify(evaluation, umbral.silence_days)) {
+    const quiet = evaluation.kind === "SILENCIO" || evaluation.kind === "SIN_ACTUACIONES";
+    if (!shouldNotify(evaluation, umbral.silence_days ?? quietDays,
+        umbral.min_age_days ?? (quiet ? quietDays : MIN_AGE_DAYS))) {
       if (onlyIds.length > 0) {
         avisos.push({ work_item_id: wi.id, tipo: evaluation.kind, sin_aviso: true, criterio: describeSilence(evaluation), escrito: false });
       }
@@ -239,7 +251,7 @@ Deno.serve(async (req) => {
         p_severity: "info",
         p_metadata: {
           informativo: true,
-          umbral_dias: SILENCE_DAYS,
+          umbral_dias: quiet ? quietDays : SILENCE_DAYS,
           canales,
           criterio_version: "2026-11-01",
           tipo: evaluation.kind,
@@ -264,6 +276,7 @@ Deno.serve(async (req) => {
     ok: true,
     dry_run: dryRun,
     umbral_dias: SILENCE_DAYS,
+    umbral_inactividad_dias: quietDays,
     edad_minima_dias: MIN_AGE_DAYS,
     evaluados: items?.length ?? 0,
     avisos: avisos.length,

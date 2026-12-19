@@ -115,6 +115,8 @@ function currentGrade(graded: { r: Receipt; result: number }[], route: Route, it
 }
 
 export type Reading = {
+  // Only for comparing two recipient-scoped cutoffs. Never printed or persisted.
+  incidentKey?: string;
   work_item_id: string; source: string; label: string; status: "confirmed" | "empty" | "incomplete" | "restricted" | "absent" | "registration" | "history";
   last_attempt_at: string | null; attempts: number; enrollmentAt: string | null;
 };
@@ -169,7 +171,14 @@ function summarize(route: Route, items: Member[], from: number, to: number, enro
             r.persistence_uncertain === false && r.plan_day === coverageDay(new Date(to)))) {
         counts.unverified_plan_count++;
       }
-      details.push({ work_item_id: item.id, source: route.provider, label: route.label,
+      const incident = (r: Receipt) => JSON.stringify([r.status, r.error_code, r.persisted, r.commit_uncertain,
+        r.persistence_uncertain, r.plan_complete, r.plan_outcome, r.queried, r.complete, r.aggregate_complete,
+        r.adapter_version, r.source_only, r.records_inserted, r.records_skipped]);
+      const incidentKey = enrolled && last.length === 1 && last[0].error_code &&
+          !last[0].records_inserted && !last[0].commit_uncertain && !last[0].persistence_uncertain &&
+          attempts.every((r) => incident(r) === incident(last[0]))
+        ? incident(last[0]) : undefined;
+      details.push({ work_item_id: item.id, source: route.provider, label: route.label, incidentKey,
         status: !enrolled ? "registration" : guarded ? "history" : best === CONFIRMED ? "confirmed" :
           best === EMPTY ? "empty" : best === RESTRICTED ? "restricted" : best === INCOMPLETE ? "incomplete" : "absent",
         last_attempt_at: latest, attempts: attempts.reduce((n,r)=>n+(r.represented??1),0),
