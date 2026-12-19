@@ -1423,7 +1423,7 @@ async function executeViaOrchestrator(
 
 Deno.serve(withSyncTimeline(async (req, afterUnion) => {
   if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-Actuaciones-Version': '2026-12-15.pause1' } });
+    return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-Actuaciones-Version': '20261219-observation-v1' } });
   }
 
   // Health check short-circuit
@@ -1431,7 +1431,7 @@ Deno.serve(withSyncTimeline(async (req, afterUnion) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: 'acts-scoped-receipt-20261218' }), {
+    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: '20261219-observation-v1' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }

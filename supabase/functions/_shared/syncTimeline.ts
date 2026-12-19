@@ -24,6 +24,7 @@ import { canonicalizeProvider } from "./syncVocabulary.ts";
 import { syncResponseOk } from "./syncResponseVerdict.ts";
 import { dailyChannelStatus, takeAdmission } from "./dailyUpdateGate.ts";
 import { enforceVerifiedOutcome, responseCause } from "./syncTimelineVerdict.ts";
+import { dailyObservation } from "./dailyObservation.ts";
 
 export const DEPLOY_SHA = Deno.env.get("DEPLOY_SHA") ?? "unset";
 
@@ -73,6 +74,14 @@ export async function recordSyncTimelineEvent(
     const metadata = verdict.downgraded_from
       ? { ...(event.metadata ?? {}), unverified_outcome: { original_status: verdict.downgraded_from, original_error_code: event.error_code ?? null } }
       : (event.metadata ?? {});
+    const finished = event.finished_at ?? new Date().toISOString();
+    const roll = dailyObservation({source:canon.provider,providers:canon.providers,operation:event.operation,
+      started:event.started_at,finished,status:verdict.status,error:verdict.error_code,metadata});
+    // Record each source result on arrival, atomically with its evidence.
+    // Overwrite any similarly named field in externally supplied metadata.
+    const stamped: Record<string,unknown> = {...metadata};
+    delete stamped.daily_observation_v1;
+    if (roll) stamped.daily_observation_v1 = roll;
     const { error } = await supabase.from("work_item_sync_timeline").insert({
       work_item_id: event.work_item_id,
       organization_id: event.organization_id ?? null,
@@ -90,8 +99,8 @@ export async function recordSyncTimelineEvent(
       records_skipped: event.records_skipped ?? 0,
       latency_ms: event.latency_ms ?? null,
       started_at: event.started_at ?? null,
-      finished_at: event.finished_at ?? new Date().toISOString(),
-      metadata,
+      finished_at: finished,
+      metadata: stamped,
     });
     if (error) {
       console.warn("[syncTimeline] insert failed:", error.message);

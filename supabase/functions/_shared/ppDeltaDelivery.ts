@@ -126,7 +126,8 @@ export async function proveEmptyPP(db:any,w:Matter,prior:any,result:Awaited<Retu
     !p?.run||!p.observed||p.complete!==true||p.recent!==true||p.inventory_empty!==true||
     !(Date.parse(p.observed)<=Date.now())||new Date(Date.parse(p.observed)-18000000).toISOString().slice(0,10)!==day)return false;
   const local=await db.from('work_item_publicaciones').select('id')
-    .eq('work_item_id',w.id).eq('organization_id',w.organization_id).eq('source','publicaciones').limit(1);
+    .eq('work_item_id',w.id).eq('organization_id',w.organization_id)
+    .or('source.eq.publicaciones,sources.cs.{publicaciones}').limit(1);
   if(local.error||!Array.isArray(local.data)||local.data.length)return false;
   const key='delta_scope_v1:'+w.id+':publicaciones';
   const write=await db.from('cron_state').update({value:{...base,verified:true,empty_inventory_proof:{

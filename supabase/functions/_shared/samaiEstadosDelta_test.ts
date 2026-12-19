@@ -293,6 +293,10 @@ Deno.test("No PP baseline from silence, absent plan, prior events, mismatched sc
   const q: any = {
     select: () => q,
     eq: () => q,
+    or: (expression:string) => {
+      if(expression!=="source.eq.publicaciones,sources.cs.{publicaciones}")throw Error("missing shared scope");
+      return q;
+    },
     limit: () => ({ data: conflict ? [{ id: "x" }] : [] }),
     update: () => {
       commits++;

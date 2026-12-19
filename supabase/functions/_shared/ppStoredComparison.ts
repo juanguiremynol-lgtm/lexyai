@@ -1,5 +1,6 @@
 // Compare saved inventory metadata only. No portal calls, document requests,
 // delivery acknowledgements, notifications, or caller-selected URLs.
+import { compareWithoutRoutine } from "./ppStoredFallback.ts";
 const endpoint = "https://andromeda-read-api-11974381924.us-central1.run.app";
 const hex = (data: ArrayBuffer) => Array.from(new Uint8Array(data), (x) => x.toString(16).padStart(2, "0")).join("");
 type Matter = { organization_id: string; id: string; radicado: string };
@@ -41,6 +42,9 @@ export async function compareStoredPP(db: any, w: Matter): Promise<Comparison | 
   const {data,error} = await Promise.resolve().then(() => db.rpc("pp_reconcile_stored_v1",{
     _item:w.id,_org:w.organization_id,_rad:w.radicado,_proof:proof,
   })).catch(() => {throw Error("DELTA_INVENTORY_COMMIT_UNKNOWN")});
+  // PGRST202 means the routine did not execute. Never switch writers
+  // on a timeout or a database error with an uncertain commit.
+  if (error?.code==="PGRST202") return await compareWithoutRoutine(db,w,proof);
   if (error) throw Error("DELTA_INVENTORY_COMMIT_UNKNOWN");
   if (!data || typeof data.current !== "boolean" || typeof data.verified !== "boolean" ||
       typeof data.result !== "string" || typeof data.cursor !== "string" ||

@@ -153,7 +153,7 @@ Deno.serve(async (req) => {
     return new Response(null, { headers: {
       ...corsHeaders,
       "X-Digest-Renderer-Revision": DIGEST_RENDERER_REVISION,
-      "X-Digest-Coverage-Revision": "20261219-day-projection-v3",
+      "X-Digest-Coverage-Revision": "20261219-day-projection-v4",
     } });
   }
 
@@ -287,6 +287,15 @@ Deno.serve(async (req) => {
         console.warn("[scheduled-daily-digest] source_collection_quality unavailable", src);
       }
     }
+    // A staged backend may not have the large-portfolio routines yet.
+    // Probe once per invocation, never once per user or per record.
+    let wideScopes = true;
+    if ([...byOwner.values()].some(list=>list.length>100)) {
+      try {
+        const probe = await supabase.from("judicial_observation_day_v1").select("day").limit(0);
+        if (probe.error?.code==="PGRST205" || probe.error?.code==="42P01") wideScopes=false;
+      } catch { /* Keep the scoped server query on inconclusive probes. */ }
+    }
     await independentRecipients(byOwner,async (ownerId,items)=>{
       let claimedRunId: string | null = null;
       try {
@@ -418,8 +427,8 @@ Deno.serve(async (req) => {
         const nonJudicialItems = items.filter((i) => isNonJudicial(i.workflow_type));
         const judicialIds = judicialItems.map((i) => i.id);
         const nonJudicialIds = new Set(nonJudicialItems.map((i) => i.id));
-        const allScope = await ownerScope(ownerId, ids);
-        const judicialScope = nonJudicialItems.length ? await ownerScope(ownerId, judicialIds) : allScope;
+        const allScope = wideScopes ? await ownerScope(ownerId, ids) : null;
+        const judicialScope = allScope && nonJudicialItems.length ? await ownerScope(ownerId, judicialIds) : allScope;
 
         // ── Novedades: actuaciones (acts in the expediente) ──
         // D3 — `is_notifiable` is the DB's own verdict on "novedad real vs
