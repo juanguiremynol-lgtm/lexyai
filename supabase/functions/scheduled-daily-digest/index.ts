@@ -81,6 +81,7 @@ import { digestConnectionIssue } from "../_shared/emailConnectionHealth.ts";
 import { actDocumentAvailability, digestCoverageIncomplete, digestHasContent, digestSubject } from "./content.ts";
 import { resolvePPDateRoles } from "../_shared/ppDateRoles.ts";
 import { dailyCoverage } from "./dailyCoverage.ts";
+import { byIds, independentRecipients, ownerQuery, ownerScope } from "./ownerBatch.ts";
 import { isNonJudicial } from "./types.ts";
 import type {
   ActuacionRow,
@@ -152,7 +153,7 @@ Deno.serve(async (req) => {
     return new Response(null, { headers: {
       ...corsHeaders,
       "X-Digest-Renderer-Revision": DIGEST_RENDERER_REVISION,
-      "X-Digest-Coverage-Revision": "20261219-daily-receipts-v2",
+      "X-Digest-Coverage-Revision": "20261219-day-projection-v3",
     } });
   }
 
@@ -286,7 +287,7 @@ Deno.serve(async (req) => {
         console.warn("[scheduled-daily-digest] source_collection_quality unavailable", src);
       }
     }
-    for (const [ownerId, items] of byOwner) {
+    await independentRecipients(byOwner,async (ownerId,items)=>{
       let claimedRunId: string | null = null;
       try {
         // AH1(b) — catch-up: reuse the day's row instead of claiming it.
@@ -332,7 +333,7 @@ Deno.serve(async (req) => {
               `[daily-digest] deliberate skip — reason: digest already claimed for ${digestDate} / owner ${ownerId}; losing caller trigger_source=${triggerSource}`,
             );
             summary.skipped_already_ran++;
-            continue;
+            return;
           }
           throw claimErr;
         }
@@ -342,7 +343,7 @@ Deno.serve(async (req) => {
             `[daily-digest] deliberate skip — reason: claim returned no row (already held) for ${digestDate} / owner ${ownerId}; trigger_source=${triggerSource}`,
           );
           summary.skipped_already_ran++;
-          continue;
+          return;
         }
         claimedRunId = reusedRunId ? null : runId;
 
@@ -387,9 +388,9 @@ Deno.serve(async (req) => {
               .update({ status: "SKIPPED_OPTED_OUT", finished_at: new Date().toISOString() })
               .eq("id", runId);
           }
-          continue;
+          return;
         }
-        if (!email) { await fail("no_recipient_email"); continue; }
+        if (!email) { await fail("no_recipient_email"); return; }
 
         // Window: from the end of the previous digest, else last 24h.
         const { data: prevRun } = await supabase
@@ -417,6 +418,8 @@ Deno.serve(async (req) => {
         const nonJudicialItems = items.filter((i) => isNonJudicial(i.workflow_type));
         const judicialIds = judicialItems.map((i) => i.id);
         const nonJudicialIds = new Set(nonJudicialItems.map((i) => i.id));
+        const allScope = await ownerScope(ownerId, ids);
+        const judicialScope = nonJudicialItems.length ? await ownerScope(ownerId, judicialIds) : allScope;
 
         // ── Novedades: actuaciones (acts in the expediente) ──
         // D3 — `is_notifiable` is the DB's own verdict on "novedad real vs
@@ -435,10 +438,14 @@ Deno.serve(async (req) => {
 
         // ── Novedades: actuaciones (acts in the expediente) ──
         function fetchActsPage(offset: number) {
-          return supabase
+          const columns="id, work_item_id, source, act_date, fecha_registro_source, detected_at, description, act_type, event_summary, despacho, documentos, inventory:raw_data->anexos_inventario, organization_id, is_notifiable";
+          return ownerQuery(
+            () => supabase
             .from("work_item_acts")
-            .select("id, work_item_id, source, act_date, fecha_registro_source, detected_at, description, act_type, event_summary, despacho, documentos, inventory:raw_data->anexos_inventario, organization_id, is_notifiable")
-            .in("work_item_id", judicialIds)
+            .select(columns)
+            .in("work_item_id", judicialIds),
+            judicialScope ? () => supabase.rpc("digest_work_item_acts_v1", judicialScope).select(columns) : null,
+          )
             .eq("is_archived", false)
             .gt("detected_at", windowFrom)
             .lte("detected_at", windowTo)
@@ -450,19 +457,24 @@ Deno.serve(async (req) => {
         for (let offset = 0; offset < MAX_ROWS; offset += PAGE) {
           const { data, error } = await fetchActsPage(offset);
           if (error) { feedError = `acts: ${error.message}`; break; }
-          const batch = data ?? [];
+          if(!Array.isArray(data)){feedError="DIGEST_FEED_INCOMPLETE";break;}
+          const batch = data;
           rawActsAll.push(...batch);
           if (batch.length < PAGE) break;
           if (offset + PAGE >= MAX_ROWS) feedTruncated = true;
         }
-        if (feedError) { await fail(feedError); continue; }
+        if (feedError) { await fail(feedError); return; }
 
         // ── Novedades: estados (publications fixed on the list) ──
         function fetchPubsPage(offset: number) {
-          return supabase
+          const columns="id, work_item_id, source, title, annotation, fecha_fijacion, fecha_providencia, detected_at, pdf_url, pdf_storage_path, pdf_available, raw_data, organization_id, is_notifiable";
+          return ownerQuery(
+            () => supabase
             .from("work_item_publicaciones")
-            .select("id, work_item_id, source, title, annotation, fecha_fijacion, fecha_providencia, detected_at, pdf_url, pdf_storage_path, pdf_available, raw_data, organization_id, is_notifiable")
-            .in("work_item_id", judicialIds)
+            .select(columns)
+            .in("work_item_id", judicialIds),
+            judicialScope ? () => supabase.rpc("digest_work_item_publicaciones_v1", judicialScope).select(columns) : null,
+          )
             .eq("is_archived", false)
             .gt("detected_at", windowFrom)
             .lte("detected_at", windowTo)
@@ -474,12 +486,13 @@ Deno.serve(async (req) => {
         for (let offset = 0; offset < MAX_ROWS; offset += PAGE) {
           const { data, error } = await fetchPubsPage(offset);
           if (error) { feedError = `publicaciones: ${error.message}`; break; }
-          const batch = data ?? [];
+          if(!Array.isArray(data)){feedError="DIGEST_FEED_INCOMPLETE";break;}
+          const batch = data;
           rawPubsAll.push(...batch);
           if (batch.length < PAGE) break;
           if (offset + PAGE >= MAX_ROWS) feedTruncated = true;
         }
-        if (feedError) { await fail(feedError); continue; }
+        if (feedError) { await fail(feedError); return; }
 
         if (feedTruncated) {
           console.warn(
@@ -499,10 +512,15 @@ Deno.serve(async (req) => {
         // repeated here. The ledger is the shared record of both channels.
         const notifiableActs = (rawActsAll ?? []).filter((a) => a.is_notifiable === true);
         const notifiablePubs = (rawPubsAll ?? []).filter((p) => p.is_notifiable === true);
-        const [pendingActIds, pendingPubIds] = await Promise.all([
-          notYetDispatched(supabase, ownerId, "ACT", notifiableActs.map((a) => a.id)),
-          notYetDispatched(supabase, ownerId, "PUB", notifiablePubs.map((p) => p.id)),
-        ]);
+        const pending = await Promise.all([
+          notYetDispatched(supabase, ownerId, "ACT", notifiableActs.map((a) => a.id), true),
+          notYetDispatched(supabase, ownerId, "PUB", notifiablePubs.map((p) => p.id), true),
+        ]).catch(() => null);
+        if (!pending) {
+          await fail("Dispatch ledger unavailable before delivery");
+          return;
+        }
+        const [pendingActIds, pendingPubIds] = pending;
         const rawActs = notifiableActs.filter((a) => pendingActIds.has(a.id));
         const rawPubs = notifiablePubs.filter((p) => pendingPubIds.has(p.id));
 
@@ -512,10 +530,13 @@ Deno.serve(async (req) => {
         // AD1(d) — the firm's calendar lives in `work_item_hearings`. The old
         // `hearings` table is empty, which is why an auto-detected audiencia
         // never reached this mail. Both queries below read the live table.
-        const { data: rawHearings, error: hearingsError } = await supabase
+        const { data: rawHearings, error: hearingsError } = await ownerQuery(
+            () => supabase
           .from("work_item_hearings")
           .select("id, work_item_id, custom_name, scheduled_at, location, modality, meeting_link, status")
-          .in("work_item_id", ids)
+          .in("work_item_id", ids),
+            allScope ? () => supabase.rpc("digest_work_item_hearings_v1", allScope).select("id, work_item_id, custom_name, scheduled_at, location, modality, meeting_link, status") : null,
+          )
           .gte("scheduled_at", nowIso)
           .lte("scheduled_at", horizon)
           .not("status", "in", "(cancelled,CANCELLED)")
@@ -526,10 +547,13 @@ Deno.serve(async (req) => {
         // hasta finales de octubre. Se listan aparte, sin mezclarse con la
         // agenda inmediata y sin contarse como novedad.
         const farHorizon = new Date(Date.now() + 180 * 86_400_000).toISOString();
-        const { data: rawHearingsBeyond, count: hearingsBeyondTotal, error: futureHearingsError } = await supabase
+        const { data: rawHearingsBeyond, count: hearingsBeyondTotal, error: futureHearingsError } = await ownerQuery(
+            () => supabase
           .from("work_item_hearings")
           .select("id, work_item_id, custom_name, scheduled_at, location, modality, meeting_link, status", { count: "exact" })
-          .in("work_item_id", ids)
+          .in("work_item_id", ids),
+            allScope ? () => supabase.rpc("digest_work_item_hearings_v1", allScope, { count: "exact" }).select("id, work_item_id, custom_name, scheduled_at, location, modality, meeting_link, status") : null,
+          )
           .gt("scheduled_at", horizon)
           .lte("scheduled_at", farHorizon)
           .not("status", "in", "(cancelled,CANCELLED)")
@@ -554,10 +578,13 @@ Deno.serve(async (req) => {
         // shared view; his terms and the counterparty's are never mixed.
         const today = bogotaDate();
         const dueBy = new Date(Date.now() + DEADLINE_HORIZON_DAYS * 86_400_000).toISOString().slice(0, 10);
-        const { data: rawDeadlines, error: deadlinesError } = await supabase
+        const { data: rawDeadlines, error: deadlinesError } = await ownerQuery(
+            () => supabase
           .from("v_deadline_attribution")
           .select("deadline_id, work_item_id, label, deadline_type, deadline_date, status, attribution, bound_party_role, calculation_meta")
-          .in("work_item_id", ids)
+          .in("work_item_id", ids),
+            allScope ? () => supabase.rpc("digest_v_deadline_attribution_v1", allScope).select("deadline_id, work_item_id, label, deadline_type, deadline_date, status, attribution, bound_party_role, calculation_meta") : null,
+          )
           .eq("status", "PENDING")
           .lte("deadline_date", dueBy)
           .order("deadline_date", { ascending: true });
@@ -570,24 +597,33 @@ Deno.serve(async (req) => {
         // Incident 30/09 — manual-review terms are shown, dateless.
         // Backlog is summarised as a count; only reviews created or modified in
         // this digest window are listed, so the same rows never repeat daily.
-        const { count: manualTotal, error: manualTotalError } = await supabase
+        const { count: manualTotal, error: manualTotalError } = await ownerQuery(
+            () => supabase
           .from("work_item_deadlines")
           .select("id", { count: "exact", head: true })
-          .in("work_item_id", ids)
+          .in("work_item_id", ids),
+            allScope ? () => supabase.rpc("digest_work_item_deadlines_v1", allScope, { count: "exact" }).select("id").limit(1) : null,
+          )
           .eq("status", "REQUIERE_REVISION_MANUAL");
-        const { data: rawManual, count: manualChangedTotal, error: manualReviewsError } = await supabase
+        const { data: rawManual, count: manualChangedTotal, error: manualReviewsError } = await ownerQuery(
+            () => supabase
           .from("work_item_deadlines")
           .select("id, work_item_id, label, deadline_type", { count: "exact" })
-          .in("work_item_id", ids)
+          .in("work_item_id", ids),
+            allScope ? () => supabase.rpc("digest_work_item_deadlines_v1", allScope, { count: "exact" }).select("id, work_item_id, label, deadline_type") : null,
+          )
           .eq("status", "REQUIERE_REVISION_MANUAL")
           .or(`created_at.gt.${windowFrom},updated_at.gt.${windowFrom}`)
           .lte("updated_at", windowTo)
           .order("updated_at", { ascending: false })
           .limit(40);
-        const { data: rawUnverified } = await supabase
+        const { data: rawUnverified } = await ownerQuery(
+            () => supabase
           .from("work_item_deadlines")
           .select("id, work_item_id, label, deadline_type, deadline_date, status, calculation_meta")
-          .in("work_item_id", ids)
+          .in("work_item_id", ids),
+            allScope ? () => supabase.rpc("digest_work_item_deadlines_v1", allScope).select("id, work_item_id, label, deadline_type, deadline_date, status, calculation_meta") : null,
+          )
           .in("status", [
             "CERRADO_POR_CORRESPONDENCIA_SIN_VERIFICAR",
             "VENCIDO_ANTES_DEL_MOTOR",
@@ -647,12 +683,12 @@ Deno.serve(async (req) => {
           const recentPauses = pausedRows ?? [];
           const reactivated = new Map<string, number>();
           if (recentPauses.length) {
-            const { data: ledger } = await supabase
+            const { data: ledger } = await byIds(recentPauses.map((w) => w.id),(subset)=>supabase
               .from("work_item_lifecycle_ledger")
               .select("work_item_id")
-              .in("work_item_id", recentPauses.map((w) => w.id))
+              .in("work_item_id", subset)
               .eq("to_state", "ACTIVE")
-              .eq("actor", "USER");
+              .eq("actor", "USER"));
             for (const r of ledger ?? []) reactivated.set(r.work_item_id, (reactivated.get(r.work_item_id) ?? 0) + 1);
           }
           for (const w of recentPauses) {
@@ -706,12 +742,12 @@ Deno.serve(async (req) => {
         {
           const pubIds = (rawPubs ?? []).map((p) => p.id).filter(Boolean);
           if (pubIds.length) {
-            const { data: skipped } = await supabase
+            const { data: skipped } = await byIds(pubIds,(subset)=>supabase
               .from("estado_attachment_queue")
               .select("publicacion_id")
-              .in("publicacion_id", pubIds)
+              .in("publicacion_id", subset)
               .eq("status", "skipped")
-              .eq("last_error", "SOURCE_RETENTION_EXPIRED");
+              .eq("last_error", "SOURCE_RETENTION_EXPIRED"));
             for (const r of skipped ?? []) {
               if ((r as any).publicacion_id) retentionExpiredPubIds.add((r as any).publicacion_id);
             }
@@ -779,14 +815,18 @@ Deno.serve(async (req) => {
         const actById = new Map(actuaciones.map((a) => [a.id, a]));
         const pubById = new Map(estados.map((e) => [e.id, e]));
         if (actById.size || pubById.size) {
-          const orParts = [
-            actById.size ? `act_id.in.(${[...actById.keys()].join(",")})` : null,
-            pubById.size ? `pub_id.in.(${[...pubById.keys()].join(",")})` : null,
-          ].filter(Boolean).join(",");
-          const { data: xrefs, error: xErr } = await supabase
-            .from("v_providencia_cross_ref")
-            .select("pub_id, act_id, work_item_id, act_date, fecha_fijacion, confidence, match_basis")
-            .or(orParts);
+          const refs=[...Array.from(actById.keys(),id=>"act:"+id),...Array.from(pubById.keys(),id=>"pub:"+id)];
+          const {data:rawRefs,error:xErr}=await byIds(refs,(subset)=>{
+            const act=subset.filter(k=>k.startsWith("act:")).map(k=>k.slice(4));
+            const pub=subset.filter(k=>k.startsWith("pub:")).map(k=>k.slice(4));
+            const orParts=[act.length?"act_id.in.("+act.join(",")+")":null,
+              pub.length?"pub_id.in.("+pub.join(",")+")":null].filter(Boolean).join(",");
+            return supabase.from("v_providencia_cross_ref")
+              .select("pub_id, act_id, work_item_id, act_date, fecha_fijacion, confidence, match_basis")
+              .or(orParts);
+          });
+          const xrefs=[...new Map((rawRefs??[]).filter(x=>wiMap.has(x.work_item_id))
+            .map(x=>[x.act_id+":"+x.pub_id,x])).values()];
           if (xErr) console.warn("[scheduled-daily-digest] cross-ref failed", xErr.message);
 
           // Documents to borrow: only for acts that carry none of their own,
@@ -800,10 +840,10 @@ Deno.serve(async (req) => {
             .map((x) => x.pub_id))];
           const pubSource = new Map<string, Record<string, unknown>>();
           if (needPub.length) {
-            const { data: pubRows } = await supabase
+            const { data: pubRows } = await byIds(needPub,(subset)=>supabase
               .from("work_item_publicaciones")
               .select("id, organization_id, pdf_url, pdf_storage_path, pdf_available")
-              .in("id", needPub);
+              .in("id", subset));
             for (const r of pubRows ?? []) pubSource.set(r.id as string, r);
           }
 
@@ -856,20 +896,20 @@ Deno.serve(async (req) => {
         const neverRead: NeverReadRow[] = [];
         if (neverReadCandidates.length) {
           const candIds = neverReadCandidates.map((i) => i.id);
-          const candidateRadicados = neverReadCandidates.map((i) => i.radicado).filter(Boolean) as string[];
           const [{ data: anyActs }, { data: anyPubs }, { data: findings }, { data: recentRuns }] = await Promise.all([
-            supabase.from("work_item_acts").select("work_item_id").in("work_item_id", candIds).limit(2000),
-            supabase.from("work_item_publicaciones").select("work_item_id").in("work_item_id", candIds).limit(2000),
-            candidateRadicados.length
-              ? supabase.from("manual_court_findings").select("radicado, finding_kind, verified_on, note").in("radicado", candidateRadicados).order("verified_on", { ascending: false })
-              : Promise.resolve({ data: [] }),
-            supabase.from("external_sync_runs").select("id, work_item_id, started_at, finished_at, status, error_code, error_message").in("work_item_id", candIds).order("started_at", { ascending: false }).limit(2000),
+            byIds(candIds,part=>supabase.from("work_item_acts").select("work_item_id").in("work_item_id",part).limit(2000)),
+            byIds(candIds,part=>supabase.from("work_item_publicaciones").select("work_item_id").in("work_item_id",part).limit(2000)),
+            byIds(candIds,part=>supabase.from("manual_court_findings").select("work_item_id, organization_id, radicado, finding_kind, verified_on, note")
+              .in("work_item_id",part).order("verified_on",{ascending:false})),
+            byIds(candIds,part=>supabase.from("external_sync_runs").select("id, work_item_id, started_at, finished_at, status, error_code, error_message")
+              .in("work_item_id",part).order("started_at",{ascending:false}).limit(2000)),
           ]);
           const withActs = new Set<string>((anyActs ?? []).map((r) => r.work_item_id as string));
-          const findingByRadicado = new Map<string, Record<string, unknown>>();
+          const findingByItem = new Map<string, Record<string, unknown>>();
           for (const finding of findings ?? []) {
-            const key = String(finding.radicado ?? "");
-            if (key && !findingByRadicado.has(key)) findingByRadicado.set(key, finding as Record<string, unknown>);
+            const key = String(finding.work_item_id ?? "");
+            if(!key||wiMap.get(key)?.organization_id!==finding.organization_id||wiMap.get(key)?.radicado!==finding.radicado)continue;
+            if (key && !findingByItem.has(key)) findingByItem.set(key, finding as Record<string, unknown>);
           }
           const latestRunByItem = new Map<string, Record<string, unknown>>();
           for (const run of recentRuns ?? []) {
@@ -880,7 +920,7 @@ Deno.serve(async (req) => {
           for (const i of neverReadCandidates) {
             const raw = i as unknown as Record<string, string | null>;
             const created = raw.created_at ?? null;
-            const finding = findingByRadicado.get(i.radicado ?? "");
+            const finding = findingByItem.get(i.id);
             const findingKind = String(finding?.finding_kind ?? "");
             const latestRun = latestRunByItem.get(i.id);
             const runStatus = String(latestRun?.status ?? "").toUpperCase();
@@ -1031,10 +1071,10 @@ Deno.serve(async (req) => {
 
         if (!hasContent) {
           summary.empty++;
-          if (dryRun) { await releaseClaim(); continue; }
+          if (dryRun) { await releaseClaim(); return; }
           // A catch-up that finds nothing new does not turn a delivered day
           // into a day without email: the SENT row stays exactly as it is.
-          if (reusedRunId) continue;
+          if (reusedRunId) return;
           await supabase.from("daily_digest_runs").update({
             status: "EMPTY_NO_EMAIL",
             window_from: windowFrom,
@@ -1042,7 +1082,7 @@ Deno.serve(async (req) => {
             recipient_email: email,
             finished_at: new Date().toISOString(),
           }).eq("id", runId);
-          continue;
+          return;
         }
 
         // Calendar export: one opaque link per dated PENDING term / dated live hearing.
@@ -1114,16 +1154,16 @@ Deno.serve(async (req) => {
           // read-only with respect to the day's real digest.
           await releaseClaim();
           summary.documents_linked += tokens.length;
-          continue;
+          return;
         }
 
         if (tokens.length > 0) {
           const { error: tokErr } = await supabase.from("digest_document_tokens").insert(tokens);
-          if (tokErr) { await fail(`tokens: ${tokErr.message}`); continue; }
+          if (tokErr) { await fail(`tokens: ${tokErr.message}`); return; }
         }
         if (calTokens.length > 0) {
           const { error: calErr } = await supabase.from("calendar_event_tokens").insert(calTokens);
-          if (calErr) { await fail(`calendar tokens: ${calErr.message}`); continue; }
+          if (calErr) { await fail(`calendar tokens: ${calErr.message}`); return; }
         }
 
         // AH1(b) — a catch-up is a SECOND mail for the same day on purpose, so
@@ -1153,7 +1193,7 @@ Deno.serve(async (req) => {
         if (outErr) {
           if ((outErr as { code?: string }).code !== "23505") {
             await fail(`outbox: ${outErr.message}`);
-            continue;
+            return;
           }
           const { data: existing } = await supabase
             .from("email_outbox")
@@ -1235,7 +1275,7 @@ Deno.serve(async (req) => {
           await supabase.from("daily_digest_runs").delete().eq("id", claimedRunId);
         }
       }
-    }
+    },dryRun);
 
     if (!dryRun && summary.sent > 0) {
       await fetch(`${FUNCTIONS_BASE}/process-email-outbox`, {

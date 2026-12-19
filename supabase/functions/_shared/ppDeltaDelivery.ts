@@ -1,4 +1,5 @@
 import { readDelta } from './deltaClient.ts';
+import { compareStoredPP } from './ppStoredComparison.ts';
 import { planPP } from './ppInventory.ts';
 import { scopedRecoveredRows, verifiedRecoveredPair } from './ppRecoveredPair.ts';
 import { pubArticleIdFromRow } from './canonicalPublicacionMapper.ts';
@@ -207,6 +208,19 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
       result_code:ok?'SUCCESS_EMPTY':'PENDING_UPSTREAM',delta_revision:page.head};
   }
   const result=await deliverPPDelta(db,w,day);
+  // A completed transfer is not the same as a reconciled starting point.
+  // Keep previously audited legacy scopes intact. Recheck v1 positives
+  // against both stores, also on subsequent local edits or late changes.
+  const fingerprinted=typeof baseline.inventory_fingerprint==='string';
+  let inventory=null;
+  if(strict && (baseline.verified!==true || fingerprinted)){
+    try { inventory=await compareStoredPP(db,w); }
+    catch(e) {
+      if(e instanceof Error && e.message==='DELTA_INVENTORY_COMMIT_UNKNOWN') throw e;
+      // A reader outage never creates evidence. A stored positive keeps its
+      // original delivery acknowledgement and the current check stays open.
+    }
+  }
   const proof=result.origin;
   const detail=proof?.complete===false&&proof.cause?{provider_cause:proof.cause}:{};
   if(!proof?.run || !current(proof.observed)){
@@ -221,7 +235,11 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
   }
   const recent=result.ok&&!result.more&&proof.recent===true;
   const plan=recent&&proof.complete===true;
-  const complete=plan&&(baseline.verified===true||(strict&&await proveEmptyPP(db,w,data,result,day)));
+  const compared=inventory?.current===true && inventory.result==='EXACT' &&
+    inventory.cursor===result.acknowledged_revision;
+  const emptyAllowed=!fingerprinted && (!inventory || inventory.result==='EMPTY_BOTH');
+  const complete=plan&&((!fingerprinted&&baseline.verified===true)||compared||
+    (strict&&emptyAllowed&&await proveEmptyPP(db,w,data,result,day)));
   const cause=result.withheld_count?'PP_DELTA_REVIEW':!recent?proof.cause??'PP_DAILY_WINDOW_UNVERIFIED':
     !plan?'PP_DAILY_PLAN_UNVERIFIED':'PP_BASELINE_UNVERIFIED';
   return {...common,...detail,inserted_count:result.inserted_count,changed_rows:result.changed_rows,

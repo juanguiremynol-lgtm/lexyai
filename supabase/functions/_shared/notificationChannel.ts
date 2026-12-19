@@ -92,20 +92,25 @@ export async function notYetDispatched(
   recipientUserId: string,
   kind: EntityKind,
   ids: string[],
+  requireLedger = false,
 ): Promise<Set<string>> {
   const remaining = new Set(ids);
   if (ids.length === 0) return remaining;
+  const unique=[...remaining];
+  for(let i=0;i<unique.length;i+=100){
   const { data, error } = await supabase
     .from("notification_dispatch_ledger")
     .select("entity_id")
     .eq("recipient_user_id", recipientUserId)
     .eq("entity_kind", kind)
-    .in("entity_id", ids);
-  if (error) {
-    console.warn(`[notificationChannel] ledger read failed: ${error.message}`);
-    return remaining;
+    .in("entity_id", unique.slice(i,i+100));
+  if (error||!Array.isArray(data)) {
+    if(requireLedger) throw Error("DIGEST_DISPATCH_LEDGER_UNAVAILABLE");
+    console.warn("[notificationChannel] ledger read failed");
+    continue;
   }
   for (const row of data ?? []) remaining.delete(row.entity_id as string);
+  }
   return remaining;
 }
 

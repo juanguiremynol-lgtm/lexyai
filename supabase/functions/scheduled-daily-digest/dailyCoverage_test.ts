@@ -19,8 +19,15 @@ function database(opts: { priorError?:boolean; legacyError?:boolean; legacyEmpty
   const calls: URL[] = [];
   const db = createClient("https://example.invalid", "fixture", {
     auth: { persistSession:false, autoRefreshToken:false },
-    global: { fetch(input) {
+    global: { fetch(input, init) {
       const url = new URL(String(input)), p = url.searchParams;
+      if(url.pathname.endsWith("/rpc/digest_day_slice_v1")){
+        const args=JSON.parse(String(init?.body));
+        calls.push(url);
+        if(args._owner!=="member"||args._ids.length!==1||args._ids[0]!=="example")
+          url.searchParams.set("out_of_scope","1");
+        return fail();
+      }
       calls.push(url);
       const ids = p.get("work_item_id")!.slice(4,-1).split(",");
       const day = p.get("started_at")?.slice(4,14);
@@ -70,7 +77,10 @@ Deno.test("a previous-day timeout does not erase independently verified current 
   assert.ok(r.comparisonFailed);
   assert.equal(r.portfolio?.quiet,1);
   assert.deepEqual(r.rows.map((v) => [v.expected_count,v.usable_confirmed_count]), [[1,1],[1,1]]);
-  assert.ok(calls.length && calls.every((u) => u.searchParams.get("work_item_id")==="in.(example)" && !u.pathname.includes("/rpc/")));
+  assert.equal(calls.filter((u)=>u.pathname.endsWith("/rpc/digest_day_slice_v1")).length,2);
+  assert.ok(calls.every((u)=>u.pathname.includes("/rpc/") ?
+    u.pathname.endsWith("/rpc/digest_day_slice_v1") && !u.searchParams.has("out_of_scope") :
+    u.searchParams.get("work_item_id")==="in.(example)"));
   assert.equal(r.persistence.length,0);
 });
 

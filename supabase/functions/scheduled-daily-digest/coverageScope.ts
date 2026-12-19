@@ -29,6 +29,7 @@ type Enrollment = {
 };
 type Receipt = {
   id?: string;
+  represented?: number;
   work_item_id: string; organization_id: string | null; provider: string; providers: string[]; operation: string;
   status: string; error_code: string | null; observed: string | null; finished_at: string;
   started_at: string | null; created_at: string;
@@ -171,7 +172,8 @@ function summarize(route: Route, items: Member[], from: number, to: number, enro
       details.push({ work_item_id: item.id, source: route.provider, label: route.label,
         status: !enrolled ? "registration" : guarded ? "history" : best === CONFIRMED ? "confirmed" :
           best === EMPTY ? "empty" : best === RESTRICTED ? "restricted" : best === INCOMPLETE ? "incomplete" : "absent",
-        last_attempt_at: latest, attempts: attempts.length, enrollmentAt: enrolled ? entry.updated_at ?? entry.created_at ?? null : null });
+        last_attempt_at: latest, attempts: attempts.reduce((n,r)=>n+(r.represented??1),0),
+        enrollmentAt: enrolled ? entry.updated_at ?? entry.created_at ?? null : null });
     }
     if (!enrolled) { counts.enrollment_missing_count++; continue; }
     if (best > NO_RECEIPT) counts.attempted_count++;
@@ -226,6 +228,40 @@ export async function recipientCoverage(db: SupabaseClient, ownerId: string, ite
   };
   if (invalid || !(Date.parse(from) < Date.parse(to))) return report(false);
   try {
+    // The projection carries exact receipt witnesses. Today's membership
+    // and original verdict rules still apply. A partial response, old server
+    // or unavailable RPC falls back to the original counted pages.
+    if (typeof db.rpc === "function" && Date.parse(from)===Date.parse(coverageDay(new Date(to))+"T05:00:00Z")) {
+      try {
+        for (let offset=0;offset<members.length;offset+=100) {
+          const slice=members.slice(offset,offset+100);
+          const owned=new Map(slice.map((m)=>[m.id,m.organization_id]));
+          const {data,error}=await db.rpc("digest_day_slice_v1",{
+            _owner:ownerId,_ids:[...owned.keys()],_from:from,_to:to,
+          });
+          if(error||data?.version!==1||data.owner!==ownerId||data.members!==slice.length||
+             !Array.isArray(data.enrolled)||!Array.isArray(data.facts)||!Number.isSafeInteger(data.count))
+            throw Error("PARTIAL_DAY");
+          const seen=new Set<string>();
+          let total=0;
+          for(const e of data.enrolled as Enrollment[]) {
+            if(!owned.has(e.work_item_id)||owned.get(e.work_item_id)!==e.organization_id)throw Error("DAY_SCOPE");
+          }
+          for(const r of data.facts as Receipt[]) {
+            if(!r.id||seen.has(r.id)||!owned.has(r.work_item_id)||
+               (r.organization_id!==null&&r.organization_id!==owned.get(r.work_item_id))||
+               !Number.isSafeInteger(r.represented)||!r.represented||r.represented<1)throw Error("DAY_PROOF");
+            seen.add(r.id);total+=r.represented;
+          }
+          if(total!==data.count)throw Error("DAY_COUNT");
+          enrollment.push(...data.enrolled);
+          receipts.push(...data.facts);
+        }
+        return report(true);
+      } catch {
+        enrollment.length=0;receipts.length=0;
+      }
+    }
     // A truncated response is not a complete check. Fetch only this owner's
     // eligible IDs, in small batches, with exact counts on both reads.
     for (let start = 0; start < members.length; start += 50) {

@@ -869,6 +869,13 @@
       "when": 1797622651636,
       "tag": "0123_mcp_feed_certified_empty_install_20261218",
       "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1797698512684,
+      "tag": "0124_inventory_and_daily_projection",
+      "breakpoints": true
     }
   ]
 }
