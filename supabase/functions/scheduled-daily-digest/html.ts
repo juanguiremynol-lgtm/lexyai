@@ -12,7 +12,7 @@ import {
   type ProvidenciaCrossRef,
 } from "./types.ts";
 
-export const DIGEST_RENDERER_REVISION = "20261218-cobertura-por-destinatario-v5";
+export const DIGEST_RENDERER_REVISION = "20261219-cobertura-diaria-v6";
 
 const colors = { ink: "#0b243f", muted: "#4b6075", line: "#dce5ee", blue: "#075b82" };
 const timeZone = "America/Bogota";
@@ -91,12 +91,15 @@ const noAttachment: Record<DocumentAvailability, string> = {
   CONSTANCIA_SIN_DOCUMENTO: "Fijación registrada sin planilla adjunta",
   RETENCION_VENCIDA_EN_ORIGEN: "El proveedor ya no conserva la copia",
   SIN_DOCUMENTO: "Sin documento adjunto",
+  ANUNCIADO_SIN_ENLACE: "Anexo anunciado sin enlace disponible",
+  INVENTARIO_PENDIENTE: "Inventario de anexos por verificar",
   NO_CONSULTADO: "Documento pendiente de consulta",
 };
 
 function documents(rows: DigestDocument[], availability: DocumentAvailability, viaCounterpart: string | null): string {
   if (!rows.length) {
-    const color = availability === "NO_CONSULTADO" || availability === "RETENCION_VENCIDA_EN_ORIGEN" ? "#8c550e" : colors.muted;
+    const color = ["NO_CONSULTADO", "INVENTARIO_PENDIENTE", "ANUNCIADO_SIN_ENLACE",
+      "RETENCION_VENCIDA_EN_ORIGEN"].includes(availability) ? "#8c550e" : colors.muted;
     return `<div style="margin-top:5px;font-size:12px;line-height:18px;color:${color};">${esc(noAttachment[availability])}</div>`;
   }
   const origin = viaCounterpart ? line(`Documento de ${viaCounterpart}`) : "";
@@ -144,6 +147,7 @@ function coverage(p: DigestPayload): string {
       s.disabled_enrollment_count ? `${s.disabled_enrollment_count} con inscripción deshabilitada, fuera del total` : "",
       s.enrollment_missing_count ? `${s.enrollment_missing_count} sin inscripción verificable` : "",
       valid && individual && s.pending_upstream_count ? `${s.pending_upstream_count} con recibo incompleto` : "",
+      valid && s.unverified_plan_count ? `${s.unverified_plan_count} de estos con resultado vacío y plan diario sin verificar` : "",
       valid && individual && s.attempted_count + (s.enrollment_missing_count ?? 0) < gaps.expected
         ? `${gaps.expected - s.attempted_count - (s.enrollment_missing_count ?? 0)} sin recibo individual` : "",
       valid && !individual && gaps.sinRespuesta > 0 ? `${gaps.sinRespuesta} sin respuesta` : "",
@@ -176,7 +180,15 @@ ${pct < 100 ? `<td height="4" width="${100-pct}%" bgcolor="#dce7ec" style="font-
     line("Las novedades cuentan incorporaciones en el período. La cobertura exige observación y persistencia confirmadas. Publicaciones Procesales exige también el plan diario completo."),
     line("Cada fila cuenta tus asuntos con vigilancia habilitada para esa fuente. Una tutela puede requerir las cuatro consultas."),
   ].join("") : "";
-  return `${notice}${grid}${notes}${scope}${period}`;
+  const c = p.portfolioCoverage;
+  const summary = c && c.total > 0 ? [
+    line(esc(`Expedientes con vigilancia habilitada · ${c.total}`)),
+    line(esc(`Con todas las fuentes confirmadas · ${c.complete}` +
+      (c.feedComplete ? ` (${c.quiet} sin novedades y ${c.completeWithNews} con novedades en el período)` : ""))),
+    line(esc(`Con algunas fuentes confirmadas · ${c.partial} · Sin ninguna confirmada · ${c.unconfirmed}`)),
+    c.incompleteWithNews ? line(esc(`Con novedades y cobertura incompleta · ${c.incompleteWithNews}`)) : "",
+  ].join("") : "";
+  return `${notice}${summary}${grid}${notes}${scope}${period}`;
 }
 
 function movementRow(kind: "Estado" | "Actuación", title: string, meta: string, detail: string): string {
@@ -279,24 +291,26 @@ function additionalItems(p: DigestPayload): string {
   const onlyPub = p.neverRead.filter((r) => r.classification === "CHANNEL_PARTIAL").length;
   const privateReview = p.neverRead.filter((r) => r.classification === "MANUAL_PRIVATE").length;
   const pastCoverage = (unread ? line(esc(`${unread} expedientes sin lectura completa registrada`)) : "") +
-    (onlyPub ? line(esc(`${onlyPub} expedientes con estados y sin lectura confirmada de CPNU`)) : "") +
+    (onlyPub ? line(esc(`${onlyPub} expedientes con estados y sin lectura confirmada de actuaciones`)) : "") +
     (privateReview ? line(esc(`${privateReview} expedientes con acceso restringido verificado manualmente`)) : "");
   const gaps = p.coveragePersistence ?? [];
   const joined = gaps.filter((r) => r.status === "JOINED_TODAY").length;
   const recovered = gaps.filter((r) => r.status === "RECOVERED_TODAY").length;
   const chronic = gaps.filter((r) => r.status === "CHRONIC").length;
+  const uncertain = gaps.filter((r) => r.status === "NO_BASELINE").length;
   const movement = [joined ? `${joined} nuevas` : "", recovered ? `${recovered} resueltas` : "",
-    chronic ? `${chronic} persistentes` : ""].filter(Boolean);
-  const changed = movement.length ? line(esc(`Incidencias por expediente y fuente · ${movement.join(" · ")}`)) : "";
-  const reasons: Record<string, string> = { RESTRICTED: "Acceso restringido", READ_FAILED: "Error de lectura", PENDING_UPSTREAM: "Pendiente del proveedor" };
+    chronic ? `${chronic} en ambos cortes` : "", uncertain ? `${uncertain} sin comparación` : ""].filter(Boolean);
+  const changed = movement.length ? line(esc(`Incidencias por expediente y fuente frente al corte de ayer · ${movement.join(" · ")}`)) : "";
+  const reasons: Record<string, string> = { NO_RECEIPT: "Sin recibo individual", NO_ENROLLMENT: "Inscripción por verificar",
+    UNVERIFIED_EMPTY: "Lectura vacía por verificar", INCOMPLETE: "Lectura incompleta", RESTRICTED: "Acceso restringido", READ_FAILED: "Error de lectura", PENDING_UPSTREAM: "Pendiente del proveedor" };
   const detailed = [...p.coverageExceptions].sort((a, b) => (b.last_attempt_at || "").localeCompare(a.last_attempt_at || ""));
   const latest = detailed.slice(0, 3).map((r) => {
     const gap = gaps.find((g) => g.source === r.source && g.work_item_id === r.work_item_id);
-    const provider = p.sourceQuality.find((s) => s.source === r.source)?.label || r.source;
+    const provider = r.label || p.sourceQuality.find((s) => s.source === r.source)?.label || r.source;
     const details = [provider, reasons[r.kind] || "Lectura pendiente", gap?.instancia === "SEGUNDA" ? "Segunda instancia" : "",
       gap?.gap_class === "NEVER_ANSWERED" ? "Sin respuesta desde la inscripción" : "",
       gap?.last_row_at ? "Último registro " + civil(gap.last_row_at) : "",
-      gap?.consecutive_days ? `${gap.consecutive_days} días con la incidencia` : ""].filter(Boolean);
+      gap && gap.consecutive_days > 1 ? `Al menos ${gap.consecutive_days} días con la incidencia` : ""].filter(Boolean);
     return line(workItem(p,r.work_item_id) + " · " + esc(details.join(" · ")));
   }).join("");
   const rest = detailed.length > 3 ? line(esc(`${detailed.length - 3} incidencias más en la cartera`)) : "";

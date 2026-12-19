@@ -218,7 +218,7 @@ describe("LW — chain denominator and named gaps", () => {
     expect(html).toMatch(/RESTRICTED: "Acceso restringido"/);
     expect(html).toMatch(/READ_FAILED: "Error de lectura"/);
     expect(html).toMatch(/workItem\(p,r\.work_item_id\)/);
-    expect(index).toMatch(/source_coverage_exceptions/);
+    expect(index).toMatch(/coverage\.exceptions\.filter\(\(e\) => ownedIds\.has\(e\.work_item_id\)\)/);
   });
 
   it("uses confirmed source evidence to suppress the warning", () => {
@@ -233,12 +233,14 @@ describe("LX — consecutive-day persistence of a source gap", () => {
   const index = read("supabase/functions/scheduled-daily-digest/index.ts");
   const html = read("supabase/functions/scheduled-daily-digest/html.ts");
 
-  it("carries the consecutive count per matter into the payload", () => {
-    expect(index).toMatch(/source_coverage_persistence/);
+  const daily = read("supabase/functions/scheduled-daily-digest/dailyCoverage.ts");
+  it("compares individual receipts without global history or stale exceptions", () => {
+    expect(index + daily).not.toMatch(/\.rpc\("source_coverage_(persistence|exceptions)"/);
+    expect(index).toMatch(/await dailyCoverage\(supabase, ownerId, judicialItems/);
     // Scoped to the recipient's own matters before it enters the payload: a
     // digest may never carry another firm's coverage rows.
     expect(index).toMatch(/coveragePersistence: myCoveragePersistence,/);
-    expect(index).toMatch(/coveragePersistence\.filter\(\(r\) => ownedIds\.has\(r\.work_item_id\)\)/);
+    expect(index).toMatch(/coverage\.persistence\.filter\(\(r\) => ownedIds\.has\(r\.work_item_id\)\)/);
 
   });
 
@@ -251,7 +253,8 @@ describe("LX — consecutive-day persistence of a source gap", () => {
   it("distinguishes what joined, what recovered and what is chronic", () => {
     expect(html).toMatch(/JOINED_TODAY/);
     expect(html).toMatch(/RECOVERED_TODAY/);
-    expect(index).toMatch(/status: String\(r\.status/);
+    expect(daily).toMatch(/NO_BASELINE/);
+    expect(daily).toMatch(/prev\.enrollmentAt === r\.enrollmentAt/);
   });
 });
 
@@ -261,7 +264,7 @@ describe("LX — consecutive-day persistence of a source gap", () => {
  * as a cause.
  */
 describe("LY — never answered vs stopped answering", () => {
-  const index = read("supabase/functions/scheduled-daily-digest/index.ts");
+  const index = read("supabase/functions/scheduled-daily-digest/dailyCoverage.ts");
   const html = read("supabase/functions/scheduled-daily-digest/html.ts");
 
   it("carries the classification and the enrolment age", () => {

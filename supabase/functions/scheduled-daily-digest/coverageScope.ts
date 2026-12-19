@@ -1,5 +1,4 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { bogotaDay } from "../_shared/dailyCompletion.ts";
 import { usesCpnuActs, usesPpEstados, usesSamaiActs, usesSamaiEstados } from "../_shared/providerRouting.ts";
 import { classifySourceRunQuality, SOURCE_LABEL } from "../_shared/sourceRunQuality.ts";
 import type { CoveragePersistenceRow, SourceQualityRow, WorkItemInfo } from "./types.ts";
@@ -19,10 +18,17 @@ const routes = [
 ] as const;
 type Route = typeof routes[number];
 
+// All monitored observations are modern Bogotá civil dates (UTC-05).
+// Avoid constructing an Intl formatter for every receipt in both windows.
+export function coverageDay(d: Date) {
+  return new Date(d.getTime() - 5 * 3600_000).toISOString().slice(0, 10);
+}
+
 type Enrollment = {
-  work_item_id: string; organization_id: string | null; provider_key: string; scope: string; enabled: boolean;
+  work_item_id: string; organization_id: string | null; provider_key: string; scope: string; enabled: boolean; created_at?: string; updated_at?: string;
 };
 type Receipt = {
+  id?: string;
   work_item_id: string; organization_id: string | null; provider: string; providers: string[]; operation: string;
   status: string; error_code: string | null; observed: string | null; finished_at: string;
   started_at: string | null; created_at: string;
@@ -49,8 +55,8 @@ function grade(r: Receipt, route: Route, item: Member, from: number, to: number)
   const civil = r.observed.slice(0, 10);
   if (!(from <= observed.getTime() && observed.getTime() <= finished)
     || new Date(civil + "T00:00:00Z").toISOString().slice(0, 10) !== civil) return INCOMPLETE;
-  const day = bogotaDay(new Date(to));
-  if (bogotaDay(observed) !== day) return INCOMPLETE;
+  const day = coverageDay(new Date(to));
+  if (coverageDay(observed) !== day) return INCOMPLETE;
   if (route.provider === "samai_estados" && to - observed.getTime() > 20 * 3600_000) return INCOMPLETE;
   if (route.provider === "publicaciones" && (r.plan_complete !== true || (r.plan_day != null && r.plan_day !== day))) return INCOMPLETE;
   // The legacy wrapper retained source_only for SAMAI Estados only. Recover
@@ -69,10 +75,7 @@ function grade(r: Receipt, route: Route, item: Member, from: number, to: number)
 // A later failed or unverified attempt cannot be masked by an earlier success.
 // Ignore only recognized wrappers of the same independently certified CPNU
 // call. Neither the wrapper nor the scoped receipt proves SAMAI.
-function currentGrade(receipts: Receipt[], route: Route, item: Member, from: number, to: number) {
-  const graded = receipts.filter((r) => r.work_item_id === item.id && r.provider === route.provider)
-    .map((r) => ({ r, result: grade(r, route, item, from, to) }))
-    .filter(({ result }) => result !== NO_RECEIPT);
+function currentGrade(graded: { r: Receipt; result: number }[], route: Route, item: Member) {
   const relevant = graded.filter(({ r }) => {
     if (route.provider !== "cpnu" || item.workflow_type !== "TUTELA" ||
       r.queried !== false || r.commit_uncertain !== false || r.persistence_uncertain !== false ||
@@ -110,31 +113,67 @@ function currentGrade(receipts: Receipt[], route: Route, item: Member, from: num
   return relevant.some(({ result }) => result === CONFIRMED) ? CONFIRMED : EMPTY;
 }
 
-function summarize(route: Route, items: Member[], from: number, to: number, enrollment: Enrollment[] | null,
-  receipts: Receipt[] | null, neverAnswered: Set<string>): SourceQualityRow {
+export type Reading = {
+  work_item_id: string; source: string; label: string; status: "confirmed" | "empty" | "incomplete" | "restricted" | "absent" | "registration" | "history";
+  last_attempt_at: string | null; attempts: number; enrollmentAt: string | null;
+};
+
+function bucket<T>(rows: T[], key: (r: T) => string) {
+  const index = new Map<string, T[]>();
+  for (const row of rows) {
+    const id = key(row);
+    const group = index.get(id);
+    if (group) group.push(row);
+    else index.set(id, [row]);
+  }
+  return index;
+}
+
+function summarize(route: Route, items: Member[], from: number, to: number, enrollment: Map<string, Enrollment[]> | null,
+  receipts: Map<string, Receipt[]> | null, neverAnswered: Set<string>, details?: Reading[]): SourceQualityRow {
   const counts = {
     source: route.provider, label: route.label, chain: [...new Set(items.map((item) => item.workflow_type!))],
     expected_count: 0, attempted_count: 0, extraction_disabled_count: items.filter((item) => item.scraping_enabled === false).length,
     tutela_count: 0,
     usable_confirmed_count: 0, success_count: 0, success_empty_count: 0, not_found_count: 0,
     restricted_count: 0, pending_upstream_count: 0, error_count: 0, answered_count: 0,
-    enrollment_missing_count: 0, disabled_enrollment_count: 0,
+    enrollment_missing_count: 0, disabled_enrollment_count: 0, unverified_plan_count: 0,
   };
   if (!enrollment || !receipts) {
     return { ...counts, authoritative: false, state: "SOURCE_RUN_FAILED" as const, check_failed: true };
   }
   for (const item of items) {
     if (item.scraping_enabled === false) continue;
-    const match = enrollment.filter((e) => e.work_item_id === item.id && e.provider_key === route.provider);
+    const key = route.provider + ":" + item.id;
+    const match = enrollment.get(key) ?? [];
     const entry = match[0];
     const valid = match.length === 1 && entry.scope === route.scope && entry.organization_id === item.organization_id;
     if (valid && entry.enabled === false) { counts.disabled_enrollment_count++; continue; }
     counts.expected_count++;
     if (item.workflow_type === "TUTELA" && (route.provider === "cpnu" || route.provider === "publicaciones")) counts.tutela_count++;
-    if (!valid || entry.enabled !== true) { counts.enrollment_missing_count++; continue; }
-    // AUD4 applies only to this matter's empty result, never to a sibling.
-    let best = currentGrade(receipts, route, item, from, to);
-    if (best === EMPTY && neverAnswered.has(route.provider + ":" + item.id)) best = INCOMPLETE;
+    const enrolled = valid && entry.enabled === true;
+    const graded = (receipts.get(key) ?? []).map((r) => ({ r, result: grade(r, route, item, from, to) }))
+      .filter(({ result }) => result !== NO_RECEIPT);
+    const gradeNow = enrolled ? currentGrade(graded, route, item) : NO_RECEIPT;
+    const guarded = gradeNow === EMPTY && neverAnswered.has(key);
+    const best = guarded ? INCOMPLETE : gradeNow;
+    if (details) {
+      const attempts = graded.map(({ r }) => r);
+      const latest = attempts.reduce<string | null>((acc, r) =>
+        !acc || Date.parse(r.finished_at) > Date.parse(acc) ? r.finished_at : acc, null);
+      const last = latest ? attempts.filter((r) => Date.parse(r.finished_at) === Date.parse(latest)) : [];
+      if (route.provider === "publicaciones" && best === INCOMPLETE && last.length &&
+          last.every((r) => r.error_code === "PP_DAILY_PLAN_UNVERIFIED" && r.plan_complete === false &&
+            r.plan_outcome === "SUCCESS_EMPTY" && r.persisted === true && r.commit_uncertain === false &&
+            r.persistence_uncertain === false && r.plan_day === coverageDay(new Date(to)))) {
+        counts.unverified_plan_count++;
+      }
+      details.push({ work_item_id: item.id, source: route.provider, label: route.label,
+        status: !enrolled ? "registration" : guarded ? "history" : best === CONFIRMED ? "confirmed" :
+          best === EMPTY ? "empty" : best === RESTRICTED ? "restricted" : best === INCOMPLETE ? "incomplete" : "absent",
+        last_attempt_at: latest, attempts: attempts.length, enrollmentAt: enrolled ? entry.updated_at ?? entry.created_at ?? null : null });
+    }
+    if (!enrolled) { counts.enrollment_missing_count++; continue; }
     if (best > NO_RECEIPT) counts.attempted_count++;
     if (best >= RESTRICTED) counts.answered_count++;
     if (best === CONFIRMED) counts.success_count++;
@@ -150,6 +189,9 @@ function summarize(route: Route, items: Member[], from: number, to: number, enro
 }
 
 type CoverageContext = {
+  enrollmentSnapshot?: Map<string, Enrollment[]>;
+  details?: Reading[];
+  unverifiedEmpty?: ReadonlySet<string>;
   failedSources?: ReadonlySet<string>;
   persistence?: Pick<CoveragePersistenceRow, "source" | "work_item_id" | "gap_class" | "last_day" | "last_outcome">[];
 };
@@ -169,37 +211,65 @@ export async function recipientCoverage(db: SupabaseClient, ownerId: string, ite
   const enrollment: Enrollment[] = [], receipts: Receipt[] = [];
   const sources = [...new Set(groups.map(({ route }) => route.provider))];
   const neverAnswered = new Set((context.persistence ?? []).filter((r) => r.gap_class === "NEVER_ANSWERED" &&
-    (r.last_day ?? "") >= bogotaDay(new Date(from)) &&
+    (r.last_day ?? "") >= coverageDay(new Date(from)) &&
     ["RUN_SUCCESS_EMPTY", "EMPTY", "SUCCESS_EMPTY"].includes(String(r.last_outcome ?? "").toUpperCase()))
     .map((r) => r.source + ":" + r.work_item_id));
-  const report = (ok: boolean) => groups.map(({ route, members }) => {
-    const available = ok && !context.failedSources?.has(route.provider);
-    return summarize(route, members, Date.parse(from), Date.parse(to), available ? enrollment : null,
-      available ? receipts : null, neverAnswered);
-  });
+  for (const key of context.unverifiedEmpty ?? []) neverAnswered.add(key);
+  const report = (ok: boolean) => {
+    const registrations = bucket(enrollment, (e) => e.provider_key + ":" + e.work_item_id);
+    const byRoute = bucket(receipts, (r) => r.provider + ":" + r.work_item_id);
+    return groups.map(({ route, members }) => {
+      const available = ok && !context.failedSources?.has(route.provider);
+      return summarize(route, members, Date.parse(from), Date.parse(to), available ? registrations : null,
+        available ? byRoute : null, neverAnswered, context.details);
+    });
+  };
   if (invalid || !(Date.parse(from) < Date.parse(to))) return report(false);
   try {
     // A truncated response is not a complete check. Fetch only this owner's
     // eligible IDs, in small batches, with exact counts on both reads.
     for (let start = 0; start < members.length; start += 50) {
       const ids = members.slice(start, start + 50).map((item) => item.id);
-      const [e, r] = await Promise.all([
-        db.from("work_item_provider_enrollment")
-          .select("work_item_id,organization_id,provider_key,scope,enabled", { count: "exact" })
-          .in("work_item_id", ids).in("provider_key", sources),
-        db.from("work_item_sync_timeline")
-          .select("work_item_id,organization_id,provider,providers,operation,status,error_code,started_at,finished_at,created_at,adapter_version," +
+      const queryReceipts = (offset: number) => db.from("work_item_sync_timeline")
+          .select("id,work_item_id,organization_id,provider,providers,operation,status,error_code,started_at,finished_at,created_at,adapter_version," +
             "function_name,records_inserted,records_skipped,plan_outcome:metadata->pp_window->>outcome," +
             "trace_id:metadata->>trace_id,aggregate_complete:metadata->aggregate_scope_complete,queried:metadata->source_query_attempted," +
             "observed:metadata->>source_observed_at,complete:metadata->source_complete,persisted:metadata->persistencia_completa," +
             "plan_complete:metadata->pp_window->daily_plan_complete,plan_day:metadata->pp_window->>to,source_only:metadata->>source_only," +
             "commit_uncertain:metadata->commit_uncertain,persistence_uncertain:metadata->persistence_uncertain", { count: "exact" })
           .in("work_item_id", ids).in("provider", sources).gte("started_at", from)
-          .lte("finished_at", to).lte("created_at", to).overrideTypes<Receipt[], { merge: false }>(),
+          .lte("finished_at", to).lte("created_at", to)
+          .order("id").range(offset, offset + 499).overrideTypes<Receipt[], { merge: false }>();
+      const scope = JSON.stringify([ownerId, ids, sources]);
+      const snapshot = context.enrollmentSnapshot?.get(scope);
+      const [e, first] = await Promise.all([
+        snapshot ? { data: snapshot, count: snapshot.length, error: null } : db.from("work_item_provider_enrollment")
+          .select("work_item_id,organization_id,provider_key,scope,enabled,created_at,updated_at", { count: "exact" })
+          .in("work_item_id", ids).in("provider_key", sources),
+        queryReceipts(0),
       ]);
-      if (e.error || r.error || e.count !== e.data.length || r.count !== r.data.length) return report(false);
+      if (e.error || !Array.isArray(e.data) || e.count !== e.data.length ||
+          first.error || !Array.isArray(first.data) || first.count === null) return report(false);
+      if (!snapshot) context.enrollmentSnapshot?.set(scope, e.data);
       enrollment.push(...e.data);
-      receipts.push(...r.data);
+      const batch = [...first.data];
+      // Require a stable, unique ID sequence on every split response.
+      if (batch.length < first.count) {
+        if (!batch.length || batch.some((row) => !row.id)) return report(false);
+        const seen = new Set(batch.map((row) => row.id));
+        if (seen.size !== batch.length) return report(false);
+        while (batch.length < first.count) {
+          const page = await queryReceipts(batch.length);
+          if (page.error || page.count !== first.count || !page.data?.length) return report(false);
+          for (const row of page.data) {
+            if (!row.id || seen.has(row.id)) return report(false);
+            seen.add(row.id);
+            batch.push(row);
+          }
+        }
+      }
+      if (batch.length !== first.count) return report(false);
+      receipts.push(...batch);
     }
     return report(true);
   } catch {

@@ -78,9 +78,9 @@ export function scopeFechasPorPerder(r: FechasPorPerderResult, radicados: (strin
   return { status: r.status, rows: r.rows.filter((f) => codes.has(f.despacho.replace(/\D/g, ""))) };
 }
 import { digestConnectionIssue } from "../_shared/emailConnectionHealth.ts";
-import { digestCoverageIncomplete, digestHasContent, digestSubject } from "./content.ts";
+import { actDocumentAvailability, digestCoverageIncomplete, digestHasContent, digestSubject } from "./content.ts";
 import { resolvePPDateRoles } from "../_shared/ppDateRoles.ts";
-import { recipientCoverage } from "./coverageScope.ts";
+import { dailyCoverage } from "./dailyCoverage.ts";
 import { isNonJudicial } from "./types.ts";
 import type {
   ActuacionRow,
@@ -91,8 +91,6 @@ import type {
   HearingRow,
   NeverReadRow,
   ReconciliationNoticeRow,
-  CoverageExceptionRow,
-  CoveragePersistenceRow,
   AutoPausedItemRow,
   WorkItemInfo,
 } from "./types.ts";
@@ -106,7 +104,6 @@ const FUNCTIONS_BASE = `${SUPABASE_URL}/functions/v1`;
 const LINK_EXPIRY_DAYS = 30;
 const HEARING_HORIZON_DAYS = 7;
 const DEADLINE_HORIZON_DAYS = 7;
-const DEFAULT_WINDOW_HOURS = 24;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -155,7 +152,7 @@ Deno.serve(async (req) => {
     return new Response(null, { headers: {
       ...corsHeaders,
       "X-Digest-Renderer-Revision": DIGEST_RENDERER_REVISION,
-      "X-Digest-Coverage-Revision": "20261218-recipient-receipts-v1",
+      "X-Digest-Coverage-Revision": "20261219-daily-receipts-v2",
     } });
   }
 
@@ -275,10 +272,8 @@ Deno.serve(async (req) => {
     // that would have carried the movement actually read the portfolio. This
     // block checks availability once per invocation. Recipient totals are
     // derived below from the recipient's own eligible IDs and receipts.
-    const sourceWindowFrom = new Date(Date.parse(windowTo) - DEFAULT_WINDOW_HOURS * 3600_000).toISOString();
+    const sourceWindowFrom = bogotaDayStart(bogotaDate(new Date(windowTo)));
     const unavailableSources = new Set<string>();
-    const coverageExceptions: CoverageExceptionRow[] = [];
-    const coveragePersistence: CoveragePersistenceRow[] = [];
     for (const src of ["cpnu", "publicaciones", "samai", "samai_estados"]) {
       const { data: q, error: qErr } = await supabase.rpc("source_collection_quality", {
         _source: src,
@@ -289,78 +284,6 @@ Deno.serve(async (req) => {
       if (!row || row.source !== src || row.source_quality_state === "SOURCE_RUN_FAILED") {
         unavailableSources.add(src);
         console.warn("[scheduled-daily-digest] source_collection_quality unavailable", src);
-      }
-
-      // LW3/LW4 — name the matters behind the gap instead of counting them.
-      const { data: exc, error: excErr } = await supabase.rpc("source_coverage_exceptions", {
-        _source: src,
-        _from: sourceWindowFrom,
-        _to: windowTo,
-      });
-      if (excErr) {
-        console.warn("[scheduled-daily-digest] source_coverage_exceptions failed", src, excErr.message);
-      } else {
-        for (const e of (exc ?? []) as Record<string, unknown>[]) {
-          coverageExceptions.push({
-            source: String(e.source ?? src),
-            kind: String(e.kind ?? ""),
-            work_item_id: String(e.work_item_id ?? ""),
-            radicado: (e.radicado as string) ?? null,
-            title: (e.title as string) ?? null,
-            attempts: Number(e.attempts ?? 0),
-            last_attempt_at: (e.last_attempt_at as string) ?? null,
-          });
-        }
-      }
-
-      // LX — how old each gap is. Eleven matters pending for one day is a
-      // provider hiccup; eleven pending for thirty is a defect we own.
-      const { data: pers, error: persErr, count: persCount } = await supabase.rpc("source_coverage_persistence", {
-        _source: src,
-        _lookback_days: 60,
-      }, { count: "exact" });
-      if (persErr || !Array.isArray(pers) || persCount !== pers.length) {
-        unavailableSources.add(src);
-        console.warn("[scheduled-daily-digest] source_coverage_persistence unavailable", src);
-      } else {
-        for (const r of (pers ?? []) as Record<string, unknown>[]) {
-          coveragePersistence.push({
-            source: String(r.source ?? src),
-            work_item_id: String(r.work_item_id ?? ""),
-            radicado: (r.radicado as string) ?? null,
-            title: (r.title as string) ?? null,
-            despacho: (r.despacho as string) ?? null,
-            kind: (r.kind as string) ?? null,
-            consecutive_days: Number(r.consecutive_days ?? 0),
-            since_date: (r.since_date as string) ?? null,
-            last_day: (r.last_day as string) ?? null,
-            last_outcome: (r.last_outcome as string) ?? null,
-            status: String(r.status ?? "CHRONIC"),
-            gap_class: (r.gap_class as string) ?? undefined,
-            rows_ever: Number(r.rows_ever ?? 0),
-            last_row_at: (r.last_row_at as string) ?? null,
-            first_attempt_date: (r.first_attempt_date as string) ?? null,
-            attempts_total: Number(r.attempts_total ?? 0),
-            enrolled_at: (r.enrolled_at as string) ?? null,
-            days_since_enrolment: Number(r.days_since_enrolment ?? 0),
-            instancia: (r.instancia as string) ?? undefined,
-            origin_monitored: Boolean(r.origin_monitored),
-            despacho_code: (r.despacho_code as string) ?? null,
-            siblings_monitored: Number(r.siblings_monitored ?? 0),
-            siblings_delivering: Number(r.siblings_delivering ?? 0),
-            despacho_class: (r.despacho_class as string) ?? undefined,
-            despacho_nombre: (r.despacho_nombre as string) ?? null,
-          });
-        }
-      }
-    }
-    // AUD5(a) — a newly enrolled matter normally has no rows. Nothing enters
-    // NUNCA HA RESPONDIDO until N=14 days after enrolment; before that it is
-    // EN_VERIFICACION (the existing initial state).
-    const NEVER_ANSWERED_MIN_DAYS = 14;
-    for (const r of coveragePersistence) {
-      if (r.gap_class === "NEVER_ANSWERED" && (r.days_since_enrolment ?? 0) < NEVER_ANSWERED_MIN_DAYS) {
-        r.gap_class = "EN_VERIFICACION";
       }
     }
     for (const [ownerId, items] of byOwner) {
@@ -487,13 +410,6 @@ Deno.serve(async (req) => {
 
         const ids = items.map((i) => i.id);
         const wiMap = new Map<string, WorkItemInfo>(items.map((i) => [i.id, i]));
-        // AUDIT FINDING 4 — coverage diagnostics are computed once, globally,
-        // for every firm on the platform. Radicados, titles and identifiers of
-        // another firm must never reach this recipient's email.
-        const ownedIds = new Set(ids);
-        const myCoverageExceptions = coverageExceptions.filter((e) => ownedIds.has(e.work_item_id));
-        const myCoveragePersistence = coveragePersistence.filter((r) => ownedIds.has(r.work_item_id));
-
         // JJ3 — PETICION / GOV_PROCEDURE are not judicial: no provider ever
         // reads them, so they are never queried against provider tables and
         // never counted with the judicial portfolio.
@@ -521,7 +437,7 @@ Deno.serve(async (req) => {
         function fetchActsPage(offset: number) {
           return supabase
             .from("work_item_acts")
-            .select("id, work_item_id, source, act_date, fecha_registro_source, detected_at, description, act_type, event_summary, despacho, documentos, documentos_observados_en, organization_id, is_notifiable")
+            .select("id, work_item_id, source, act_date, fecha_registro_source, detected_at, description, act_type, event_summary, despacho, documentos, inventory:raw_data->anexos_inventario, organization_id, is_notifiable")
             .in("work_item_id", judicialIds)
             .eq("is_archived", false)
             .gt("detected_at", windowFrom)
@@ -764,7 +680,7 @@ Deno.serve(async (req) => {
           const list = Array.isArray(a.documentos) ? a.documentos : [];
           for (const d of list as Record<string, unknown>[]) {
             const url = [d?.gcs_url, d?.url, d?.url_origen].find(isHttp) as string | undefined;
-            if (!url) continue; // announced but unlinked → treated as "sin documento"
+            if (!url) continue;
             const label = String(d?.nombre ?? d?.tipo ?? "Documento");
             const token = newToken();
             tokens.push({
@@ -780,13 +696,7 @@ Deno.serve(async (req) => {
             description: a.description, act_type: a.act_type,
             annotation: a.event_summary ?? null, despacho: a.despacho,
             documents: docs,
-            // KK3(a) — the provider always returns a list; only
-            // `documentos_observados_en` proves it was ever consulted.
-            document_availability: docs.length
-              ? "DISPONIBLE"
-              : (a as { documentos_observados_en?: string | null }).documentos_observados_en
-              ? "SIN_DOCUMENTO"
-              : "NO_CONSULTADO",
+            document_availability: actDocumentAvailability(docs.length, list.length, a.inventory),
           };
         });
 
@@ -942,7 +852,7 @@ Deno.serve(async (req) => {
         // ── ZZ2(d) — SUSCRITOS Y NUNCA CONSULTADOS ───────────────────────────
         // No successful read has ever happened AND nothing was ever stored.
         // This is the signal GCP's mail carries today; it must survive here.
-        const neverReadCandidates = judicialItems.filter((i) => !i.last_successful_sync_at);
+        const neverReadCandidates = judicialItems.filter((i) => i.scraping_enabled === true && !i.last_successful_sync_at);
         const neverRead: NeverReadRow[] = [];
         if (neverReadCandidates.length) {
           const candIds = neverReadCandidates.map((i) => i.id);
@@ -955,10 +865,7 @@ Deno.serve(async (req) => {
               : Promise.resolve({ data: [] }),
             supabase.from("external_sync_runs").select("id, work_item_id, started_at, finished_at, status, error_code, error_message").in("work_item_id", candIds).order("started_at", { ascending: false }).limit(2000),
           ]);
-          const withData = new Set<string>([
-            ...(anyActs ?? []).map((r) => r.work_item_id as string),
-            ...(anyPubs ?? []).map((r) => r.work_item_id as string),
-          ]);
+          const withActs = new Set<string>((anyActs ?? []).map((r) => r.work_item_id as string));
           const findingByRadicado = new Map<string, Record<string, unknown>>();
           for (const finding of findings ?? []) {
             const key = String(finding.radicado ?? "");
@@ -985,7 +892,7 @@ Deno.serve(async (req) => {
             // ni una actuación ni un estado registrado". A matter with stored
             // actuaciones does not belong in this section at all.
             const hasEstados = withEstados.has(i.id);
-            if (withData.has(i.id) && !hasEstados) continue;
+            if (withActs.has(i.id)) continue;
             const classification: NeverReadRow["classification"] =
               findingKind === "RADICADO_EXISTE_SIN_ACTUACIONES" ? "MANUAL_NO_ACTS" :
               findingKind === "PROCESO_PRIVADO" ? "MANUAL_PRIVATE" :
@@ -1091,14 +998,20 @@ Deno.serve(async (req) => {
         // source that never delivered authoritative detail is NOT an empty day:
         // staying silent would let the lawyer read our silence as judicial
         // silence. That is precisely the misrepresentation of 2026-07-27.
-        const recipientSources = await recipientCoverage(supabase, ownerId, judicialItems, sourceWindowFrom, windowTo,
-          { failedSources: unavailableSources, persistence: myCoveragePersistence });
+        const coverage = await dailyCoverage(supabase, ownerId, judicialItems, sourceWindowFrom, windowTo,
+          unavailableSources, new Set([...notifiableActs, ...notifiablePubs].map((r) => r.work_item_id)), !feedTruncated);
+        const recipientSources = coverage.rows;
+        const ownedIds = new Set(judicialIds);
+        const myCoverageExceptions = coverage.exceptions.filter((e) => ownedIds.has(e.work_item_id));
+        const myCoveragePersistence = coverage.persistence.filter((r) => ownedIds.has(r.work_item_id));
         const coverageIncomplete = digestCoverageIncomplete(recipientSources);
         const ppDateRadicados = judicialItems.filter((i: any) => i.workflow_type === "CPACA").map((i: any) => i.radicado);
         const fpp: FechasPorPerderResult = ppDateRadicados.length
           ? scopeFechasPorPerder(await loadFechasPorPerder(), ppDateRadicados)
           : { status: "ok", rows: [] };
         const unavailableChecks = [
+          coverage.comparisonFailed ? "las lecturas del día anterior" : "",
+          coverage.historyFailed ? "algunos antecedentes de las lecturas vacías" : "",
           feedTruncated ? "todas las novedades del período" : "",
           hearingsError || futureHearingsError ? "las audiencias completas" : "",
           deadlinesError ? "los términos vigentes" : "",
@@ -1180,6 +1093,7 @@ Deno.serve(async (req) => {
           })),
           connectionIssues,
           autoPaused,
+          portfolioCoverage: coverage.portfolio,
           sourceQuality: recipientSources,
           coverageIncomplete,
           coverageExceptions: myCoverageExceptions,

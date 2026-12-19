@@ -115,6 +115,7 @@ describe("AB1 — rendered confidence", () => {
 
 describe("AB3 — the never-read list is per matter, not per channel", () => {
   it("says so instead of dropping the distinction", () => {
-    expect(html).toMatch(/expedientes con estados y sin lectura confirmada de CPNU/);
+    expect(html).toMatch(/expedientes con estados y sin lectura confirmada de actuaciones/);
+    expect(index).toMatch(/if \(withActs\.has\(i\.id\)\) continue/);
   });
 });

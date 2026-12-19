@@ -11,8 +11,8 @@
 /**
  * KK3 — document presence is THREE states, never two.
  * The provider returns COALESCE(documentos,'[]'), so an empty list means
- * either "no documents" or "nobody asked". Only the observation timestamp
- * (actuaciones) / an explicit availability flag (estados) separates them.
+ * either "no documents" or "nobody asked". Acts require an explicit
+ * empty inventory, even when an observation time is present.
  */
 // IW1 — CONSTANCIA_SIN_DOCUMENTO: the provider announced the planilla
 // (numero / article_id / fecha de fijación) and shipped no file. It is a
@@ -23,6 +23,8 @@ export type DocumentAvailability =
   /** LS4(b) — the provider served the file once and no longer keeps it. */
   | "RETENCION_VENCIDA_EN_ORIGEN"
   | "SIN_DOCUMENTO"
+  | "ANUNCIADO_SIN_ENLACE"
+  | "INVENTARIO_PENDIENTE"
   | "NO_CONSULTADO";
 
 /**
@@ -174,6 +176,7 @@ export const BOUND_PARTY_SHORT: Record<string, string> = {
 };
 
 export interface WorkItemInfo {
+  created_at?: string | null;
   owner_id?: string | null;
   organization_id?: string | null;
   lifecycle_state?: string | null;
@@ -310,6 +313,8 @@ export interface DigestPayload {
    * TT6 — collection quality per source for this window. The digest may state
    * an unqualified "sin novedades" only while every entry is `authoritative`.
    */
+  portfolioCoverage?: { total: number; complete: number; partial: number; unconfirmed: number;
+    quiet: number; completeWithNews: number; incompleteWithNews: number; feedComplete: boolean };
   sourceQuality: SourceQualityRow[];
   /** true when at least one source did not reach authoritative coverage. */
   coverageIncomplete: boolean;
@@ -391,6 +396,7 @@ export interface SourceQualityRow {
   extraction_disabled_count?: number;
   tutela_count?: number;
   enrollment_missing_count?: number;
+  unverified_plan_count?: number;
   disabled_enrollment_count?: number;
 }
 
@@ -450,6 +456,7 @@ export interface CoveragePersistenceRow {
 }
 
 export interface CoverageExceptionRow {
+  label?: string;
   source: string;
   kind: "PENDING_UPSTREAM" | "RESTRICTED" | "READ_FAILED" | string;
   work_item_id: string;

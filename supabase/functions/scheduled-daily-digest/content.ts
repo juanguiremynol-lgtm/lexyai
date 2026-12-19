@@ -37,3 +37,13 @@ export function digestSubject(p: {
     p.coverageIncomplete ? "cobertura por verificar" : p.checksUnavailable ? "verificación parcial" : ""];
   return parts.filter(Boolean).join(" · ");
 }
+
+/** An empty descriptor array plus an observation timestamp is not a negative inventory. */
+export function actDocumentAvailability(links: number, descriptors: number, inventory: unknown) {
+  if (links > 0) return "DISPONIBLE";
+  const evidence = inventory as { estado?: unknown; anunciados?: unknown; enlaces_registrados?: unknown } | null;
+  if (descriptors > 0 || (typeof evidence?.anunciados === "number" && evidence.anunciados > 0) ||
+      (typeof evidence?.enlaces_registrados === "number" && evidence.enlaces_registrados > 0)) return "ANUNCIADO_SIN_ENLACE";
+  if (evidence?.estado === "sin_anexos" && evidence.anunciados === 0 && evidence.enlaces_registrados === 0) return "SIN_DOCUMENTO";
+  return "INVENTARIO_PENDIENTE";
+}
