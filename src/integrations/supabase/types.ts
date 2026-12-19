@@ -474,6 +474,13 @@ export type Database = {
             foreignKeyName: "actuaciones_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "actuaciones_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -1105,6 +1112,13 @@ export type Database = {
             foreignKeyName: "atenia_ai_actions_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_ai_actions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -1572,6 +1586,13 @@ export type Database = {
             foreignKeyName: "atenia_ai_remediation_queue_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_ai_remediation_queue_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -1781,6 +1802,13 @@ export type Database = {
             foreignKeyName: "atenia_ai_user_reports_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_ai_user_reports_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -1848,6 +1876,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: true
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_ai_work_item_state_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -1951,6 +1986,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_assistant_actions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -2068,6 +2110,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_assistant_sessions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -2280,6 +2329,13 @@ export type Database = {
             foreignKeyName: "atenia_deep_dives_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_deep_dives_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -2370,6 +2426,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_e2e_test_registry_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -2485,6 +2548,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_e2e_test_results_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -3795,6 +3865,13 @@ export type Database = {
             foreignKeyName: "bridge_inventory_ledger_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "bridge_inventory_ledger_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -3942,6 +4019,13 @@ export type Database = {
             foreignKeyName: "cgp_deadlines_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "cgp_deadlines_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -4039,6 +4123,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "cgp_inactivity_tracker_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -4397,6 +4488,13 @@ export type Database = {
             foreignKeyName: "cgp_milestones_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "cgp_milestones_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -4541,6 +4639,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "cgp_term_instances_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -5017,6 +5122,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "client_wa_drafts_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -6345,6 +6457,13 @@ export type Database = {
             foreignKeyName: "daily_source_attempts_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "daily_source_attempts_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -6437,6 +6556,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "daily_update_cycles_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -6712,6 +6838,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "deadline_discharge_suggestions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -7143,6 +7276,13 @@ export type Database = {
             foreignKeyName: "desacato_incidents_linked_work_item_id_fkey"
             columns: ["linked_work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "desacato_incidents_linked_work_item_id_fkey"
+            columns: ["linked_work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -7233,6 +7373,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "despacho_census_requests_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -7718,6 +7865,13 @@ export type Database = {
             foreignKeyName: "digest_document_tokens_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "digest_document_tokens_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -7797,6 +7951,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "digest_reconciliation_notices_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -8865,6 +9026,13 @@ export type Database = {
             foreignKeyName: "email_outbox_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "email_outbox_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -9248,6 +9416,13 @@ export type Database = {
             foreignKeyName: "estado_sin_documento_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "estado_sin_documento_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -9315,6 +9490,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "estados_fijacion_coverage_signals_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -9471,6 +9653,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "estados_monitor_run_items_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -9938,6 +10127,13 @@ export type Database = {
             foreignKeyName: "external_sync_runs_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "external_sync_runs_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -10042,6 +10238,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "formal_followups_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -10333,6 +10536,13 @@ export type Database = {
             foreignKeyName: "generated_documents_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "generated_documents_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -10521,6 +10731,13 @@ export type Database = {
             foreignKeyName: "ghost_verification_runs_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "ghost_verification_runs_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -10609,6 +10826,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "gov_procedure_notifications_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -10708,6 +10932,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "gov_procedure_recursos_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -11003,6 +11234,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: true
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "gov_procedure_work_item_state_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -11656,6 +11894,13 @@ export type Database = {
             foreignKeyName: "hearings_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "hearings_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -12061,6 +12306,64 @@ export type Database = {
           },
         ]
       }
+      judicial_observation_day_v1: {
+        Row: {
+          attempts: number
+          day: string
+          enrollment_id: string
+          finished_at: string
+          had_success: boolean
+          last_observed: string | null
+          last_write: string
+          latest: string
+          max_observed: string | null
+          organization_id: string
+          outcome: string
+          owner_id: string
+          registered_at: string
+          replay: boolean
+          source: string
+          work_item_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          attempts: number
+          day: string
+          enrollment_id: string
+          finished_at: string
+          had_success: boolean
+          last_observed?: string | null
+          last_write: string
+          latest: string
+          max_observed?: string | null
+          organization_id: string
+          outcome: string
+          owner_id: string
+          registered_at: string
+          replay: boolean
+          source: string
+          work_item_id: string
+        }
+        Update: {
+          attempts?: number
+          day?: string
+          enrollment_id?: string
+          finished_at?: string
+          had_success?: boolean
+          last_observed?: string | null
+          last_write?: string
+          latest?: string
+          max_observed?: string | null
+          organization_id?: string
+          outcome?: string
+          owner_id?: string
+          registered_at?: string
+          replay?: boolean
+          source?: string
+          work_item_id?: string
+        }
+        Relationships: []
+      }
       judicial_reparto_imports: {
         Row: {
           authority_name: string | null
@@ -12154,6 +12457,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "judicial_reparto_imports_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -12476,6 +12786,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "manual_court_findings_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -12996,6 +13313,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "memorial_history_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -14854,6 +15178,13 @@ export type Database = {
             foreignKeyName: "peticion_anchor_versions_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "peticion_anchor_versions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -14947,6 +15278,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "peticion_events_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -15148,6 +15486,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: true
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "peticion_work_item_state_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -16415,6 +16760,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "process_events_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -17747,6 +18099,13 @@ export type Database = {
             foreignKeyName: "provider_source_health_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "provider_source_health_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -18533,6 +18892,13 @@ export type Database = {
             foreignKeyName: "stage_projection_reviews_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "stage_projection_reviews_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -18910,6 +19276,13 @@ export type Database = {
             foreignKeyName: "support_bundles_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "support_bundles_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -19019,6 +19392,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "sync_audit_log_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -19240,6 +19620,13 @@ export type Database = {
             foreignKeyName: "sync_item_failure_tracker_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: true
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "sync_item_failure_tracker_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -19452,6 +19839,13 @@ export type Database = {
             foreignKeyName: "sync_retry_queue_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "sync_retry_queue_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -19571,6 +19965,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "sync_traces_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -19717,6 +20118,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "sync_watches_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -20478,6 +20886,13 @@ export type Database = {
             foreignKeyName: "upstream_lifecycle_divergences_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "upstream_lifecycle_divergences_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -20654,6 +21069,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "user_data_alerts_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -21214,6 +21636,13 @@ export type Database = {
             columns: ["selected_work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "whatsapp_conversations_selected_work_item_id_fkey"
+            columns: ["selected_work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -21789,6 +22218,13 @@ export type Database = {
             foreignKeyName: "work_item_acts_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_acts_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -21865,6 +22301,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_clase_proceso_audit_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -21956,6 +22399,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_coverage_gaps_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -22129,6 +22579,13 @@ export type Database = {
             foreignKeyName: "work_item_deadlines_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_deadlines_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -22205,6 +22662,13 @@ export type Database = {
             foreignKeyName: "work_item_reserva_historial_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_reserva_historial_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -22275,6 +22739,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_email_events_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -22358,6 +22829,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_email_link_effects_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -22519,6 +22997,13 @@ export type Database = {
             foreignKeyName: "work_item_email_links_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_email_links_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -22631,6 +23116,13 @@ export type Database = {
             foreignKeyName: "work_item_estados_signal_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: true
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_estados_signal_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -22709,6 +23201,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_external_links_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -22839,6 +23338,13 @@ export type Database = {
             foreignKeyName: "work_item_filings_related_work_item_id_fkey"
             columns: ["related_work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_filings_related_work_item_id_fkey"
+            columns: ["related_work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -22868,6 +23374,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_filings_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -23029,6 +23542,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_hearings_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -23228,6 +23748,13 @@ export type Database = {
             foreignKeyName: "work_item_parties_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_parties_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -23292,6 +23819,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_provider_enrollment_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -23558,6 +24092,13 @@ export type Database = {
             foreignKeyName: "work_item_publicaciones_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_publicaciones_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -23664,6 +24205,13 @@ export type Database = {
             foreignKeyName: "work_item_recurso_streams_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_recurso_streams_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -23758,6 +24306,13 @@ export type Database = {
             foreignKeyName: "work_item_reminders_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_reminders_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -23837,6 +24392,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_scrape_jobs_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -23948,6 +24510,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_soft_deletes_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -24090,6 +24659,13 @@ export type Database = {
             foreignKeyName: "work_item_sources_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_sources_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -24199,6 +24775,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_stage_audit_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -24352,6 +24935,13 @@ export type Database = {
             foreignKeyName: "work_item_stage_suggestions_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_stage_suggestions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -24467,6 +25057,13 @@ export type Database = {
             foreignKeyName: "work_item_successions_origin_work_item_id_fkey"
             columns: ["origin_work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_successions_origin_work_item_id_fkey"
+            columns: ["origin_work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -24496,6 +25093,13 @@ export type Database = {
             columns: ["successor_work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_successions_successor_work_item_id_fkey"
+            columns: ["successor_work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -24602,6 +25206,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_sync_timeline_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -24758,6 +25369,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_tasks_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -24929,6 +25547,13 @@ export type Database = {
             foreignKeyName: "work_item_tracks_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_tracks_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -25011,6 +25636,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_workflow_suggestions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -26370,6 +27002,53 @@ export type Database = {
         ComputedFields: never
         Relationships: []
       }
+      judicial_inventory_v1: {
+        Row: {
+          baseline: string | null
+          compared_at: string | null
+          enrolled_at: string | null
+          enrollment_id: string | null
+          last_comparison: string | null
+          marker_at: string | null
+          organization_id: string | null
+          owner_id: string | null
+          scope: string | null
+          source: string | null
+          work_item_id: string | null
+          workflow_type: Database["public"]["Enums"]["workflow_type"] | null
+        }
+        ComputedFields: never
+        Relationships: [
+          {
+            foreignKeyName: "work_items_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "email_recipients_by_org"
+            referencedColumns: ["organization_id"]
+          },
+          {
+            foreignKeyName: "work_items_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_items_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "email_recipients_by_org"
+            referencedColumns: ["user_id"]
+          },
+          {
+            foreignKeyName: "work_items_owner_id_fkey"
+            columns: ["owner_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       migration_health_check: {
         Row: {
           dupe_groups: number | null
@@ -26556,6 +27235,13 @@ export type Database = {
             foreignKeyName: "work_item_acts_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_acts_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -26629,6 +27315,13 @@ export type Database = {
             foreignKeyName: "work_item_deadlines_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_deadlines_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -26690,6 +27383,13 @@ export type Database = {
             columns: ["work_item_id"]
             isOneToOne: false
             referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_acts_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
             referencedColumns: ["work_item_id"]
           },
           {
@@ -28133,6 +28833,13 @@ export type Database = {
             foreignKeyName: "work_item_publicaciones_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_publicaciones_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "monitoring_coverage_v"
             referencedColumns: ["work_item_id"]
           },
@@ -29498,11 +30205,269 @@ export type Database = {
           work_item_id: string
         }[]
       }
+      digest_day_slice_v1: {
+        Args: { _from: string; _ids: string[]; _owner: string; _to: string }
+        Returns: Json
+      }
+      digest_owner_ids_v1: {
+        Args: { _judicial: boolean; _owner: string; _signature: string }
+        Returns: {
+          organization_id: string
+          work_item_id: string
+        }[]
+      }
       digest_recovery_eligible_recipients_20261107: {
         Args: Record<PropertyKey, never>
         Returns: {
           recipient_user_id: string
         }[]
+      }
+      digest_v_deadline_attribution_v1: {
+        Args: { _owner: string; _signature: string }
+        Returns: {
+          attribution: string | null
+          bound_party_role: string | null
+          bound_party_source: string | null
+          calculation_meta: Json | null
+          client_party_represents: string | null
+          client_party_role: string | null
+          client_party_role_source: string | null
+          deadline_date: string | null
+          deadline_id: string | null
+          deadline_type: string | null
+          is_judge_side: boolean | null
+          label: string | null
+          organization_id: string | null
+          owner_id: string | null
+          status: string | null
+          trigger_date: string | null
+          work_item_id: string | null
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "v_deadline_attribution"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      digest_work_item_acts_v1: {
+        Args: { _owner: string; _signature: string }
+        Returns: {
+          act_date: string | null
+          act_date_raw: string | null
+          act_type: string | null
+          api_fetched_at: string | null
+          api_scraped_at: string | null
+          archived_at: string | null
+          archived_by: string | null
+          archived_reason: string | null
+          canonical_at: string | null
+          changed_at: string | null
+          confidence_level: string | null
+          content_hash: string
+          created_at: string
+          date_confidence: string | null
+          date_source: string | null
+          description: string
+          despacho: string | null
+          detected_at: string
+          discovery_type: string | null
+          documentos: Json | null
+          documentos_observados_en: string | null
+          event_category: string | null
+          event_date: string | null
+          event_summary: string | null
+          event_type_normalized: string | null
+          fecha_registro_source: string | null
+          hash_fingerprint: string
+          id: string
+          ingest_run_mode: string
+          ingest_run_mode_source: string | null
+          inicia_termino: string | null
+          instancia: string | null
+          instancia_grado: string | null
+          is_archived: boolean | null
+          is_canonical: boolean | null
+          is_future_dated: boolean
+          is_notifiable: boolean | null
+          is_retroactive: boolean | null
+          keywords_matched: string[] | null
+          last_seen_at: string
+          organization_id: string | null
+          origen_texto: string | null
+          owner_id: string
+          parsing_errors: string[] | null
+          phase_inferred: number | null
+          provenance: Json | null
+          provider_case_id: string | null
+          provider_instance_id: string | null
+          raw_data: Json | null
+          raw_schema_version: string | null
+          recurso_consecutivo: string | null
+          requiere_revision_manual: boolean
+          retro_gap_days: number | null
+          scrape_date: string | null
+          source: string | null
+          source_platform: string | null
+          source_radicado: string | null
+          source_reference: string | null
+          source_url: string | null
+          sources: string[] | null
+          updated_at: string
+          work_item_id: string
+          workflow_type: string | null
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "work_item_acts"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      digest_work_item_deadlines_v1: {
+        Args: { _owner: string; _signature: string }
+        Returns: {
+          anchor_kind: string | null
+          anchor_provenance_note: string | null
+          anchor_source: string | null
+          bound_party_role: string | null
+          bound_party_source: string | null
+          business_days_count: number | null
+          calculation_meta: Json | null
+          closure_reason: string | null
+          created_at: string
+          deadline_date: string | null
+          deadline_status: string | null
+          deadline_type: string
+          description: string | null
+          extension_validity: string | null
+          id: string
+          is_judge_side: boolean
+          label: string
+          legal_effect: string | null
+          met_at: string | null
+          notes: string | null
+          organization_id: string | null
+          owner_id: string
+          requires_manual_review: boolean
+          source_event_id: string | null
+          status: string
+          supersedes_deadline_id: string | null
+          term_class: Database["public"]["Enums"]["term_class"]
+          trigger_date: string
+          trigger_event: string
+          updated_at: string
+          work_item_id: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "work_item_deadlines"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      digest_work_item_hearings_v1: {
+        Args: { _owner: string; _signature: string }
+        Returns: {
+          auto_detected: boolean
+          created_at: string | null
+          created_by: string | null
+          custom_name: string | null
+          decisions_summary: string | null
+          discovery_type: string | null
+          duration_minutes: number | null
+          extraction_method: string | null
+          flow_order: number | null
+          hearing_type_id: string | null
+          id: string
+          key_moments: NonNullable<Json>
+          location: string | null
+          meeting_link: string | null
+          modality: string | null
+          notes_plain_text: string | null
+          notes_rich_text: string | null
+          occurred_at: string | null
+          organization_id: string
+          participants: NonNullable<Json>
+          postponed_to_id: string | null
+          scheduled_at: string | null
+          source_act_id: string | null
+          status: string
+          tags: string[] | null
+          time_inferred: boolean | null
+          updated_at: string | null
+          updated_by: string | null
+          work_item_id: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "work_item_hearings"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      digest_work_item_publicaciones_v1: {
+        Args: { _owner: string; _signature: string }
+        Returns: {
+          annotation: string | null
+          api_fetched_at: string | null
+          api_scraped_at: string | null
+          archived_at: string | null
+          archived_by: string | null
+          archived_reason: string | null
+          canonical_at: string | null
+          changed_at: string | null
+          content_hash: string
+          created_at: string
+          date_confidence: string | null
+          date_source: string | null
+          despacho: string | null
+          detected_at: string
+          discovery_type: string | null
+          entry_url: string | null
+          fecha_desfijacion: string | null
+          fecha_fijacion: string | null
+          fecha_providencia: string | null
+          hash_fingerprint: string
+          id: string
+          ingest_run_mode: string
+          ingest_run_mode_source: string | null
+          instancia_grado: string | null
+          is_archived: boolean | null
+          is_canonical: boolean | null
+          is_future_dated: boolean
+          is_notifiable: boolean | null
+          is_retroactive: boolean
+          last_seen_at: string
+          organization_id: string
+          origen_texto: string | null
+          pdf_available: boolean | null
+          pdf_storage_path: string | null
+          pdf_url: string | null
+          provenance: Json | null
+          provider_case_id: string | null
+          provider_instance_id: string | null
+          published_at: string | null
+          raw_data: Json | null
+          raw_json: Json | null
+          raw_schema_version: string | null
+          recurso_consecutivo: string | null
+          requiere_revision_manual: boolean
+          retro_gap_days: number | null
+          source: string
+          source_radicado: string | null
+          sources: string[] | null
+          tipo_publicacion: string | null
+          title: string
+          updated_at: string
+          work_item_id: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "work_item_publicaciones"
+          isOneToOne: false
+          isSetofReturn: true
+        }
       }
       dismiss_orphaned_evidence_deadlines: {
         Args: Record<PropertyKey, never>
@@ -30524,6 +31489,10 @@ export type Database = {
         }
         Returns: boolean
       }
+      pp_local_facts_v1: {
+        Args: { _item: string; _org: string; _rad: string }
+        Returns: Json
+      }
       pp_monitor_receipt_time: { Args: { _value: string }; Returns: string }
       pp_order_originals_match: {
         Args: {
@@ -30540,6 +31509,10 @@ export type Database = {
       pp_public_document_path_matches: {
         Args: { p_proof: Json; p_pub: string; p_url: string }
         Returns: boolean
+      }
+      pp_reconcile_stored_v1: {
+        Args: { _item: string; _org: string; _proof: Json; _rad: string }
+        Returns: Json
       }
       pp_record_reviewed_order_date: {
         Args: {
