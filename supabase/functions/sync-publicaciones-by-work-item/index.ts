@@ -1662,7 +1662,7 @@ function extractPublicacionesFromResponse(
 
 // ============= MAIN HANDLER =============
 
-const PP_SYNC_REVISION = 'pp-stored-comparison-20261219-v2';
+const PP_SYNC_REVISION = 'pp-inventory-recovery-20261219-v3';
 
 Deno.serve(withSyncTimeline(async (req) => {
   if (req.method === 'OPTIONS') {

@@ -1,4 +1,5 @@
 import { decideDelta, readDelta } from "./deltaClient.ts";
+import { incompleteSource } from "./sourceFailure.ts";
 
 declare const Deno: { env: { get(key: string): string | undefined } };
 
@@ -67,7 +68,7 @@ export async function deltaStatus(
     const page = await readDelta(Deno.env.get("ANDROMEDA_BASE_URL") || defaultBase, key,
       w.radicado, source, v.revision,30,details===true?'details':undefined);
     const proof = page.proof;
-    if (!proof?.complete || !proof.observed) throw Error('DELTA_SOURCE_INCOMPLETE');
+    if (!proof?.complete || !proof.observed) throw incompleteSource(source, proof?.cause);
     const observedAt = Date.parse(proof.observed);
     if(v.signature === "0/cpnu/empty" && observedAt < Date.parse(v.verified_baseline.observed))
       throw Error("DELTA_CONFIRMATION_PENDING");

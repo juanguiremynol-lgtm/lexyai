@@ -24,9 +24,11 @@ Deno.test({
       await import("../sync-by-work-item/index.ts");
       for (const source of ["cpnu", "samai"]) {
         for (const mode of ["same", "absent", "moved", "stale", "wrong-source", "paused",
-          ...(source==="cpnu"?["tutela","tutela-stale","tutela-moved","tutela-write","tutela-pending"]:[])]) {
+          ...(source==="cpnu"?["tutela","tutela-stale","tutela-moved","tutela-write","tutela-pending",
+             "tutela-joint-samai","tutela-joint-cpnu","tutela-joint-both"]:[])]) {
           await t.step(source + " " + mode, async () => {
             const day = bogotaDay(), now = new Date().toISOString(), run = source === "samai" ? "test" : null;
+            const joint=mode.startsWith("tutela-joint");
             const packet = {
               day,
               source: mode === "wrong-source" ? (source === "cpnu" ? "samai" : "cpnu") : source,
@@ -47,8 +49,15 @@ Deno.test({
                 pages++;
                 if (
                   req.method !== "GET" || url.searchParams.get("details") !== "1" ||
-                  url.searchParams.get("source") !== source
+                  (!joint && url.searchParams.get("source") !== source)
                 ) calls.push("invalid");
+                if(joint) {
+                  const provider=url.searchParams.get("source");
+                  const fail=mode==="tutela-joint-both" || provider===(mode==="tutela-joint-samai"?"samai":"cpnu");
+                  return Response.json({ok:true,radicado,source:provider,after,next:after,head:after,changes:[],records:[],
+                    proof:fail?{observed:null,run:null,complete:false,cause:provider==="cpnu"?"CPNU_RESTRICTED":"SAMAI_NOT_FOUND"}:
+                      {observed:now,run:provider==="cpnu"?null:"r",complete:true}});
+                }
                 return Response.json({
                   ok: true,
                   radicado,
@@ -81,8 +90,13 @@ Deno.test({
                   });
                 }
                 if (path.endsWith("/work_item_provider_enrollment")) {
+                  if(joint && !url.searchParams.has("provider_key"))return Response.json([
+                    {provider_key:"cpnu",enabled:true},{provider_key:"samai",enabled:true}]);
                   return row({ provider_key: source, enabled: mode !== "paused" });
                 }
+                if(joint && path.endsWith("/cron_state") && url.searchParams.get("key")?.endsWith(":samai"))
+                  return row({value:{verified:true,organization_id:org,source:"samai",radicado,revision:"0",
+                    signature:"1/latest/"+Date.parse(now)}});
                 if (
                   path.endsWith("/cron_state") &&
                   url.searchParams.get("key") === "eq.delta_verified_v1:" + id + ":" + source
@@ -114,7 +128,7 @@ Deno.test({
               }
               if (path.endsWith("/rpc/admit_daily_update")) {
                 return Response.json({
-                  admitted: false,
+                  admitted: joint,
                   reason: "DAILY_UPDATE_ALREADY_STARTED",
                   run_date: day,
                   existing: { status: "PARTIAL" },
@@ -134,16 +148,31 @@ Deno.test({
                 body: JSON.stringify({
                   _scheduled: true,
                   work_item_id: id,
-                  _stored_acts_only: true,
+                  _stored_acts_only: !joint,
                   allow_buscar: false,
                   force_refresh: false,
-                  _stored_delta_only: packet,
+                  _stored_delta_only: joint?undefined:packet,
                 }),
               }),
             );
             const data = await res.json();
             assert.deepEqual(calls, []);
             assert.equal(!!data.ok, mode === "same", JSON.stringify(data));
+            if(joint){
+              assert.equal(pages,2);
+              assert.equal(data.source_complete,false);
+              for(const s of ["cpnu","samai"]){
+                const last=timeline.filter(e=>e.provider===s).at(-1);
+                const failed=mode==="tutela-joint-both" || mode==="tutela-joint-"+s;
+                assert(last,JSON.stringify(timeline));
+                assert.equal(last.metadata.source_complete,!failed);
+                assert.equal(last.status,failed?"partial":"empty");
+                assert.equal(last.metadata.provider_cause,failed?(s==="cpnu"?"CPNU_RESTRICTED":"SAMAI_NOT_FOUND"):undefined);
+                if(failed)assert(!last.metadata.source_observed_at);
+              }
+              assert.deepEqual(stamps,[]);
+              return;
+            }
             assert.equal(pages, ["same", "moved", "stale","tutela","tutela-stale","tutela-moved"].includes(mode) ? 1 : 0);
             const scoped=timeline.filter(e=>e.metadata?.source_only==='cpnu');
             assert.equal(scoped.length,mode==='tutela'?1:0);

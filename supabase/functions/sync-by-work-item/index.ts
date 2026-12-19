@@ -36,6 +36,7 @@ const HISTORICAL_REPAIR_SCOPE: HistoricalRepairScope | null = null;
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { normalizeTraceError } from "../_shared/normalizeError.ts";
 import { recordSyncTimelineEvent, withSyncTimeline, type SyncTimelineEvent } from "../_shared/syncTimeline.ts";
+import { pendingSibling, sourceFailure } from "../_shared/sourceFailure.ts";
 import { occurredByToday, persistenceIsComplete, requiredSourcesComplete, ingestionOutcome, recordEmptyInitialCompletion } from "../_shared/syncCompletion.ts";
 import { isCronCaller } from "../_shared/cronAuth.ts";
 import { canonicalizeRole, parseSujetosProcesalesString } from "../_shared/partyNormalization.ts";
@@ -1423,7 +1424,7 @@ async function executeViaOrchestrator(
 
 Deno.serve(withSyncTimeline(async (req, afterUnion) => {
   if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-Actuaciones-Version': '20261219-observation-v1' } });
+    return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-Actuaciones-Version': '20261219-source-receipts-v2' } });
   }
 
   // Health check short-circuit
@@ -1431,7 +1432,7 @@ Deno.serve(withSyncTimeline(async (req, afterUnion) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: '20261219-observation-v1' }), {
+    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: '20261219-source-receipts-v2' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
@@ -1732,6 +1733,7 @@ Deno.serve(withSyncTimeline(async (req, afterUnion) => {
     }
     let delta:ActChanges|null=null;
     let unionConfirmed=false;
+    let unionObserved:string|undefined;
     const deltaDay=new Date(Date.now()-18000000).toISOString().slice(0,10);
     const strictDelta=payload._stored_delta_only;
     // A stored continuation may recheck an unchanged CPNU cursor in a tutela.
@@ -1754,7 +1756,8 @@ Deno.serve(withSyncTimeline(async (req, afterUnion) => {
       if (strictDelta&&!retryMatches(strictDelta,feed)) throw Error('DELTA_RETRY_CURSOR_MOVED');
       return feed;
     };
-    const deltaFailure=(source:string,e:unknown)=>jsonResponse({ok:false,partial:true,work_item_id,
+    const deltaFailure=(source:string,e:unknown,diagnostic:unknown=e)=>jsonResponse({ok:false,partial:true,work_item_id,
+      provider_cause:sourceFailure(source,diagnostic),
       trace_id:traceId,source_complete:false,provider_used:source,source_query_attempted:false,
       code:e instanceof Error&&/^DELTA_[A-Z0-9_]+$/.test(e.message)?e.message:'DELTA_UNAVAILABLE',
       inserted_count:0,skipped_count:0},200);
@@ -2019,17 +2022,17 @@ Deno.serve(withSyncTimeline(async (req, afterUnion) => {
       try{delta=await loadDelta('cpnu');}catch(e){return deltaFailure('cpnu',e);}
     }
     if(strictDelta&&!delta&&!tutelaProbe) return deltaFailure(strictDelta.source,new Error('DELTA_RETRY_CURSOR_UNAVAILABLE'));
-    const recordTutelaCpnu=async (d:ActChanges,acknowledged:number)=>{
-      if(workItem.workflow_type!=='TUTELA'||d.source!=='cpnu'||d.pending||d.prior.verified!==true||
+    const recordTutelaSource=async (d:ActChanges,acknowledged:number)=>{
+      if(workItem.workflow_type!=='TUTELA'||d.pending||d.prior.verified!==true||
         d.page.next!==d.page.head||d.actuaciones.length!==acknowledged||
         (!acknowledged&&(d.page.changes.length||d.page.after!==d.page.head)))return;
       const receipt: SyncTimelineEvent = {
-        work_item_id,organization_id:workItem.organization_id,operation:'acts',provider:'cpnu',
-        function_name:'sync-by-work-item',adapter_version:'cpnu-source-receipt-v1',
+        work_item_id,organization_id:workItem.organization_id,operation:'acts',provider:d.source,
+        function_name:'sync-by-work-item',adapter_version:d.source+'-source-receipt-v1',
         status:acknowledged?'success':'empty',started_at:new Date(syncStartTime).toISOString(),
         metadata:{trace_id:traceId,source_observed_at:d.observed,source_query_attempted:false,
           source_complete:true,persistencia_completa:true,commit_uncertain:false,persistence_uncertain:false,
-          source_only:'cpnu',aggregate_scope_complete:false,delta_revision:d.page.head,changed_rows:acknowledged}
+          source_only:d.source,aggregate_scope_complete:false,delta_revision:d.page.head,changed_rows:acknowledged}
       };
       if (!unionConfirmed && d === delta) afterUnion(receipt);
       else await recordSyncTimelineEvent(receipt);
@@ -2049,12 +2052,23 @@ Deno.serve(withSyncTimeline(async (req, afterUnion) => {
       // the next bounded pass, keeping its own original cursor.
       unionConfirmed=feeds.length===2 && feeds.every(d=>!d.pending&&d.page.next===d.page.head&&
         (d===delta||d.actuaciones.length===0));
-      const cpnu=feeds.find(d=>d.source==='cpnu');
-      if(cpnu && cpnu.actuaciones.length===0 && (!unionConfirmed || delta!==cpnu))
-        await recordTutelaCpnu(cpnu,0);
-      if(unionConfirmed&&delta)delta.observed=feeds.map(f=>f.observed).sort()[0];
+      if(delta || outcomes.some(o=>o.status==='rejected')){
+        const sibling=pendingSibling(sources,outcomes,delta?.source??'cpnu');
+        if(sibling)await recordSyncTimelineEvent({
+          work_item_id,organization_id:workItem.organization_id,operation:'acts',provider:sibling.provider,
+          function_name:'sync-by-work-item',adapter_version:'tutela-pending-source-v1',
+          status:'partial',started_at:new Date(syncStartTime).toISOString(),error_code:sibling.code,
+          metadata:{trace_id:traceId,source_only:sibling.provider,aggregate_scope_complete:false,
+            source_complete:false,persistencia_completa:false,source_query_attempted:false,provider_cause:sibling.cause}
+        });
+      }
+      for(const feed of feeds)if(!feed.actuaciones.length && (!unionConfirmed || feed!==delta))
+        await recordTutelaSource(feed,0);
+      // Keep individual clocks in receipts and the earlier clock for the aggregate.
+      if(unionConfirmed)unionObserved=feeds.map(f=>f.observed).sort()[0];
       if(!delta && outcomes.some(o=>o.status==='rejected'))
-        return deltaFailure('cpnu',new Error('DELTA_TUTELA_SOURCE_PENDING'));
+        return deltaFailure('cpnu',new Error('DELTA_TUTELA_SOURCE_PENDING'),
+          outcomes[0].status==='rejected'?outcomes[0].reason:undefined);
     }
     if(strictDelta&&!delta)return deltaFailure(strictDelta.source,new Error('DELTA_RETRY_CURSOR_UNAVAILABLE'));
     if(delta){
@@ -2066,7 +2080,8 @@ Deno.serve(withSyncTimeline(async (req, afterUnion) => {
           provider_used:delta.source,work_item_id,trace_id:traceId,result_code:'PENDING_UPSTREAM',
           code:workItem.workflow_type==='TUTELA'?'TUTELA_UNION_PENDING':'DELTA_BASELINE_UNVERIFIED',
           source_query_attempted:false,changed_rows:0,inserted_count:0,skipped_count:0,errors:[]},200);
-        await sealReadOutcome(supabase,work_item_id,batchFeed,[],false,true);
+        await sealReadOutcome(supabase,work_item_id,unionObserved?
+          {...batchFeed,sourceObservedAt:unionObserved}:batchFeed,[],false,true);
         return jsonResponse({ok:true,work_item_id,trace_id:traceId,source_observed_at:delta.observed,
           provider_used:delta.source,source_complete:true,persistencia_completa:true,consulta_completa:true,
           source_query_attempted:false,code:'DELTA_UNCHANGED',result_code:'SUCCESS_EMPTY',
@@ -4088,13 +4103,14 @@ Deno.serve(withSyncTimeline(async (req, afterUnion) => {
           persistencia_completa:true,source_query_attempted:false,code:'POST_INGEST_EFFECTS_PENDING',
           source_run_id:delta.run,delta_revision:delta.page.head,changed_rows:batchRows.length},200);
       }
-      if(workItem.workflow_type==='TUTELA'&&!unionConfirmed)await recordTutelaCpnu(delta,batchRows.length);
+      if(workItem.workflow_type==='TUTELA'&&!unionConfirmed)await recordTutelaSource(delta,batchRows.length);
       if(delta.pending || (workItem.workflow_type==='TUTELA'&&!unionConfirmed) || delta.page.next!==delta.page.head) return jsonResponse({...result,ok:false,partial:true,
         source_complete:false,persistencia_completa:false,result_code:'PENDING_UPSTREAM',
         code:workItem.workflow_type==='TUTELA'?'TUTELA_UNION_PENDING':delta.pending?'DELTA_BASELINE_UNVERIFIED':'DELTA_MORE_CHANGES',
         source_query_attempted:false,delta_revision:delta.page.next,delta_page_persisted:true,
         source_run_id:delta.run,changed_rows:batchRows.length},200);
-      await sealReadOutcome(supabase,work_item_id,fetchResult,result.provider_attempts,false,true);
+      await sealReadOutcome(supabase,work_item_id,unionObserved?
+        {...fetchResult,sourceObservedAt:unionObserved}:fetchResult,result.provider_attempts,false,true);
       return jsonResponse({...result,ok:true,source_complete:true,persistencia_completa:true,
         result_code:'SUCCESS_WITH_DATA',code:'DELTA_CONFIRMED',source_query_attempted:false,
         providers_confirmed:unionConfirmed?['cpnu','samai']:[delta.source],

@@ -25,6 +25,7 @@ import { syncResponseOk } from "./syncResponseVerdict.ts";
 import { dailyChannelStatus, takeAdmission } from "./dailyUpdateGate.ts";
 import { enforceVerifiedOutcome, responseCause } from "./syncTimelineVerdict.ts";
 import { dailyObservation } from "./dailyObservation.ts";
+import { providerCause } from "./sourceFailure.ts";
 
 export const DEPLOY_SHA = Deno.env.get("DEPLOY_SHA") ?? "unset";
 
@@ -268,6 +269,10 @@ export function withSyncTimeline(
       metadata: {
         http_status: response.status,
         trace_id: strOr(parsed?.trace_id),
+        review_pending: provider === "publicaciones" && parsed?.review_pending === true ? true : undefined,
+        scan_revision: provider === "publicaciones" && typeof parsed?.scan_revision === "string" &&
+          /^(0|[1-9][0-9]{0,18})$/.test(parsed.scan_revision) ? parsed.scan_revision : undefined,
+        provider_cause: parsed?.source_complete === false ? providerCause(provider, parsed?.provider_cause) : undefined,
         source_observed_at: strOr(parsed?.source_observed_at),
         pp_window: parsed?.pp_window ?? undefined,
         // Missing evidence is unknown, not an explicit incomplete verdict.
@@ -292,17 +297,17 @@ export function withSyncTimeline(
     }).catch(() => { /* swallowed */ });
 
     // The combined tutela verdict remains pending. Its provider_used field
-    // identifies the selected feed, so writing it last would hide CPNU from
-    // latest-by-provider readers even when the CPNU page was fully proven.
+    // identifies the selected feed, so writing it last would hide a fully
+    // proven source receipt from latest-by-provider readers.
     // Do not count the inserts twice or let a scoped receipt seal the union.
     const pendingUnion = status === "pending_upstream" && eventErrorCode === "TUTELA_UNION_PENDING" &&
-      scoped?.adapter_version === "cpnu-source-receipt-v1";
+      (provider === "cpnu" || provider === "samai") && scoped?.adapter_version === provider + "-source-receipt-v1";
     const storedOnly = verifiedOutcome.error_code === null && parsed?.source_complete === true &&
       (status === "success" || status === "empty") && scoped?.adapter_version === "cpnu-stored-receipt-v1";
     if (scoped && (pendingUnion || storedOnly) && opts.function_name === "sync-by-work-item" && response.ok &&
-        provider === "cpnu" && parsed?.work_item_id === workItemId && scoped.work_item_id === workItemId &&
-        scoped.provider === "cpnu" && scoped.operation === "acts" &&
-        scoped.metadata?.source_only === "cpnu" && scoped.metadata.aggregate_scope_complete === false &&
+        (!storedOnly || provider === "cpnu") && parsed?.work_item_id === workItemId && scoped.work_item_id === workItemId &&
+        scoped.provider === provider && scoped.operation === "acts" &&
+        scoped.metadata?.source_only === provider && scoped.metadata.aggregate_scope_complete === false &&
         scoped.metadata.source_complete === true && scoped.metadata.persistencia_completa === true &&
         scoped.metadata.commit_uncertain === false && scoped.metadata.persistence_uncertain === false &&
         strOr(parsed.trace_id) && strOr(parsed.source_observed_at) &&

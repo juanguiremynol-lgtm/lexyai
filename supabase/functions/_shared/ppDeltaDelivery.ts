@@ -1,6 +1,7 @@
 import { readDelta } from './deltaClient.ts';
 import { compareStoredPP } from './ppStoredComparison.ts';
 import { planPP } from './ppInventory.ts';
+import { reviewScan } from './ppReviewScan.ts';
 import { scopedRecoveredRows, verifiedRecoveredPair } from './ppRecoveredPair.ts';
 import { pubArticleIdFromRow } from './canonicalPublicacionMapper.ts';
 
@@ -11,14 +12,25 @@ const project='id,source,source_radicado,raw_data,hash_fingerprint,tipo_publicac
 
 // Only changed rows, or an explicit finite set of missing native articles.
 // The consumer has no URL, credentials, PDF bytes or dates supplied by the caller.
-export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string[]){
+export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string[],pendingScope=false){
   const source='publicaciones',key='pp_delta_v1:'+w.id;
   const {data:prior,error}=await db.from('cron_state').select('value,updated_at').eq('key',key).maybeSingle();
   check(!error && (!prior || (prior.value?.organization_id===w.organization_id && prior.value.radicado===w.radicado &&
     typeof prior.value.revision==='string')),'DELTA_SCOPE');
   const after=prior?.value.revision??'0';
-  const page=await readDelta(Deno.env.get('ANDROMEDA_BASE_URL')||endpoint,Deno.env.get('ANDROMEDA_API_KEY')||'',
-    w.radicado,source,articles?null:after,20,articles??'details');
+  const read=(revision:string|null)=>readDelta(Deno.env.get('ANDROMEDA_BASE_URL')||endpoint,
+    Deno.env.get('ANDROMEDA_API_KEY')||'',w.radicado,source,revision,20,articles??'details');
+  // An unresolved page must not starve new changes. A scan ahead may deliver
+  // new records but cannot advance the ordered cursor or confirm coverage.
+  const scan=pendingScope && !articles && prior && typeof db.rpc==='function'
+    ? await reviewScan(db,w,after) : null;
+  const prepared=!!scan?.old;
+  const mode=prepared?await scan!.prepare():'review';
+  const hint=scan?.old;
+  let page=await read(articles?null:hint?.through??after);
+  const forward=!!hint && page.changes.length>0;
+  if(hint && !forward && mode!=='unchanged')page=await read(after);
+  if(scan && !prepared && page.changes.length)await scan.prepare();
   const records:any[]=page.records??[];
   const ctx={work_item_id:w.id,organization_id:w.organization_id,source_radicado:w.radicado};
   const select=()=>db.from('work_item_publicaciones').select(project).eq('work_item_id',w.id).eq('organization_id',w.organization_id);
@@ -28,6 +40,7 @@ export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string
   let inserted=0,known=0,withheld=preflight.withheld,verified=0,queued=0,recovered=0;
   const held = new Set<string>();
   const pending=page.changes.filter(x=>x.op!=='UPSERT').length;
+  let retryReview=false;
   for(const record of records){
     const id=String(record.estado?.article_id);
     if(!safe.has(id)){held.add(id);continue;}
@@ -89,17 +102,22 @@ export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string
       'published_at.is.null','and(published_at.gte.'+date+'T00:00:00Z,published_at.lte.'+date+'T23:59:59.999999Z)'];
     const found=await db.from('work_item_publicaciones').select(project+',organization_id,work_item_id,is_canonical,instancia_grado,provenance,archived_reason')
       .eq('organization_id',w.organization_id).eq('work_item_id',w.id).or(filter.join(',')).limit(11);
-    if(found.error||!Array.isArray(found.data)||found.data.length>10)continue;
+    if(found.error||!Array.isArray(found.data)){retryReview=true;continue;}
+    if(found.data.length>10)continue;
     const pair=scopedRecoveredRows(group,found.data,ctx);
     if(pair.length!==2||!pair.some((p:any)=>p.provenance?.pp_original_sheet_recovery))continue;
     const receipts=await db.from('estado_attachment_queue')
       .select('id,organization_id,work_item_id,publicacion_id,remote_url,status,storage_path,validation_evidence')
       .eq('organization_id',w.organization_id).eq('work_item_id',w.id).in('publicacion_id',pair.map((p:any)=>p.id)).limit(21);
-    if(receipts.error||!Array.isArray(receipts.data)||receipts.data.length>20||
+    if(receipts.error||!Array.isArray(receipts.data)){retryReview=true;continue;}
+    if(receipts.data.length>20||
       !verifiedRecoveredPair(group,pair,receipts.data,ctx,day))continue;
     withheld-=group.length;known++;verified+=2;recovered++;
   }
-  const ok=!withheld&&!pending;
+  const blocked=hint && page.after!==after ? hint.held : 0;
+  const ok=!withheld&&!pending&&!blocked;
+  if(scan && !ok && page.changes.length)
+    await scan.remember(page.next,withheld+pending,forward,retryReview);
   // Explicit gap repair never moves the forward cursor.
   if(!articles && ok && (page.next!==after||!prior)){
     const stamp={value:{...ctx,radicado:w.radicado,revision:page.next,source},updated_at:new Date().toISOString()};
@@ -110,7 +128,8 @@ export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string
   }
   return {ok,code:ok?'PP_DELTA_ACCOUNTED':'PP_DELTA_REVIEW',reconciliation:true,source_only:source,
     source_complete:false,aggregate_scope_complete:false,source_query_attempted:false,
-    inserted_count:inserted,verified_count:verified,known_count:known,withheld_count:withheld+pending,
+    inserted_count:inserted,verified_count:verified,known_count:known,withheld_count:withheld+pending+blocked,
+    review_pending:!ok,scan_revision:articles?null:page.next,
     queued_count:queued,recovered_pairs:recovered,changed_rows:records.length,source_observed_at:page.proof?.observed??null,
     pp_window_confirmed:false,inventory_accounted:ok,more:page.next!==page.head,
     origin:page.proof,acknowledged_revision:articles?null:ok?page.next:after};
@@ -208,7 +227,7 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
       ok,persistencia_completa:ok,partial:!ok,code:ok?'DELTA_UNCHANGED':'SAMAI_INVENTORY_INCOMPLETE',
       result_code:ok?'SUCCESS_EMPTY':'PENDING_UPSTREAM',delta_revision:page.head};
   }
-  const result=await deliverPPDelta(db,w,day);
+  const result=await deliverPPDelta(db,w,day,undefined,strict && baseline.verified===false);
   // A completed transfer is not the same as a reconciled starting point.
   // Keep previously audited legacy scopes intact. Recheck v1 positives
   // against both stores, also on subsequent local edits or late changes.
@@ -223,7 +242,8 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
     }
   }
   const proof=result.origin;
-  const detail=proof?.complete===false&&proof.cause?{provider_cause:proof.cause}:{};
+  const detail={...(proof?.complete===false&&proof.cause?{provider_cause:proof.cause}:{}),
+    review_pending:result.review_pending,scan_revision:result.scan_revision};
   if(!proof?.run || !current(proof.observed)){
     if(!strict)return null;
     // Changed articles may have been saved. Keep their receipts without
