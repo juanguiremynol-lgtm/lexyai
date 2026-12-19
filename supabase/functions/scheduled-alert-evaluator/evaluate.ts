@@ -10,7 +10,8 @@
  * not proven inserts: insert_notification returns void and may skip a row by
  * preferences or dedupe.
  */
-import { hearingNotificationArgs, taskNotificationArgs, taskOwnerNotificationArgs } from "./payloads.ts";
+import { hearingNotificationArgs } from "./payloads.ts";
+import { taskRequests, weeklyReminders } from "./recess.ts";
 
 export function newResults() {
   return {
@@ -18,6 +19,8 @@ export function newResults() {
     hearing_alerts_created: 0,
     tasks_evaluated: 0,
     task_alerts_created: 0,
+    task_reminders_deferred: 0,
+    task_history_fallback_batches: 0,
     notification_requests_accepted: 0,
     notification_requests_failed: 0,
     read_errors: [] as string[],
@@ -52,7 +55,7 @@ function accepted(r: EvalResults, kind: "hearing" | "task") {
 }
 
 // deno-lint-ignore no-explicit-any
-export async function evaluateAlerts(supabase: any, results: EvalResults): Promise<EvalResults> {
+export async function evaluateAlerts(supabase: any, results: EvalResults, at = new Date()): Promise<EvalResults> {
   // ── 1. AUDIENCIA_PROXIMA ──────────────────────────────────
   // Find hearings in the next 72 hours (CANONICAL work_item_hearings)
   const { data: rawHearings, error: hearingErr } = await supabase
@@ -124,8 +127,8 @@ export async function evaluateAlerts(supabase: any, results: EvalResults): Promi
   // ── 2. TAREA_VENCIDA ─────────────────────────────────────
   const { data: overdueTasks, error: taskErr } = await supabase
     .from("work_item_tasks")
-    .select("id, owner_id, assigned_to, title, due_date, work_item_id, priority")
-    .lt("due_date", new Date().toISOString().split("T")[0])
+    .select("id, owner_id, assigned_to, title, due_date, work_item_id, priority, updated_at, organization_id")
+    .lt("due_date", at.toISOString().split("T")[0])
     .neq("status", "COMPLETADA");
 
   if (taskErr) {
@@ -133,34 +136,26 @@ export async function evaluateAlerts(supabase: any, results: EvalResults): Promi
   } else if (overdueTasks) {
     results.tasks_evaluated = overdueTasks.length;
 
+    const history = await weeklyReminders(supabase, overdueTasks, at);
+    results.task_history_fallback_batches = history.incompleteBatches;
     for (const t of overdueTasks) {
-              const daysPast = Math.floor(
-        (Date.now() - new Date(t.due_date).getTime()) / (1000 * 60 * 60 * 24)
-      );
-      const today = new Date().toISOString().split("T")[0];
-
-      const { error: rpcErr } = await supabase.rpc(
-        "insert_notification",
-        taskNotificationArgs(t, daysPast, today),
-      );
-
-      if (rpcErr) {
-        pushRpc(results, `Task ${t.id}: ${rpcErr.message}`);
+      const [primary, owner] = taskRequests(t, at);
+      if (history.deferred(primary)) {
+        results.task_reminders_deferred++;
       } else {
-        accepted(results, "task");
+        const { error } = await supabase.rpc("insert_notification", primary);
+        if (error) pushRpc(results, `Task ${t.id}: ${error.message}`);
+        else accepted(results, "task");
       }
 
-      // Also notify owner if assigned to someone else
-      if (t.assigned_to && t.assigned_to !== t.owner_id) {
-        const { error: ownerErr } = await supabase.rpc(
-          "insert_notification",
-          taskOwnerNotificationArgs(t, daysPast, today),
-        );
-        if (ownerErr) {
-          pushRpc(results, `Task ${t.id} owner: ${ownerErr.message}`);
-        } else {
-          accepted(results, "task");
-        }
+      // The owner may have missed an earlier alert sent to the assignee.
+      if (!owner) continue;
+      if (history.deferred(owner)) {
+        results.task_reminders_deferred++;
+      } else {
+        const { error } = await supabase.rpc("insert_notification", owner);
+        if (error) pushRpc(results, `Task ${t.id} owner: ${error.message}`);
+        else accepted(results, "task");
       }
     }
   }

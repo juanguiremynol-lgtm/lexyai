@@ -3,7 +3,7 @@
  * 
  * Cron-driven edge function that evaluates time-based alerts:
  * - AUDIENCIA_PROXIMA: Hearings approaching within configured brackets (72h/24h/1h)
- * - TAREA_VENCIDA: Tasks past their due date (daily re-alert with escalating severity)
+ * - TAREA_VENCIDA: Daily escalation, unchanged reminders weekly during collective recess
  * 
  * Uses service_role key to call insert_notification() directly.
  * Dedupe keys follow build_dedupe_key() contract:
@@ -20,6 +20,7 @@ import { buildEmailStats } from "./payloads.ts";
 import { canSkipEvaluation, evaluateAlerts, evaluationOutcome, newResults } from "./evaluate.ts";
 
 const corsHeaders = {
+  "X-Reminder-Revision": "20261219-weekly-1",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type",
@@ -94,6 +95,8 @@ Deno.serve(async (req) => {
       hearing_alerts_created: results.hearing_alerts_created,
       tasks_evaluated: results.tasks_evaluated,
       task_alerts_created: results.task_alerts_created,
+      task_reminders_deferred: results.task_reminders_deferred,
+      task_history_fallback_batches: results.task_history_fallback_batches,
     }, startedAt);
 
     const outcome = evaluationOutcome(results);
