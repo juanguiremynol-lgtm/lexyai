@@ -192,6 +192,72 @@ const comparableStatus = ({recipient_type, terms, ...rest}) => ({
 });
 assert.deepEqual(comparableStatus(privateStatus), comparableStatus(originalStatus));
 assert.deepEqual(await existingRecords(), existingBefore);
+const classifiedSql = "SELECT public.mcp_create_peticion_v3($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) AS result";
+const classified = async (params) => (await db.query(classifiedSql, params)).rows[0].result;
+await db.exec(await sql('supabase/release/peticion_recipient_creation_install.sql'));
+await db.exec("SET ROLE authenticated");
+await assert.rejects(classified([...args,evidence,'ENTIDAD_PRIVADA']), {code:'42501'});
+await db.exec("RESET ROLE");
+await db.exec(await sql('supabase/release/peticion_recipient_creation_enable.sql'));
+await db.exec("SET ROLE authenticated");
+const existing = await classified([...args,evidence,'AUTORIDAD_ADMINISTRATIVA']);
+assert.equal(existing.work_item_id, result.work_item_id);
+assert.equal(existing.recipient_attribution, 'ENTIDAD_PRIVADA');
+assert.equal(existing.outcome,'RECONCILED');
+assert.equal(existing.creada,false);
+const platform = [...args.slice(0,7),'PLATAFORMA','PLATAFORMA',args[9],args[10],'synthetic-platform-private',null,'ENTIDAD_PRIVADA'];
+const platformCreated = await classified(platform);
+assert.equal(platformCreated.recipient_attribution, 'ENTIDAD_PRIVADA');
+assert.deepEqual(platformCreated.deadlines.map(t=>[t.component,t.expected_due_date,t.attribution]), result.deadlines.map(
+  t=>[t.component,t.expected_due_date,'ENTIDAD_PRIVADA'],
+));
+assert.equal((await classified(platform)).work_item_id, platformCreated.work_item_id);
+await assert.rejects(classified([...platform.slice(0,-1),'AUTORIDAD_ADMINISTRATIVA']), /IDEMPOTENCY_KEY_REUSED/);
+const pending = [...args.slice(0,5),false,null,null,null,null,null,'synthetic-unpresented-private',null,'ENTIDAD_PRIVADA'];
+const pendingCreated = await classified(pending);
+assert.equal(pendingCreated.recipient_attribution, 'ENTIDAD_PRIVADA');
+assert.equal(pendingCreated.status, 'FECHA_PRESENTACION_PENDIENTE');
+assert.deepEqual(pendingCreated.deadlines, []);
+await db.exec("RESET ROLE");
+const evidence2=(await db.query(`INSERT INTO peticion_outlook_evidence
+  (user_id,connection_id,client_id,message_id,internet_message_id,sent_at,recipients,recipient_email,sender,
+   authority_name,document_ref,document_version,sha256)
+  SELECT user_id,connection_id,client_id,'new-test-message','<new-test@example.test>',sent_at,
+    recipients,recipient_email,sender,authority_name,'LEX-DOC-999998',document_version,sha256
+  FROM peticion_outlook_evidence WHERE id=$1 RETURNING id`,[evidence])).rows[0].id;
+await db.exec("SET ROLE authenticated");
+const verifiedPrivate=await classified([...args.slice(0,11),'new-outlook-classified-key',evidence2,'ENTIDAD_PRIVADA']);
+assert.equal(verifiedPrivate.recipient_attribution, 'ENTIDAD_PRIVADA');
+assert.equal(verifiedPrivate.outcome, 'CREATED');
+assert.equal(verifiedPrivate.recepcion_acreditada, false);
+assert.deepEqual(verifiedPrivate.deadlines.map(t=>t.expected_due_date),result.deadlines.map(t=>t.expected_due_date));
+await db.exec("RESET ROLE");
+const nativeSession='bbbbbbbb-2222-4111-8111-111111111111';
+await db.query("INSERT INTO auth.sessions VALUES ($1,$2,NULL,NULL,NULL)",[nativeSession,user]);
+const setClaims=claims=>db.query("SELECT set_config('request.jwt.claims',$1,false)",[JSON.stringify(claims)]);
+await setClaims({sub:user,role:'authenticated',session_id:nativeSession});
+await db.exec("SET ROLE authenticated");
+const nativeInsert = `INSERT INTO work_items (owner_id,workflow_type,title,authority_name,source_payload)
+  VALUES ($1,'PETICION','Petición de prueba web','Entidad de prueba web',
+    jsonb_build_object('peticion_recipient_type_at_creation',$2::text)) RETURNING id`;
+await assert.rejects(db.query(nativeInsert,[user,'INCORRECTO']), {code:'MCP22'});
+const native=(await db.query(nativeInsert,[user,'ENTIDAD_PRIVADA'])).rows[0].id;
+const readNative=()=>db.query("SELECT public.peticion_status($1,date '2026-12-19') AS result",[native]);
+assert.equal((await readNative()).rows[0].result.recipient_type,'PARTICULAR');
+assert.deepEqual((await readNative()).rows[0].result.terms,[]);
+await db.query("SELECT public.peticion_register_presentation($1,'2026-12-10','USUARIO_DECLARADO','Soporte sintético',ARRAY['DOCUMENTOS_INFORMACION','GENERAL_INTERVENCION'],NULL,NULL,true,NULL)",[native]);
+assert.deepEqual((await readNative()).rows[0].result.terms.map(t=>[t.expected_due_date,t.attribution]),
+  result.deadlines.map(t=>[t.expected_due_date,'ENTIDAD_PRIVADA']));
+await db.exec("RESET ROLE");
+await setClaims({sub:user,role:'authenticated',client_id:oauth,session_id:session,scope:'andromeda:manage'});
+assert.deepEqual(await existingRecords(), existingBefore);
+await db.exec(await sql('supabase/release/peticion_recipient_creation_rollback.sql'));
+await db.exec("SET ROLE authenticated");
+await assert.rejects(classified(platform), {code:'42501'});
+await db.exec("RESET ROLE");
+assert.equal((await readNative()).rows[0].result.recipient_type,'PARTICULAR');
+console.log({native_creation:true, classified_mcp_platform:true, classified_mcp_outlook:true,
+  classified_mcp_pending:true, unchanged_existing_records:true, idempotent_classification:true});
 await db.exec(await sql('supabase/release/peticion_recipient_label_rollback_20261219.sql'));
 assert.deepEqual(await readStatus(), originalStatus);
 assert.equal((await db.query(

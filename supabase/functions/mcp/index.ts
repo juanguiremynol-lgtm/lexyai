@@ -4077,6 +4077,8 @@ var get_capabilities_default = defineTool36({
       available: formal?.available === true,
       execution_available: formal?.execution_available === true
     };
+    const classified = await settleQuery(() => sb.rpc("mcp_create_peticion_v3_availability"));
+    const classifiedTool = classified.ok ? classified.data : null;
     const verified = level !== "none" && c.authenticated === true;
     const hasGrant = verified && (level === "manage" || level === "first_party");
     const available = MANAGE_TOOLS.filter((name) => hasGrant && a.tools?.[name]?.available === true);
@@ -4093,7 +4095,9 @@ var get_capabilities_default = defineTool36({
         tool_availability: a.tools,
         petition_availability: {
           outlook_create_rpc: hasGrant && outlookTool?.available === true,
-          outlook_create_rpc_execution: outlookTool?.execution_available === true
+          outlook_create_rpc_execution: outlookTool?.execution_available === true,
+          classified_create_rpc: hasGrant && classifiedTool?.available === true,
+          classified_create_rpc_execution: classifiedTool?.execution_available === true
         },
         correction_availability: {
           add_hearing_existing: hasGrant && a.tools.correct_hearing?.available === true,
@@ -4656,6 +4660,33 @@ function petitionOperation(operation) {
   };
 }
 
+// src/lib/peticion-admin.ts
+init_define_import_meta_env();
+var PETICION_RECIPIENT_TYPES = ["ENTIDAD_PRIVADA", "AUTORIDAD_ADMINISTRATIVA"];
+var MANUAL_EVENT_CODES = [
+  { code: "ACUSE_RECIBO_CONFIRMADO", label: "Acuse de recibo confirmado" },
+  { code: "RADICADO_OFICIAL_ASIGNADO", label: "Radicado oficial asignado" },
+  { code: "TRASLADO_COMPETENCIA", label: "Traslado por competencia" },
+  { code: "REQUERIMIENTO_RECIBIDO", label: "Requerimiento recibido" },
+  { code: "NOTA", label: "Nota / evidencia" }
+];
+var EVENT_LABELS = {
+  ...Object.fromEntries(MANUAL_EVENT_CODES.map((e) => [e.code, e.label])),
+  EMAIL_ENVIO_OBSERVADO: "Env\xEDo observado en Outlook",
+  EMAIL_NOVEDAD_PROPUESTA: "Correo recibido por revisar",
+  RESPONSE_TERM_EXPIRED: "T\xE9rmino de respuesta vencido",
+  PRESENTACION_REGISTRADA: "Presentaci\xF3n registrada",
+  FECHA_BASE_CORREGIDA: "Fecha base corregida",
+  TERMINO_OPERATIVO_GENERADO: "Plazo generado",
+  PRORROGA_COMUNICADA: "Pr\xF3rroga comunicada",
+  RESPUESTA_PARCIAL: "Respuesta parcial",
+  RESPUESTA_DE_FONDO: "Respuesta de fondo (revisada)",
+  TUTELA_EVALUACION_SUGERIDA: "Evaluar tutela o revisi\xF3n",
+  ACEPTACION_FICTA_POR_REVISAR: "Posible aceptaci\xF3n ficta (revisar)",
+  SILENCIO_NEGATIVO_POR_REVISAR: "Posible silencio negativo (revisar)",
+  REGISTRO_ACTUALIZADO: "Datos actualizados"
+};
+
 // src/lib/mcp/tools/create-peticion.ts
 var PETICION_COMPONENTS = ["DOCUMENTOS_INFORMACION", "GENERAL_INTERVENCION", "CONSULTA", "ESPECIAL"];
 function resolvePresentationDate(args, today) {
@@ -4672,12 +4703,13 @@ function resolvePresentationDate(args, today) {
 var create_peticion_default = defineTool39({
   name: "create_peticion",
   title: "Crear petici\xF3n (con presentaci\xF3n)",
-  description: "Creates a PETICION for a public or private recipient. A documented presentation and its provisional response terms are registered in the same transaction. Search first for the exact matter including archived and trashed matters. For an Outlook presentation supply the exact Sent Items reference and document version from the authorized record as outlook; the server verifies the message before creating the matter. Preserve the historical date in Bogota. A sent copy does not establish receipt or an official reference. Use an existing matter for reiterations and replies. With presented=false, creates a pending presentation without calculating terms. Requires the user's explicit instruction and manage access. Re-read with get_work_item.",
+  description: "Creates a PETICION for a public or private recipient. Use recipient_type=ENTIDAD_PRIVADA for a confirmed private recipient or AUTORIDAD_ADMINISTRATIVA for a confirmed administrative authority. Omit it only when the type is unconfirmed. A documented presentation and its provisional response terms are registered in the same transaction. Search first for the exact matter including archived and trashed matters. For an Outlook presentation supply the exact Sent Items reference and document version from the authorized record as outlook; the server verifies the message before creating the matter. Preserve the historical date in Bogota. A sent copy does not establish receipt or an official reference. Use an existing matter for reiterations and replies. With presented=false, creates a pending presentation without calculating terms. Requires the user's explicit instruction and manage access. Re-read with get_work_item.",
   inputSchema: {
     title: z34.string().trim().max(300).optional(),
     client_id: z34.string().uuid().optional().describe("Cliente propio del usuario."),
     peticionario: z34.string().trim().max(1e3).optional().describe("Quien presenta la petici\xF3n."),
     authority_name: z34.string().trim().max(300).optional().describe("Nombre exacto del destinatario p\xFAblico o privado."),
+    recipient_type: z34.enum(PETICION_RECIPIENT_TYPES).optional().describe("Tipo confirmado del destinatario. Para una entidad privada usa ENTIDAD_PRIVADA. Omite el campo si a\xFAn no est\xE1 confirmado."),
     referencia_autoridad: z34.string().trim().max(120).optional().describe("Radicado o referencia administrativa tal como la dio la entidad (no es un radicado judicial; no se rellena con ceros)."),
     presented: z34.boolean().describe("true solo si la petici\xF3n YA fue presentada por un canal v\xE1lido."),
     fecha_presentacion: z34.string().optional().describe("Fecha de presentaci\xF3n YYYY-MM-DD en Bogot\xE1. Admite fechas hist\xF3ricas."),
@@ -4703,6 +4735,15 @@ var create_peticion_default = defineTool39({
     try {
       const auth2 = await op.authorize(ctx);
       if (auth2.error) return auth2.error;
+      if (args.recipient_type && !args.authority_name) return op.fail("DOMAIN_VALIDATION", {
+        error_code: "INVALID_ARGUMENT",
+        rule: "DESTINATARIO_REQUERIDO",
+        field: "authority_name",
+        message: "Identifica el destinatario cuyo tipo confirmaste.",
+        required_action: "COTEJAR_DESTINATARIO",
+        retryable: true,
+        safe_to_retry: true
+      });
       const today = bogotaToday();
       const resolved = resolvePresentationDate(args, today);
       if (resolved.error) return op.invalid(args.presented ? "FECHA_PRESENTACION_REQUERIDA" : "PRESENTACION_NO_CONFIRMADA");
@@ -4850,7 +4891,11 @@ var create_peticion_default = defineTool39({
         p_idempotency_key: args.idempotency_key
       };
       op.at("DATABASE");
-      const { data, error, status } = outlookEvidenceId ? await auth2.sb.rpc("mcp_create_peticion_v2", { ...rpcArgs, p_outlook_evidence_id: outlookEvidenceId }) : await auth2.sb.rpc("mcp_create_peticion", rpcArgs);
+      const { data, error, status } = args.recipient_type ? await auth2.sb.rpc("mcp_create_peticion_v3", {
+        ...rpcArgs,
+        p_outlook_evidence_id: outlookEvidenceId,
+        p_recipient_type: args.recipient_type
+      }) : outlookEvidenceId ? await auth2.sb.rpc("mcp_create_peticion_v2", { ...rpcArgs, p_outlook_evidence_id: outlookEvidenceId }) : await auth2.sb.rpc("mcp_create_peticion", rpcArgs);
       if (error) return op.failure("DATABASE", error, status);
       const r = data;
       if (r?.ok !== true || typeof r.work_item_id !== "string") return op.failure("DATABASE", null);
@@ -5486,7 +5531,7 @@ var projectRef = "qvuukbqcvlnvmcvcruji";
 var mcp_default = defineMcp({
   name: "andromeda-mcp",
   title: "Andromeda Legal",
-  version: "0.8.18",
+  version: "0.8.19",
   instructions: [
     "Herramientas de Andromeda para abogados litigantes en Colombia. Todo el acceso est\xE1 restringido por RLS al usuario autenticado.",
     "Empieza por `get_user_context` para saber con qui\xE9n hablas y el tama\xF1o de su cartera.",
@@ -5518,7 +5563,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-18"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-19"
   }),
   tools: [
     get_user_context_default,

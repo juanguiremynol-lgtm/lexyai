@@ -7,7 +7,7 @@ import { useDisabledDocTypes } from "@/hooks/useDisabledDocTypes";
 import { useCatalogStages } from "@/hooks/use-workflow-catalog-board";
 import { supabase } from "@/integrations/supabase/client";
 import { AuthoritySelector } from "@/components/authorities/AuthoritySelector";
-import { PETICION_COMPONENTS, validatePresentation, buildPresentationRpcArgs, friendlyRpcError } from "@/lib/peticion-admin";
+import { PETICION_COMPONENTS, PETICION_RECIPIENT_TYPES, type PeticionRecipientType, validatePresentation, buildPresentationRpcArgs, friendlyRpcError } from "@/lib/peticion-admin";
 import {
   Dialog,
   DialogContent,
@@ -195,6 +195,7 @@ export function CreateWorkItemWizard({
   
   // Peticion-specific
   const [filingDate, setFilingDate] = useState('');
+  const [peticionRecipientType, setPeticionRecipientType] = useState<PeticionRecipientType | "SIN_CONFIRMAR">("SIN_CONFIRMAR");
   const [peticionComponents, setPeticionComponents] = useState<string[]>(['GENERAL_INTERVENCION']);
   const [peticionSupport, setPeticionSupport] = useState('');
   const [entityName, setEntityName] = useState('');
@@ -257,6 +258,7 @@ export function CreateWorkItemWizard({
       setCgpCuantia('');
       setMedioDeControl('');
       setFilingDate('');
+      setPeticionRecipientType("SIN_CONFIRMAR");
       setEntityName('');
       setAccionado('');
       setTutelaFilingDate('');
@@ -584,13 +586,15 @@ export function CreateWorkItemWizard({
     
     if (workflowType === 'PETICION') {
       data.filing_date = filingDate || undefined;
+      data.peticion_recipient_type = peticionRecipientType === "SIN_CONFIRMAR" ? undefined : peticionRecipientType;
     }
     
     if (workflowType === 'TUTELA') {
       data.filing_date = tutelaFilingDate || undefined;
     }
     
-    data.intakePreview = lookupResult?.intake_preview?.receipt ?? undefined;
+    // Petition creation has no signed judicial intake preview.
+    data.intakePreview = workflowType === "PETICION" ? undefined : lookupResult?.intake_preview?.receipt ?? undefined;
     
     createWorkItem.mutate(data, {
       onSuccess: (workItem) => {
@@ -1330,6 +1334,20 @@ export function CreateWorkItemWizard({
                         setEntityName(freeTextName);
                       }}
                     />
+                    <div className="space-y-2">
+                      <Label htmlFor="new-peticion-recipient-type">Tipo de destinatario</Label>
+                      <Select value={peticionRecipientType} onValueChange={(value) => {
+                        const confirmed = PETICION_RECIPIENT_TYPES.find((type) => type === value);
+                        setPeticionRecipientType(confirmed ?? "SIN_CONFIRMAR");
+                      }}>
+                        <SelectTrigger id="new-peticion-recipient-type"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="SIN_CONFIRMAR">Sin confirmar</SelectItem>
+                          <SelectItem value="ENTIDAD_PRIVADA">Entidad privada</SelectItem>
+                          <SelectItem value="AUTORIDAD_ADMINISTRATIVA">Autoridad administrativa</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
                     <div className="space-y-2">
                       <Label>Fecha de presentación (envío al canal oficial o radicación en plataforma)</Label>
                       <Input

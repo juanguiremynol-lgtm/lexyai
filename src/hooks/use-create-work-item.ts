@@ -8,6 +8,7 @@ import { isOnlineSyncEligible } from "@/lib/externalSyncDisplay";
 import { resolveMonitoringOffReason } from "@/lib/monitoring-reason";
 import type { IntakePreviewReceipt } from "./use-radicado-lookup";
 import type { Database, Json } from "@/integrations/supabase/types";
+import type { PeticionRecipientType } from "@/lib/peticion-admin";
 
 export interface CreateWorkItemData {
   // Core classification
@@ -39,6 +40,7 @@ export interface CreateWorkItemData {
   
   // Peticion
   filing_date?: string;
+  peticion_recipient_type?: PeticionRecipientType;
   
   // Tutela
   auto_admisorio_date?: string;
@@ -139,6 +141,9 @@ export function useCreateWorkItem() {
         notes: data.notes || null,
         description: data.description || null,
         source_reference: data.source_reference || null,
+        ...(data.workflow_type === "PETICION" && data.peticion_recipient_type ? {
+          source_payload: { peticion_recipient_type_at_creation: data.peticion_recipient_type },
+        } : {}),
         
         // Defaults. Monitoring is derived from the canonical invariant so a
         // provider-eligible workflow without a radicado is explicitly marked

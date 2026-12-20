@@ -59,6 +59,7 @@ describe("MCP Outlook presentation contract", () => {
   } as const;
   const args = {
     ...base,
+    recipient_type: undefined,
     componentes: [...base.componentes],
     outlook: {
       internet_message_id: "<fixture@example.test>", recipient_email: "buzon@example.test",
@@ -112,6 +113,21 @@ describe("MCP Outlook presentation contract", () => {
     const denied = await createPeticion.handler(args, ctx);
     expect(denied?.structuredContent).toMatchObject({ error_code: "PERMISSION_DENIED", partial_effects: false });
     expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("passes the confirmed recipient type to the atomic classified Outlook RPC", async () => {
+    fetcher.mockResolvedValueOnce(Response.json("manage"))
+      .mockResolvedValueOnce(Response.json({ ok: true, outlook_evidence_id: proof }))
+      .mockResolvedValueOnce(Response.json({
+        ok: true, outcome: "CREATED", work_item_id: workItem, recipient_attribution: "ENTIDAD_PRIVADA",
+      }));
+    const result = await createPeticion.handler({ ...args, recipient_type: "ENTIDAD_PRIVADA" }, ctx);
+    expect(result?.structuredContent).toMatchObject({ recipient_attribution: "ENTIDAD_PRIVADA" });
+    const [, , mutation] = fetcher.mock.calls;
+    expect(String(mutation[0])).toBe("https://unit.invalid/rest/v1/rpc/mcp_create_peticion_v3");
+    expect(JSON.parse(String(mutation[1]?.body))).toMatchObject({
+      p_recipient_type: "ENTIDAD_PRIVADA", p_outlook_evidence_id: proof, p_presented_on: base.fecha_presentacion,
+    });
   });
 
   it("classifies a long Outlook link, missing original, rate limit and unknown commit distinctly", async () => {

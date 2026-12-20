@@ -3,6 +3,7 @@ import { z } from "zod";
 import { bogotaToday, IDEMPOTENCY_KEY_DESCRIPTION, supabaseProjectUrl, supabasePublishableKey, textResult } from "../shared";
 import { MANAGE_ANNOTATIONS } from "../manage-helpers";
 import { petitionDateRule, petitionOperation } from "../petition-operation";
+import { PETICION_RECIPIENT_TYPES } from "../../peticion-admin";
 
 export const PETICION_COMPONENTS = ["DOCUMENTOS_INFORMACION", "GENERAL_INTERVENCION", "CONSULTA", "ESPECIAL"] as const;
 
@@ -27,12 +28,13 @@ export default defineTool({
   name: "create_peticion",
   title: "Crear petición (con presentación)",
   description:
-    "Creates a PETICION for a public or private recipient. A documented presentation and its provisional response terms are registered in the same transaction. Search first for the exact matter including archived and trashed matters. For an Outlook presentation supply the exact Sent Items reference and document version from the authorized record as outlook; the server verifies the message before creating the matter. Preserve the historical date in Bogota. A sent copy does not establish receipt or an official reference. Use an existing matter for reiterations and replies. With presented=false, creates a pending presentation without calculating terms. Requires the user's explicit instruction and manage access. Re-read with get_work_item.",
+    "Creates a PETICION for a public or private recipient. Use recipient_type=ENTIDAD_PRIVADA for a confirmed private recipient or AUTORIDAD_ADMINISTRATIVA for a confirmed administrative authority. Omit it only when the type is unconfirmed. A documented presentation and its provisional response terms are registered in the same transaction. Search first for the exact matter including archived and trashed matters. For an Outlook presentation supply the exact Sent Items reference and document version from the authorized record as outlook; the server verifies the message before creating the matter. Preserve the historical date in Bogota. A sent copy does not establish receipt or an official reference. Use an existing matter for reiterations and replies. With presented=false, creates a pending presentation without calculating terms. Requires the user's explicit instruction and manage access. Re-read with get_work_item.",
   inputSchema: {
     title: z.string().trim().max(300).optional(),
     client_id: z.string().uuid().optional().describe("Cliente propio del usuario."),
     peticionario: z.string().trim().max(1000).optional().describe("Quien presenta la petición."),
     authority_name: z.string().trim().max(300).optional().describe("Nombre exacto del destinatario público o privado."),
+    recipient_type: z.enum(PETICION_RECIPIENT_TYPES).optional().describe("Tipo confirmado del destinatario. Para una entidad privada usa ENTIDAD_PRIVADA. Omite el campo si aún no está confirmado."),
     referencia_autoridad: z.string().trim().max(120).optional().describe("Radicado o referencia administrativa tal como la dio la entidad (no es un radicado judicial; no se rellena con ceros)."),
     presented: z.boolean().describe("true solo si la petición YA fue presentada por un canal válido."),
     fecha_presentacion: z.string().optional().describe("Fecha de presentación YYYY-MM-DD en Bogotá. Admite fechas históricas."),
@@ -58,6 +60,12 @@ export default defineTool({
     try {
       const auth = await op.authorize(ctx);
       if (auth.error) return auth.error;
+      if (args.recipient_type && !args.authority_name) return op.fail("DOMAIN_VALIDATION", {
+        error_code: "INVALID_ARGUMENT", rule: "DESTINATARIO_REQUERIDO",
+        field: "authority_name", message: "Identifica el destinatario cuyo tipo confirmaste.",
+        required_action: "COTEJAR_DESTINATARIO",
+        retryable: true, safe_to_retry: true,
+      });
       const today = bogotaToday();
       const resolved = resolvePresentationDate(args, today);
       if (resolved.error) return op.invalid(args.presented ? "FECHA_PRESENTACION_REQUERIDA" : "PRESENTACION_NO_CONFIRMADA");
@@ -167,7 +175,11 @@ export default defineTool({
         p_idempotency_key: args.idempotency_key,
       };
       op.at("DATABASE");
-      const { data, error, status } = outlookEvidenceId
+      const { data, error, status } = args.recipient_type
+        ? await auth.sb.rpc("mcp_create_peticion_v3", {
+          ...rpcArgs, p_outlook_evidence_id: outlookEvidenceId, p_recipient_type: args.recipient_type,
+        } as never)
+        : outlookEvidenceId
         ? await auth.sb.rpc("mcp_create_peticion_v2", { ...rpcArgs, p_outlook_evidence_id: outlookEvidenceId } as never)
         : await auth.sb.rpc("mcp_create_peticion", rpcArgs as never);
       if (error) return op.failure("DATABASE", error, status);

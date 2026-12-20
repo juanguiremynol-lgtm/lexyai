@@ -20,6 +20,9 @@ export const PETICION_COMPONENTS = [
 ] as const;
 export type PeticionComponent = (typeof PETICION_COMPONENTS)[number]["code"];
 
+export const PETICION_RECIPIENT_TYPES = ["ENTIDAD_PRIVADA", "AUTORIDAD_ADMINISTRATIVA"] as const;
+export type PeticionRecipientType = (typeof PETICION_RECIPIENT_TYPES)[number];
+
 export const PRESENTATION_SOURCES = [
   { code: "USUARIO_DECLARADO", label: "Declarada por el usuario" },
   { code: "OUTLOOK", label: "Correo vinculado de Outlook" },

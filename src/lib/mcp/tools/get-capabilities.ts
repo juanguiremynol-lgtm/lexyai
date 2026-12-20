@@ -49,6 +49,9 @@ export default defineTool({
       available: formal?.available === true,
       execution_available: formal?.execution_available === true,
     };
+    const classified = await settleQuery<unknown>(() => sb.rpc("mcp_create_peticion_v3_availability" as never));
+    const classifiedTool = classified.ok
+      ? classified.data as { available?: boolean; execution_available?: boolean } | null : null;
     const verified = level !== "none" && c.authenticated === true;
     const hasGrant = verified && (level === "manage" || level === "first_party");
     const available = MANAGE_TOOLS.filter((name) => hasGrant && a.tools?.[name]?.available === true);
@@ -72,6 +75,8 @@ export default defineTool({
         petition_availability: {
           outlook_create_rpc: hasGrant && outlookTool?.available === true,
           outlook_create_rpc_execution: outlookTool?.execution_available === true,
+          classified_create_rpc: hasGrant && classifiedTool?.available === true,
+          classified_create_rpc_execution: classifiedTool?.execution_available === true,
         },
         correction_availability: {
           add_hearing_existing: hasGrant && a.tools.correct_hearing?.available === true,
