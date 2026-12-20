@@ -376,7 +376,9 @@ export default function WorkItemDetail() {
                 />
               </div>
               <div className="min-w-0">
-                <p className="text-sm text-muted-foreground">Autoridad</p>
+                <p className="text-sm text-muted-foreground">
+                  {workItem.workflow_type === "PETICION" ? "Destinatario" : "Autoridad"}
+                </p>
                 <p className="break-words font-medium">{workItem.authority_name || "—"}</p>
               </div>
               <div className="min-w-0">
