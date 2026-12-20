@@ -33,6 +33,7 @@ export type TermAttribution =
   | "PROPIO_EN_REPRESENTACION"
   | "CONTRAPARTE"
   | "JUEZ"
+  | "ENTIDAD_PRIVADA"
   | "DESCONOCIDO";
 
 /** Party a curador ad litem / apoderado de oficio acts for. */
@@ -155,6 +156,7 @@ export const ATTRIBUTION_COPY: Record<TermAttribution, string> = {
     "Término a cargo de la parte que usted representa como curador ad litem / apoderado de oficio.",
   CONTRAPARTE: "Término de la contraparte — informativo, no requiere acción suya.",
   JUEZ: "Término a cargo del despacho — informativo, no requiere acción suya.",
+  ENTIDAD_PRIVADA: "Término de respuesta a cargo de la entidad privada.",
   DESCONOCIDO:
     "Verifique a quién corresponde este término — indique la calidad en que actúa su cliente.",
 };
@@ -198,7 +200,7 @@ export interface TermAttributionInput {
 
 export interface ResolvedTermAttribution {
   attribution: TermAttribution;
-  boundPartyRole: BoundPartyRole;
+  boundPartyRole: BoundPartyRole | "ENTIDAD_PRIVADA";
   /** One sentence about WHOSE term it is. Always about the bound party. */
   statement: string;
   actionable: boolean;
@@ -211,6 +213,15 @@ export function resolveTermAttribution(
   clientRole: ClientPartyRole | null | undefined,
   represents?: RepresentedParty | null,
 ): ResolvedTermAttribution {
+  if (input.boundPartyRole === "ENTIDAD_PRIVADA" && input.isJudgeSide !== true) {
+    return {
+      attribution: "ENTIDAD_PRIVADA",
+      boundPartyRole: "ENTIDAD_PRIVADA",
+      statement: ATTRIBUTION_COPY.ENTIDAD_PRIVADA,
+      actionable: false,
+      needsClientCapacity: false,
+    };
+  }
   const bound = normalizeBoundPartyRole(input.boundPartyRole);
   const judge = input.isJudgeSide === true || bound === "JUEZ";
   const unestablished =

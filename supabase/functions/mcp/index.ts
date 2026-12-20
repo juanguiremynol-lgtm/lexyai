@@ -1000,6 +1000,12 @@ function institutionalMonitoring(item, configuredProviders, checks) {
   };
 }
 
+// src/lib/deadline-labels.ts
+init_define_import_meta_env();
+function privatePetitionDeadlineLabel(label) {
+  return label.replace(/^Respuesta de la autoridad\b/, "Respuesta de la entidad privada");
+}
+
 // src/lib/mcp/tools/get-work-item.ts
 var get_work_item_default = defineTool2({
   name: "get_work_item",
@@ -1075,7 +1081,10 @@ var get_work_item_default = defineTool2({
       descripcion: item.last_action_description ?? null
     };
     const estados = (estadosResult.data ?? []).map((r) => publicationAssociation(r, item.radicado));
-    const deadlines = deadlinesResult.data;
+    const privatePetition = peticion?.recipient_type === "PARTICULAR";
+    const deadlines = deadlinesResult.data?.map(
+      (deadline) => privatePetition && deadline.deadline_type.startsWith("RESPUESTA_PETICION_") ? { ...deadline, label: privatePetitionDeadlineLabel(deadline.label) } : deadline
+    );
     const hearings = hearingsResult.data;
     const providers = enrolled.error || !enrolled.data || enrolled.data.length > 500 ? null : enrolled.data.map((row) => row.provider_key);
     const monitoringChecks = latestMonitoringEvidence(checks ?? []).map((row) => ({
@@ -1791,7 +1800,10 @@ var list_deadlines_default = defineTool9({
       });
       return {
         ...row,
-        bound_party_role: atribucion === "ENTIDAD_PRIVADA" ? atribucion : row.bound_party_role,
+        ...atribucion === "ENTIDAD_PRIVADA" ? {
+          bound_party_role: atribucion,
+          label: privatePetitionDeadlineLabel(String(row.label))
+        } : {},
         radicado: wi?.radicado ?? null,
         titulo,
         workflow_type: wi?.workflow_type ?? null,
@@ -5474,7 +5486,7 @@ var projectRef = "qvuukbqcvlnvmcvcruji";
 var mcp_default = defineMcp({
   name: "andromeda-mcp",
   title: "Andromeda Legal",
-  version: "0.8.17",
+  version: "0.8.18",
   instructions: [
     "Herramientas de Andromeda para abogados litigantes en Colombia. Todo el acceso est\xE1 restringido por RLS al usuario autenticado.",
     "Empieza por `get_user_context` para saber con qui\xE9n hablas y el tama\xF1o de su cartera.",
@@ -5506,7 +5518,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-17"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-18"
   }),
   tools: [
     get_user_context_default,

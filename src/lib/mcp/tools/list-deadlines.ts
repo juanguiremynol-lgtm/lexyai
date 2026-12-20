@@ -1,6 +1,7 @@
 import { defineTool } from "@lovable.dev/mcp-js";
 import { z } from "zod";
 import { bogotaToday, businessDaysBetween, errorResult, requireAuth, resolveWorkItem, sbForUser, textResult, workItemTitle } from "../shared";
+import { privatePetitionDeadlineLabel } from "../../deadline-labels";
 import {
   ACTIVE_STATUSES,
   MANUAL_REVIEW_STATUSES,
@@ -120,7 +121,10 @@ export default defineTool({
       });
       return {
         ...row,
-        bound_party_role: atribucion === "ENTIDAD_PRIVADA" ? atribucion : row.bound_party_role,
+        ...(atribucion === "ENTIDAD_PRIVADA" ? {
+          bound_party_role: atribucion,
+          label: privatePetitionDeadlineLabel(String(row.label)),
+        } : {}),
         radicado: wi?.radicado ?? null,
         titulo,
         workflow_type: wi?.workflow_type ?? null,

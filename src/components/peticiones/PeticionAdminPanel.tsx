@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { usePeticionRecipientType } from "@/hooks/use-peticion-recipient-type";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -364,15 +365,7 @@ function AuthorityForm({ workItem }: Props) {
 function RecipientTypeField({ workItemId }: { workItemId: string }) {
   const qc = useQueryClient();
   const queryKey = ["peticion-recipient-type", workItemId];
-  const { data: stored, isPending, isError } = useQuery({
-    queryKey,
-    queryFn: async () => {
-      const { data, error } = await db.from("v_peticion_recipient_type").select("recipient_type")
-        .eq("work_item_id", workItemId).maybeSingle();
-      if (error) throw error;
-      return data?.recipient_type ?? null;
-    },
-  });
+  const { data: stored, isPending, isError } = usePeticionRecipientType(workItemId);
   const [selected, setSelected] = useState<string | null>(null);
   const value = selected ?? stored ?? "";
   const save = useMutation({

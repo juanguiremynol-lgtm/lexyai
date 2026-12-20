@@ -32,6 +32,10 @@ export const DEADLINE_TYPE_LABELS: Record<string, string> = {
   PRORROGA_PETICION: "Prórroga de la petición",
 };
 
+export function privatePetitionDeadlineLabel(label: string): string {
+  return label.replace(/^Respuesta de la autoridad\b/, "Respuesta de la entidad privada");
+}
+
 /** Strip the legacy "ORIGEN → TIPO" debug shape and normalize casing. */
 function cleanRawLabel(raw: string | null | undefined): string | null {
   if (!raw) return null;

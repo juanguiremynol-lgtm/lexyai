@@ -2,13 +2,26 @@
  * Iteration 51 — attribution materialised on stored deadlines.
  */
 import { describe, expect, it } from "vitest";
+import { privatePetitionDeadlineLabel } from "@/lib/deadline-labels";
 import {
   attributeStoredDeadline,
   attributeTerm,
   isActionableForClient,
+  resolveTermAttribution,
 } from "@/lib/workflow-terms/party-attribution";
 
 describe("iter51 stored attribution", () => {
+  it("presents a private recipient's response as informative even without a client role", () => {
+    expect(resolveTermAttribution({ boundPartyRole: "ENTIDAD_PRIVADA" }, null)).toMatchObject({
+      attribution: "ENTIDAD_PRIVADA",
+      actionable: false,
+      needsClientCapacity: false,
+    });
+    expect(privatePetitionDeadlineLabel("Respuesta de la autoridad — Documentos e información"))
+      .toBe("Respuesta de la entidad privada — Documentos e información");
+    expect(privatePetitionDeadlineLabel("Traslado de la demanda")).toBe("Traslado de la demanda");
+  });
+
   it("uses the materialised bound party on the row, not only calculation_meta", () => {
     expect(
       attributeStoredDeadline({ bound_party_role: "DEMANDADO" }, "DEMANDANTE"),

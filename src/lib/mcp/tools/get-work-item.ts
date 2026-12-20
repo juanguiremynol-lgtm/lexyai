@@ -6,6 +6,7 @@ import { isVerifiedSuccess, publicCheckStatus, sourceEvidence, syncCheckState } 
 import { PUBLICATION_ASSOCIATION_SELECT, publicationAssociation, publicationPageSummary } from "../publication-association";
 import { SAMAI_ACT_SELECT, withSamaiReading } from "../samai-act-projection";
 import { institutionalMonitoring, latestMonitoringEvidence } from "../../institutional-monitoring";
+import { privatePetitionDeadlineLabel } from "../../deadline-labels";
 
 export default defineTool({
   name: "get_work_item",
@@ -111,7 +112,12 @@ export default defineTool({
       descripcion: item.last_action_description ?? null,
     };
     const estados = (estadosResult.data ?? []).map((r) => publicationAssociation(r, item.radicado));
-    const deadlines = deadlinesResult.data;
+    const privatePetition = (peticion as { recipient_type?: string } | null)?.recipient_type === "PARTICULAR";
+    const deadlines = deadlinesResult.data?.map((deadline) =>
+      privatePetition && deadline.deadline_type.startsWith("RESPUESTA_PETICION_")
+        ? { ...deadline, label: privatePetitionDeadlineLabel(deadline.label) }
+        : deadline,
+    );
     const hearings = hearingsResult.data;
     const providers = enrolled.error || !enrolled.data || enrolled.data.length > 500
       ? null : enrolled.data.map((row) => row.provider_key);

@@ -200,7 +200,7 @@ export function LineaProcesal({ workItemId, workflowType, currentStage, cgpPhase
       />
       <ExposicionDetalleStatus workItemId={workItemId} workflowType={workflowType} />
       <ComportamientoDespacho workItemId={workItemId} />
-      <TimelineFeed workItemId={workItemId} />
+      <TimelineFeed workItemId={workItemId} isPetition={workflowType === "PETICION"} />
 
     </section>
   );

@@ -14,7 +14,8 @@ import { cn } from "@/lib/utils";
 import { useWorkItemTimeline, type TimelineKind } from "@/hooks/use-work-item-timeline";
 import { useEmailLinkEffects } from "@/hooks/use-email-link-effects";
 import { useProviderHearingEffects } from "@/hooks/use-provider-hearing-effects";
-import { DERIVED_DATE_LABEL, formatDeadlineLabel } from "@/lib/deadline-labels";
+import { DERIVED_DATE_LABEL, formatDeadlineLabel, privatePetitionDeadlineLabel } from "@/lib/deadline-labels";
+import { usePeticionRecipientType } from "@/hooks/use-peticion-recipient-type";
 
 const FILTERS: Array<{ key: "TODO" | TimelineKind; label: string }> = [
   { key: "TODO", label: "Todo" },
@@ -36,9 +37,10 @@ const KIND_ICON: Record<TimelineKind, typeof FileText> = {
 };
 
 
-export function TimelineFeed({ workItemId }: { workItemId: string }) {
+export function TimelineFeed({ workItemId, isPetition = false }: { workItemId: string; isPetition?: boolean }) {
   const [filter, setFilter] = useState<"TODO" | TimelineKind>("TODO");
   const { data: entries = [], isLoading } = useWorkItemTimeline(workItemId);
+  const { data: recipientType } = usePeticionRecipientType(isPetition ? workItemId : null);
   const { data: effectsByLink = {} } = useEmailLinkEffects(workItemId);
   const { data: hearingsByRef = {} } = useProviderHearingEffects(workItemId);
 
@@ -102,7 +104,7 @@ export function TimelineFeed({ workItemId }: { workItemId: string }) {
                 e.kind === "TERMINO"
                   ? formatDeadlineLabel(
                       typeof meta.deadline_type === "string" ? meta.deadline_type : null,
-                      e.title,
+                      recipientType === "PARTICULAR" ? privatePetitionDeadlineLabel(e.title) : e.title,
                     )
                   : e.title;
               const effects =

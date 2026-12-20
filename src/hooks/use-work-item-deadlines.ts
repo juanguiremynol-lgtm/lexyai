@@ -7,6 +7,8 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { usePeticionRecipientType } from "@/hooks/use-peticion-recipient-type";
+import { privatePetitionDeadlineLabel } from "@/lib/deadline-labels";
 
 export interface WorkItemDeadline {
   id: string;
@@ -100,7 +102,7 @@ export interface WorkItemDeadline {
 export const HIDDEN_DEADLINE_STATUSES = new Set(["DISMISSED", "CANCELLED"]);
 
 export function useWorkItemDeadlines(workItemId: string | undefined | null) {
-  return useQuery({
+  const query = useQuery({
     queryKey: ["work-item-deadlines", workItemId],
     queryFn: async (): Promise<WorkItemDeadline[]> => {
       if (!workItemId) return [];
@@ -121,6 +123,15 @@ export function useWorkItemDeadlines(workItemId: string | undefined | null) {
     enabled: !!workItemId,
     staleTime: 60_000,
   });
+  const hasPetitionTerms = query.data?.some((d) => d.bound_party_role === "AUTORIDAD_ADMINISTRATIVA");
+  const { data: recipientType } = usePeticionRecipientType(hasPetitionTerms ? workItemId : null);
+  if (recipientType !== "PARTICULAR") return query;
+  return {
+    ...query,
+    data: query.data?.map((d) => d.bound_party_role === "AUTORIDAD_ADMINISTRATIVA"
+      ? { ...d, label: privatePetitionDeadlineLabel(d.label), bound_party_role: "ENTIDAD_PRIVADA" }
+      : d),
+  };
 }
 
 /** Business-days-remaining helper mirroring add_business_days_sql (skips weekends only — cheap client approximation). */

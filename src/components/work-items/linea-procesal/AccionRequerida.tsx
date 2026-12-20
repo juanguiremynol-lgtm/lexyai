@@ -247,7 +247,9 @@ export function AccionRequerida({ workItemId, workflowType, cgpPhase }: AccionRe
         {notOurs.length > 0 && (
           <div className="space-y-2 rounded-md border bg-muted/30 p-3">
             <p className="text-xs font-medium text-muted-foreground">
-              Términos de otras partes o del despacho — informativos
+              {notOurs.every((d) => attributionOf(d).attribution === "ENTIDAD_PRIVADA")
+                ? "Términos a cargo de la entidad privada"
+                : "Términos de otras partes o del despacho — informativos"}
             </p>
             {notOurs.map((d) => {
               const attr = attributionOf(d);
