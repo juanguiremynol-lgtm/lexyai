@@ -29030,6 +29030,14 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: number
       }
+      _estados_coverage_reconciliation_internal: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      _estados_coverage_summary_internal: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       _evaluate_peticion_system_events_core: {
         Args: Record<PropertyKey, never>
         Returns: Json
@@ -29380,6 +29388,7 @@ export type Database = {
         Returns: number
       }
       alert_title_is_generic: { Args: { p_title: string }; Returns: boolean }
+      app_catalog_access: { Args: Record<PropertyKey, never>; Returns: boolean }
       append_work_item_note: {
         Args: { _entry: string; _work_item: string }
         Returns: string

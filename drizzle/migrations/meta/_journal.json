@@ -890,6 +890,13 @@
       "when": 1797735148342,
       "tag": "0126_managed_apply_0125_noop",
       "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "7",
+      "when": 1797736417457,
+      "tag": "0127_andromeda_catalog_access_install_20261219",
+      "breakpoints": true
     }
   ]
 }
