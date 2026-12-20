@@ -1,4 +1,4 @@
-import { inJudicialRecess } from "../_shared/judicialRecess.ts";
+import { bogotaDateStamp, recessKind } from "../_shared/judicialRecess.ts";
 import { type TaskInput, taskNotificationArgs, taskOwnerNotificationArgs } from "./payloads.ts";
 
 type Task = TaskInput & { updated_at: string; organization_id: string | null };
@@ -43,6 +43,39 @@ function unchanged(t: Task, args: RequestArgs, n: Notice): boolean {
   return !("assigned_to" in data) && data.priority === args.p_metadata.priority;
 }
 
+// Ley 2578/2026 art. 6 and Ley 51/1983. The July holiday is missing from
+// the original seed. Use the observed Monday for reminder frequency only.
+function isJulyHoliday(stamp: number): boolean {
+  const year = new Date(stamp).getUTCFullYear();
+  const july9 = Date.UTC(year, 6, 9);
+  const untilMonday = (8 - new Date(july9).getUTCDay()) % 7;
+  return year >= 2026 && stamp === july9 + untilMonday * day;
+}
+
+// Read the shared national calendar at most once per run. No case-specific
+// suspension, user setting or judicial vacation row can silence other users.
+// deno-lint-ignore no-explicit-any
+async function reminderPolicy(db: any, stamp: number) {
+  const date = new Date(stamp);
+  const iso = date.toISOString().slice(0, 10);
+  const period = recessKind(stamp);
+  if (date.getUTCDay() === 0 || period === "HOLY_WEEK" || isJulyHoliday(stamp)) {
+    return { mode: "quiet", calendarUnavailable: false };
+  }
+  const standard = period === "YEAR_END" ? "weekly" : "daily";
+  try {
+    const { data, error } = await db.from("colombian_holidays").select("holiday_date")
+      .eq("holiday_date", iso).eq("is_judicial_vacation", false).limit(1)
+      .abortSignal(AbortSignal.timeout(3500));
+    if (error || !Array.isArray(data) || data.length > 1 ||
+        (data.length === 1 && data[0]?.holiday_date !== iso)) throw Error("CALENDAR_UNAVAILABLE");
+    return { mode: data.length ? "quiet" : standard, calendarUnavailable: false };
+  } catch {
+    // Never let a calendar outage block new reminders, escalations or hearings.
+    return { mode: standard, calendarUnavailable: true };
+  }
+}
+
 // Only a confirmed, persisted notice can defer a reminder. Missing history,
 // an incomplete page or a read failure keeps the normal notification route.
 // Match by recipient, task and work item, never by title alone.
@@ -52,12 +85,16 @@ export async function weeklyReminders(
 ) {
   const skip = new Set<string>();
   let incompleteBatches = 0;
-  if (inJudicialRecess(at)) {
-    // Bogotá is UTC-05 throughout this period. A notice on the same
-    // weekday last week is eligible again, regardless of cron jitter.
-    const today = new Date(at.getTime() - 5 * 3600000).toISOString().slice(0, 10);
-    const start = Date.parse(today + "T05:00:00Z") - 6 * day;
-    const candidates = tasks.filter(t => t.updated_at && t.id && t.owner_id && t.work_item_id);
+  const candidates = tasks.filter(t => t.updated_at && t.id && t.owner_id && t.work_item_id);
+  const stamp = bogotaDateStamp(at);
+  const { mode, calendarUnavailable } = candidates.length && Number.isFinite(stamp)
+    ? await reminderPolicy(db, stamp) : { mode: "not_evaluated", calendarUnavailable: false };
+  if (mode === "weekly" || mode === "quiet") {
+    // Quiet days override a seven-day anniversary and span the entire
+    // Palm Sunday to Easter interval. A 14-day lookback covers a full
+    // weekly interval plus an extra week, at most 750 daily task notices
+    // per batch including today and both recipients. Bogotá is UTC-05.
+    const start = stamp + 5 * 3600000 - (mode === "quiet" ? 14 : 6) * day;
     for (let i = 0; i < candidates.length; i += 25) {
       const batch = candidates.slice(i, i + 25);
       const users = new Set(batch.flatMap(t => [t.owner_id, t.assigned_to].filter(Boolean)));
@@ -90,5 +127,6 @@ export async function weeklyReminders(
       }
     }
   }
-  return { incompleteBatches, deferred: (args: RequestArgs) => skip.has(key(args.p_metadata.task_id, args.p_user_id)) };
+  return { mode, calendarUnavailable, incompleteBatches,
+    deferred: (args: RequestArgs) => skip.has(key(args.p_metadata.task_id, args.p_user_id)) };
 }

@@ -65,6 +65,28 @@ Deno.test("recess keeps filings, incomplete coverage and changed issues visible"
   assert.ok(!after.includes("Vacancia judicial"));
 });
 
+Deno.test("a single inline notice anticipates the right recess and preserves coverage and filings", () => {
+  for (const [date, title, end] of [
+    ["2027-03-21", "Mañana empieza la Semana Santa", "28 de marzo de 2027"],
+    ["2027-03-22", "Semana Santa hasta", "28 de marzo de 2027"],
+    ["2027-03-28", "Semana Santa hasta", "28 de marzo de 2027"],
+    ["2027-12-17", "Día de la Rama Judicial", "La vigilancia continúa"],
+    ["2027-12-19", "Mañana empieza la vacancia judicial", "10 de enero de 2028"],
+    ["2027-12-20", "Vacancia judicial hasta", "10 de enero de 2028"],
+    ["2028-01-10", "Vacancia judicial hasta", "10 de enero de 2028"],
+  ]) {
+    const html = buildDigestHtml({ ...base, windowTo: date + "T13:00:00Z" });
+    for (const phrase of [title, end, "Se incorpora memorial", "Cobertura por verificar"]) {
+      assert.ok(html.includes(phrase), date + " " + phrase);
+    }
+    assert.equal(html.match(/La vigilancia continúa/g)?.length, 1);
+    assert.doesNotMatch(html, /10 de enero de 2027/);
+  }
+  for (const date of ["2027-03-20", "2027-03-29", "2028-01-11"]) {
+    assert.doesNotMatch(buildDigestHtml({ ...base, windowTo: date + "T13:00:00Z" }), /La vigilancia continúa/);
+  }
+});
+
 Deno.test("Text-only clients keep the name, dates, warning and case when images are blocked", () => {
   const html = buildDigestHtml(base).replace(/<img [^>]+>/g, "");
   for (

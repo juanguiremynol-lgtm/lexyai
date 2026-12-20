@@ -3,14 +3,14 @@
  * 
  * Cron-driven edge function that evaluates time-based alerts:
  * - AUDIENCIA_PROXIMA: Hearings approaching within configured brackets (72h/24h/1h)
- * - TAREA_VENCIDA: Daily escalation, unchanged reminders weekly during collective recess
+ * - TAREA_VENCIDA: Evaluate daily. Defer unchanged reminders on quiet days.
  * 
  * Uses service_role key to call insert_notification() directly.
  * Dedupe keys follow build_dedupe_key() contract:
  *   hearing_reminder:{hearing_id}:{bracket}:{yyyy-mm-dd-HH}
  *   task_overdue:{task_id}:{yyyy-mm-dd}
  * 
- * Intended to run every 30 minutes via pg_cron.
+ * Scheduled daily via pg_cron at 07:40 America/Bogota.
  * Idempotent: dedupe keys ensure no duplicates across adjacent runs.
  */
 
@@ -20,7 +20,7 @@ import { buildEmailStats } from "./payloads.ts";
 import { canSkipEvaluation, evaluateAlerts, evaluationOutcome, newResults } from "./evaluate.ts";
 
 const corsHeaders = {
-  "X-Reminder-Revision": "20261219-weekly-1",
+  "X-Reminder-Revision": "20261219-calendar-2",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type",
@@ -97,6 +97,8 @@ Deno.serve(async (req) => {
       task_alerts_created: results.task_alerts_created,
       task_reminders_deferred: results.task_reminders_deferred,
       task_history_fallback_batches: results.task_history_fallback_batches,
+      task_reminder_mode: results.task_reminder_mode,
+      task_calendar_unavailable: results.task_calendar_unavailable,
     }, startedAt);
 
     const outcome = evaluationOutcome(results);

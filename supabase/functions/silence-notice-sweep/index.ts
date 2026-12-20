@@ -28,7 +28,7 @@ import {
 } from "../_shared/silenceNotice.ts";
 
 const corsHeaders = {
-  "X-Recess-Revision": "20261219-1",
+  "X-Recess-Revision": "20261219-calendar-2",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };

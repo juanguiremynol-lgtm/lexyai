@@ -1,5 +1,5 @@
 import { digestLogoUrl } from "../_shared/digestBrand.ts";
-import { inJudicialRecess } from "../_shared/judicialRecess.ts";
+import { calendarNote } from "../_shared/judicialRecess.ts";
 import { sourceGaps } from "../_shared/sourceRunQuality.ts";
 import { digestCoverageIncomplete } from "./content.ts";
 import {
@@ -13,7 +13,7 @@ import {
   type ProvidenciaCrossRef,
 } from "./types.ts";
 
-export const DIGEST_RENDERER_REVISION = "20261219-vacancia-v7";
+export const DIGEST_RENDERER_REVISION = "20261219-calendar-v8";
 
 const colors = { ink: "#0b243f", muted: "#4b6075", line: "#dce5ee", blue: "#075b82" };
 const timeZone = "America/Bogota";
@@ -375,6 +375,7 @@ h1{font-size:22px!important;line-height:27px!important}.inside{padding:18px 12px
 </style>`;
 
 export function buildDigestHtml(p: DigestPayload): string {
+  const calendar = calendarNote(new Date(p.windowTo));
   const updates = p.actuaciones.length + p.estados.length;
   const name = updates === 1 ? "1 novedad registrada" : `${updates} novedades registradas`;
   const own = p.deadlines.filter((r) => r.attribution === "PROPIO");
@@ -410,9 +411,7 @@ ${masthead(p)}
 <tr><td align="left" class="inside" style="padding:25px 30px 30px;color:${colors.ink};font-size:15px;line-height:21px;">
 <h1 style="margin:0;font:700 32px/38px ${serif};color:${colors.ink};letter-spacing:-.6px;">${esc(name)}</h1>
 ${line(esc(period))}
-${inJudicialRecess(new Date(p.windowTo))
-    ? line("Vacancia judicial hasta el 10 de enero de 2027 inclusive. La vigilancia continúa. Puede haber publicaciones durante este período.")
-    : ""}
+${calendar ? line(esc(calendar)) : ""}
 ${summary(p)}
 ${section("Alertas", operationalAlerts(p))}
 ${coverage(p)}

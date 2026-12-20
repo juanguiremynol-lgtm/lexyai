@@ -11,7 +11,7 @@ import { assessDailySyncChain } from "../_shared/dailySyncChainEvidence.ts";
 import { inJudicialRecess, quietLookback } from "../_shared/judicialRecess.ts";
 
 const corsHeaders = {
-  "X-Recess-Revision": "20261219-1",
+  "X-Recess-Revision": "20261219-calendar-2",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",

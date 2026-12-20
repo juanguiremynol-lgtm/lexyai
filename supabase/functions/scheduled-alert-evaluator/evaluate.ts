@@ -21,6 +21,8 @@ export function newResults() {
     task_alerts_created: 0,
     task_reminders_deferred: 0,
     task_history_fallback_batches: 0,
+    task_reminder_mode: "not_evaluated",
+    task_calendar_unavailable: false,
     notification_requests_accepted: 0,
     notification_requests_failed: 0,
     read_errors: [] as string[],
@@ -138,6 +140,8 @@ export async function evaluateAlerts(supabase: any, results: EvalResults, at = n
 
     const history = await weeklyReminders(supabase, overdueTasks, at);
     results.task_history_fallback_batches = history.incompleteBatches;
+    results.task_reminder_mode = history.mode;
+    results.task_calendar_unavailable = history.calendarUnavailable;
     for (const t of overdueTasks) {
       const [primary, owner] = taskRequests(t, at);
       if (history.deferred(primary)) {
