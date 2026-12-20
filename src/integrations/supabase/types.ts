@@ -29843,6 +29843,10 @@ export type Database = {
         Args: { p_from: string; p_to: string }
         Returns: number
       }
+      _peticion_initial_recipient: {
+        Args: { p_recipient_type: string }
+        Returns: string
+      }
       _peticion_insert_component_deadline: {
         Args: {
           p_anchor: string
@@ -31900,6 +31904,29 @@ export type Database = {
         Returns: Json
       }
       mcp_create_peticion_v2_availability: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      mcp_create_peticion_v3: {
+        Args: {
+          p_authority_name: string
+          p_authority_reference: string
+          p_channel: string
+          p_client_id: string
+          p_components: string[]
+          p_idempotency_key: string
+          p_outlook_evidence_id: string
+          p_peticionario: string
+          p_presented: boolean
+          p_presented_on: string
+          p_recipient_type: string
+          p_source: string
+          p_support: string
+          p_title: string
+        }
+        Returns: Json
+      }
+      mcp_create_peticion_v3_availability: {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
