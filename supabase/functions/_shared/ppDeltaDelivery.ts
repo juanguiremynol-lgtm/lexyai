@@ -132,7 +132,7 @@ export async function deliverPPDelta(db:any,w:Matter,day:string,articles?:string
     review_pending:!ok,scan_revision:articles?null:page.next,
     queued_count:queued,recovered_pairs:recovered,changed_rows:records.length,source_observed_at:page.proof?.observed??null,
     pp_window_confirmed:false,inventory_accounted:ok,more:page.next!==page.head,
-    origin:page.proof,acknowledged_revision:articles?null:ok?page.next:after};
+    origin:page.proof,origin_revision:page.head,acknowledged_revision:articles?null:ok?page.next:after};
 }
 
 // Establish an empty historical baseline only from two independent negative
@@ -234,7 +234,10 @@ export async function monitorDelta(db:any,w:Matter,day:string,source:'publicacio
   const fingerprinted=typeof baseline.inventory_fingerprint==='string';
   let inventory=null;
   if(strict && (baseline.verified!==true || fingerprinted)){
-    try { inventory=await compareStoredPP(db,w); }
+    const blockedDelivery = baseline.verified !== true && !result.ok && result.acknowledged_revision !== null
+      ? { cursor: result.acknowledged_revision, head: result.origin_revision }
+      : undefined;
+    try { inventory=await compareStoredPP(db,w,blockedDelivery); }
     catch(e) {
       if(e instanceof Error && e.message==='DELTA_INVENTORY_COMMIT_UNKNOWN') throw e;
       // A reader outage never creates evidence. A stored positive keeps its

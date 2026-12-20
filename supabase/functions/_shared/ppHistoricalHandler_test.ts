@@ -65,7 +65,7 @@ Deno.test({name:'historical replay through the real handler is scoped, idempoten
       const response=await handler!(new Request('https://edge-fixture.invalid',{method:'POST',
         headers:{'content-type':'application/json'},body:JSON.stringify({health_check:true})}));
       assert.equal(response.status,200);
-      assert.equal((await response.json()).revision,'pp-inventory-recovery-20261219-v3');
+      assert.equal((await response.json()).revision,'pp-pending-inventory-20261220-v4');
       assert.deepEqual(calls,[]);
     });
     await t.step('inserts one exact row, without a scraper POST, daily admission or freshness write',async()=>{
