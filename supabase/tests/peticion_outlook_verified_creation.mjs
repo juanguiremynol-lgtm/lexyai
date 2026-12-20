@@ -25,6 +25,8 @@ const init = async () => {
     CREATE TABLE public.work_item_deadlines(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),work_item_id uuid,owner_id uuid,organization_id uuid, deadline_type text,label text,description text,trigger_event text,trigger_date date,deadline_date date,business_days_count integer,status text,term_class text,anchor_kind text,anchor_source text,anchor_provenance_note text,supersedes_deadline_id uuid,deadline_status text,bound_party_role text,bound_party_source text,is_judge_side bool,requires_manual_review bool,calculation_meta jsonb,created_at timestamptz DEFAULT now(),closure_reason text,extension_validity text);
     CREATE TABLE public.work_item_tasks(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), work_item_id uuid, owner_id uuid, organization_id uuid, title text, description text, priority text, due_date timestamptz, template_key text, status text DEFAULT 'PENDIENTE');
     CREATE TABLE public.peticion_subtypes(code text PRIMARY KEY);
+    CREATE TABLE public.peticiones(id uuid PRIMARY KEY, owner_id uuid, recipient_type text);
+    GRANT SELECT ON public.peticiones TO authenticated, service_role;
     INSERT INTO public.peticion_subtypes VALUES ('GENERAL'),('DOCUMENTOS_INFORMACION'),('CONSULTA');
     ALTER TABLE public.alert_instances ADD COLUMN owner_id uuid, ADD COLUMN organization_id uuid, ADD COLUMN entity_id uuid, ADD COLUMN entity_type text, ADD COLUMN alert_type text, ADD COLUMN severity text, ADD COLUMN status text, ADD COLUMN title text, ADD COLUMN message text, ADD COLUMN payload jsonb, ADD COLUMN fingerprint text UNIQUE, ADD COLUMN resolved_at timestamptz, ADD COLUMN fired_at timestamptz DEFAULT now();
     INSERT INTO public.workflow_definitions VALUES ('PETICION',true,true);
@@ -36,6 +38,7 @@ const init = async () => {
   for (const table of ['peticion_work_item_state','peticion_events']) {
     await db.exec(base.match(new RegExp('CREATE TABLE IF NOT EXISTS public\\.' + table + '[\\s\\S]+?\\n\\);'))[0]);
   }
+  await db.exec("GRANT SELECT ON peticion_work_item_state, work_item_deadlines, colombian_holidays, alert_instances TO authenticated");
   await db.exec("INSERT INTO public.colombian_holidays VALUES ('2026-12-08','Inmaculada Concepción'),('2026-12-25','Navidad') ON CONFLICT DO NOTHING");
   for (const file of ['0106_peticion_operative_terms','0107_peticion_authority_alerts_mcp_create','0117_mcp_register_peticion_presentation']) {
     await db.exec(await sql('drizzle/migrations/' + file + '.sql'));
@@ -148,6 +151,55 @@ await db.exec("SET ROLE authenticated");
 const released=(await db.query(v2,[...args,evidence])).rows[0].result;
 assert.equal(released.work_item_id,result.work_item_id);
 await db.exec("RESET ROLE");
+
+const readStatus = async () => (await db.query(
+  "SELECT public.peticion_status($1, date '2026-12-19') AS result", [result.work_item_id],
+)).rows[0].result;
+const existingRecords = async () => (await db.query(`
+  SELECT jsonb_build_object(
+    'matter', (SELECT to_jsonb(w) FROM work_items w WHERE w.id=$1),
+    'state', (SELECT to_jsonb(s) FROM peticion_work_item_state s WHERE s.work_item_id=$1),
+    'terms', (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id) FROM work_item_deadlines d WHERE d.work_item_id=$1),
+    'events', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM peticion_events e WHERE e.work_item_id=$1),
+    'anchors', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.version) FROM peticion_anchor_versions a WHERE a.work_item_id=$1),
+    'evidence', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM peticion_outlook_evidence e WHERE e.work_item_id=$1)
+  ) AS snapshot`, [result.work_item_id])).rows[0].snapshot;
+const existingBefore = await existingRecords();
+const originalStatus = await readStatus();
+await db.exec(await sql('supabase/release/peticion_recipient_label_install_20261219.sql'));
+assert.equal((await readStatus()).terms[0].attribution, 'AUTORIDAD_ADMINISTRATIVA');
+await db.exec("SET ROLE anon");
+await assert.rejects(
+  db.query("SELECT public.peticion_set_recipient_type($1,'PARTICULAR')", [result.work_item_id]),
+  {code:'42501'},
+);
+await db.exec("RESET ROLE");
+await db.exec("SET ROLE authenticated");
+await assert.rejects(
+  db.query("SELECT public.peticion_set_recipient_type($1,'OTRO')", [result.work_item_id]),
+  {code:'22023'},
+);
+for (let i = 0; i < 2; i++) {
+  const updated = await db.query("SELECT public.peticion_set_recipient_type($1,'PARTICULAR') AS tipo", [result.work_item_id]);
+  assert.equal(updated.rows[0].tipo, 'PARTICULAR');
+}
+const privateStatus = await readStatus();
+await db.exec("RESET ROLE");
+assert.equal(privateStatus.recipient_type, 'PARTICULAR');
+assert.ok(privateStatus.terms.every((term) => term.attribution === 'ENTIDAD_PRIVADA'));
+const comparableStatus = ({recipient_type, terms, ...rest}) => ({
+  ...rest, terms: terms.map(({attribution, obligation_note, ...term}) => term),
+});
+assert.deepEqual(comparableStatus(privateStatus), comparableStatus(originalStatus));
+assert.deepEqual(await existingRecords(), existingBefore);
+await db.exec(await sql('supabase/release/peticion_recipient_label_rollback_20261219.sql'));
+assert.deepEqual(await readStatus(), originalStatus);
+assert.equal((await db.query(
+  "SELECT recipient_type FROM peticion_recipient_classification WHERE work_item_id=$1", [result.work_item_id],
+)).rows[0].recipient_type, 'PARTICULAR');
+assert.deepEqual(await existingRecords(), existingBefore);
+console.log({private_recipient_label:true, previous_dates_and_records_preserved:true, read_projection_rollback:true});
+
 await db.query("UPDATE auth.sessions SET scopes = 'andromeda:read' WHERE id = $1",[session]);
 await db.exec("SET ROLE authenticated");
 await assert.rejects(db.query(v2,[...args,evidence]), {code:'MCP01'});

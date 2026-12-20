@@ -349,13 +349,67 @@ function AuthorityForm({ workItem }: Props) {
   const set = (k: keyof AuthorityFormData) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
   return (
     <div className="space-y-3">
-      <h4 className="font-medium">Autoridad</h4>
+      <h4 className="font-medium">Destinatario</h4>
+      <RecipientTypeField key={workItem.id} workItemId={workItem.id} />
       <div className="grid gap-3 sm:grid-cols-3">
-        <div className="space-y-1"><Label>Autoridad</Label><Input value={form.authority_name} onChange={set("authority_name")} /></div>
+        <div className="space-y-1"><Label>Nombre</Label><Input value={form.authority_name} onChange={set("authority_name")} /></div>
         <div className="space-y-1"><Label>Dominio de correo</Label><Input value={form.authority_email_domain} onChange={set("authority_email_domain")} /></div>
         <div className="space-y-1"><Label>Radicado oficial (opcional)</Label><Input value={form.authority_radicado} onChange={set("authority_radicado")} placeholder="Pendiente" /></div>
       </div>
-      <Button variant="outline" onClick={() => save.mutate()} disabled={save.isPending}>Guardar datos de la autoridad</Button>
+      <Button variant="outline" onClick={() => save.mutate()} disabled={save.isPending}>Guardar datos del destinatario</Button>
+    </div>
+  );
+}
+
+function RecipientTypeField({ workItemId }: { workItemId: string }) {
+  const qc = useQueryClient();
+  const queryKey = ["peticion-recipient-type", workItemId];
+  const { data: stored, isPending, isError } = useQuery({
+    queryKey,
+    queryFn: async () => {
+      const { data, error } = await db.from("v_peticion_recipient_type").select("recipient_type")
+        .eq("work_item_id", workItemId).maybeSingle();
+      if (error) throw error;
+      return data?.recipient_type ?? null;
+    },
+  });
+  const [selected, setSelected] = useState<string | null>(null);
+  const value = selected ?? stored ?? "";
+  const save = useMutation({
+    mutationFn: async (recipientType: string) => {
+      const { data, error } = await db.rpc("peticion_set_recipient_type", {
+        p_work_item_id: workItemId,
+        p_recipient_type: recipientType,
+      });
+      if (error) throw new Error("No se pudo guardar el tipo de destinatario.");
+      if (data !== recipientType) throw new Error("No se confirmó el tipo de destinatario.");
+      return data;
+    },
+    onSuccess: (recipientType: string) => {
+      qc.setQueryData(queryKey, recipientType);
+      setSelected(null);
+      toast.success("Tipo de destinatario guardado");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  return (
+    <div className="flex flex-wrap items-end gap-3">
+      <div className="space-y-1">
+        <Label htmlFor="peticion-recipient-type">Tipo de destinatario</Label>
+        <Select value={value} onValueChange={setSelected} disabled={isPending || isError || save.isPending}>
+          <SelectTrigger id="peticion-recipient-type" className="min-w-48">
+            <SelectValue placeholder={isPending ? "Consultando…" : isError ? "Tipo no disponible" : "Sin clasificar"} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="PARTICULAR">Entidad privada</SelectItem>
+            <SelectItem value="AUTORIDAD">Autoridad administrativa</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <Button variant="outline" disabled={!selected || selected === stored || save.isPending}
+        onClick={() => { if (selected) save.mutate(selected); }}>
+        Guardar tipo de destinatario
+      </Button>
     </div>
   );
 }

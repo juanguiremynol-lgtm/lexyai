@@ -52,10 +52,11 @@ export function deadlineBucket(
 export function deadlineAttribution(row: {
   bound_party_role?: string | null;
   is_judge_side?: boolean | null;
-}): "CLIENTE" | "CONTRAPARTE" | "DESPACHO" | "AUTORIDAD_ADMINISTRATIVA" | "DESCONOCIDO" {
+  recipient_type?: string | null;
+}): "CLIENTE" | "CONTRAPARTE" | "DESPACHO" | "AUTORIDAD_ADMINISTRATIVA" | "ENTIDAD_PRIVADA" | "DESCONOCIDO" {
   const r = String(row.bound_party_role ?? "").toUpperCase();
-  // Petition response terms bind the administrative authority, never the judge or the client.
-  if (r === "AUTORIDAD_ADMINISTRATIVA") return "AUTORIDAD_ADMINISTRATIVA";
+  // The scheduler's petition role is shared; the visible party depends on the recorded recipient.
+  if (r === "AUTORIDAD_ADMINISTRATIVA") return row.recipient_type === "PARTICULAR" ? "ENTIDAD_PRIVADA" : r;
   if (row.is_judge_side) return "DESPACHO";
   if (!r) return "DESCONOCIDO";
   if (r.includes("CLIENT") || r.includes("PROPIO") || r.includes("MANDANTE")) return "CLIENTE";

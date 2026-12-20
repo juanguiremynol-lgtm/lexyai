@@ -28,6 +28,11 @@ describe("deadline attribution", () => {
   it("petition terms belong to the administrative authority, not the judge", () => {
     expect(deadlineAttribution({ bound_party_role: "AUTORIDAD_ADMINISTRATIVA", is_judge_side: false })).toBe("AUTORIDAD_ADMINISTRATIVA");
   });
+  it("uses a private entity label for an expressly classified private recipient", () => {
+    const internalRole = { bound_party_role: "AUTORIDAD_ADMINISTRATIVA", is_judge_side: false };
+    expect(deadlineAttribution({ ...internalRole, recipient_type: "PARTICULAR" })).toBe("ENTIDAD_PRIVADA");
+    expect(deadlineAttribution({ ...internalRole, recipient_type: "AUTORIDAD" })).toBe("AUTORIDAD_ADMINISTRATIVA");
+  });
   it("judicial judge-side terms are unchanged", () => {
     expect(deadlineAttribution({ bound_party_role: "JUEZ", is_judge_side: true })).toBe("DESPACHO");
   });

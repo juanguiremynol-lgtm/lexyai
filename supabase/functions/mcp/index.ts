@@ -1703,7 +1703,7 @@ function deadlineBucket(status, requiresManualReview) {
 }
 function deadlineAttribution(row) {
   const r = String(row.bound_party_role ?? "").toUpperCase();
-  if (r === "AUTORIDAD_ADMINISTRATIVA") return "AUTORIDAD_ADMINISTRATIVA";
+  if (r === "AUTORIDAD_ADMINISTRATIVA") return row.recipient_type === "PARTICULAR" ? "ENTIDAD_PRIVADA" : r;
   if (row.is_judge_side) return "DESPACHO";
   if (!r) return "DESCONOCIDO";
   if (r.includes("CLIENT") || r.includes("PROPIO") || r.includes("MANDANTE")) return "CLIENTE";
@@ -1726,7 +1726,7 @@ function deadlineUrgency(deadlineDate, today, businessDaysRemaining) {
 var list_deadlines_default = defineTool9({
   name: "list_deadlines",
   title: "T\xE9rminos procesales",
-  description: "Lists procedural deadlines (t\xE9rminos). By default only genuinely active deadlines are returned. Deadlines awaiting manual review (REQUIERE_REVISION_MANUAL and equivalents) are NOT active obligations \u2014 request them explicitly with status='pending_review' and never present them as live. Each row states who the term binds (CLIENTE / CONTRAPARTE / DESPACHO / AUTORIDAD_ADMINISTRATIVA / DESCONOCIDO); AUTORIDAD_ADMINISTRATIVA marks a petition response term owed by the entity \u2014 the lawyer's duty is only to evaluate tutela if it expires unanswered; DESCONOCIDO means the attribution is unknown, not the client's.",
+  description: "Lists procedural deadlines (t\xE9rminos). By default only genuinely active deadlines are returned. Deadlines awaiting manual review (REQUIERE_REVISION_MANUAL and equivalents) are not active obligations; request them with status='pending_review'. Each row states who the term binds (CLIENTE / CONTRAPARTE / DESPACHO / AUTORIDAD_ADMINISTRATIVA / ENTIDAD_PRIVADA / DESCONOCIDO). For petitions, the recorded recipient type determines whether the response is owed by a private entity.",
   inputSchema: {
     status: z9.enum(["pending", "pending_review", "all"]).optional().describe("Default: pending (solo activos)."),
     radicado: z9.string().trim().optional().describe("Limitar a un asunto por radicado (23 d\xEDgitos, con guiones, con espacios, base de 21 d\xEDgitos, 22 d\xEDgitos sin cero inicial o base+instancia)."),
@@ -1763,6 +1763,15 @@ var list_deadlines_default = defineTool9({
         (i) => [i.id, i]
       )
     );
+    const petitionIds = [...byId].filter(([, item]) => item.workflow_type === "PETICION").map(([id]) => id);
+    const recipientById = /* @__PURE__ */ new Map();
+    if (petitionIds.length > 0) {
+      const { data: recipients, error: recipientError } = await sb.from("v_peticion_recipient_type").select("work_item_id, recipient_type").in("work_item_id", petitionIds);
+      if (recipientError) return errorResult("No se pudo comprobar el tipo de destinatario de las peticiones.");
+      for (const { work_item_id, recipient_type } of recipients ?? []) {
+        if (work_item_id && recipient_type) recipientById.set(work_item_id, recipient_type);
+      }
+    }
     const dates = rows2.map((r) => String(r.deadline_date ?? "")).filter(Boolean).sort();
     const horizonEnd = dates[dates.length - 1] ?? today;
     const { data: holidayRows } = await sb.from("colombian_holidays").select("holiday_date").gte("holiday_date", dates[0] && dates[0] < today ? dates[0] : today).lte("holiday_date", horizonEnd > today ? horizonEnd : today);
@@ -1775,8 +1784,14 @@ var list_deadlines_default = defineTool9({
       const dd = row.deadline_date ? String(row.deadline_date).slice(0, 10) : null;
       const restantes = dd ? businessDaysBetween(today, dd, holidays) : null;
       const urgencia = deadlineUrgency(dd, today, restantes);
+      const atribucion = deadlineAttribution({
+        bound_party_role: row.bound_party_role,
+        is_judge_side: row.is_judge_side,
+        recipient_type: recipientById.get(String(row.work_item_id))
+      });
       return {
         ...row,
+        bound_party_role: atribucion === "ENTIDAD_PRIVADA" ? atribucion : row.bound_party_role,
         radicado: wi?.radicado ?? null,
         titulo,
         workflow_type: wi?.workflow_type ?? null,
@@ -1788,10 +1803,7 @@ var list_deadlines_default = defineTool9({
           row.status,
           row.requires_manual_review
         ),
-        atribucion: deadlineAttribution({
-          bound_party_role: row.bound_party_role,
-          is_judge_side: row.is_judge_side
-        }),
+        atribucion,
         atribucion_fuente: row.bound_party_source ?? null
       };
     });
@@ -5462,7 +5474,7 @@ var projectRef = "qvuukbqcvlnvmcvcruji";
 var mcp_default = defineMcp({
   name: "andromeda-mcp",
   title: "Andromeda Legal",
-  version: "0.8.16",
+  version: "0.8.17",
   instructions: [
     "Herramientas de Andromeda para abogados litigantes en Colombia. Todo el acceso est\xE1 restringido por RLS al usuario autenticado.",
     "Empieza por `get_user_context` para saber con qui\xE9n hablas y el tama\xF1o de su cartera.",
@@ -5494,7 +5506,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-16"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-17"
   }),
   tools: [
     get_user_context_default,

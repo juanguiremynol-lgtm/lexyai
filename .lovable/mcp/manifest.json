@@ -5,7 +5,7 @@
   "auth": {
     "type": "oauth",
     "issuer": "https://qvuukbqcvlnvmcvcruji.supabase.co/auth/v1",
-    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-16",
+    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-17",
     "accepted_audiences": [
       "authenticated"
     ]
@@ -13,7 +13,7 @@
   "mcp": {
     "server": {
       "name": "andromeda-mcp",
-      "version": "0.8.16",
+      "version": "0.8.17",
       "title": "Andromeda Legal"
     },
     "tools": [
@@ -364,7 +364,7 @@
       {
         "name": "list_deadlines",
         "title": "Términos procesales",
-        "description": "Lists procedural deadlines (términos). By default only genuinely active deadlines are returned. Deadlines awaiting manual review (REQUIERE_REVISION_MANUAL and equivalents) are NOT active obligations — request them explicitly with status='pending_review' and never present them as live. Each row states who the term binds (CLIENTE / CONTRAPARTE / DESPACHO / AUTORIDAD_ADMINISTRATIVA / DESCONOCIDO); AUTORIDAD_ADMINISTRATIVA marks a petition response term owed by the entity — the lawyer's duty is only to evaluate tutela if it expires unanswered; DESCONOCIDO means the attribution is unknown, not the client's.",
+        "description": "Lists procedural deadlines (términos). By default only genuinely active deadlines are returned. Deadlines awaiting manual review (REQUIERE_REVISION_MANUAL and equivalents) are not active obligations; request them with status='pending_review'. Each row states who the term binds (CLIENTE / CONTRAPARTE / DESPACHO / AUTORIDAD_ADMINISTRATIVA / ENTIDAD_PRIVADA / DESCONOCIDO). For petitions, the recorded recipient type determines whether the response is owed by a private entity.",
         "annotations": {
           "readOnlyHint": true,
           "idempotentHint": true,

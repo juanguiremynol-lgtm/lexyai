@@ -13,7 +13,7 @@ export default defineTool({
   name: "list_deadlines",
   title: "Términos procesales",
   description:
-    "Lists procedural deadlines (términos). By default only genuinely active deadlines are returned. Deadlines awaiting manual review (REQUIERE_REVISION_MANUAL and equivalents) are NOT active obligations — request them explicitly with status='pending_review' and never present them as live. Each row states who the term binds (CLIENTE / CONTRAPARTE / DESPACHO / AUTORIDAD_ADMINISTRATIVA / DESCONOCIDO); AUTORIDAD_ADMINISTRATIVA marks a petition response term owed by the entity — the lawyer's duty is only to evaluate tutela if it expires unanswered; DESCONOCIDO means the attribution is unknown, not the client's.",
+    "Lists procedural deadlines (términos). By default only genuinely active deadlines are returned. Deadlines awaiting manual review (REQUIERE_REVISION_MANUAL and equivalents) are not active obligations; request them with status='pending_review'. Each row states who the term binds (CLIENTE / CONTRAPARTE / DESPACHO / AUTORIDAD_ADMINISTRATIVA / ENTIDAD_PRIVADA / DESCONOCIDO). For petitions, the recorded recipient type determines whether the response is owed by a private entity.",
   inputSchema: {
     status: z.enum(["pending", "pending_review", "all"]).optional().describe("Default: pending (solo activos)."),
     radicado: z
@@ -77,6 +77,19 @@ export default defineTool({
       ),
     );
 
+    const petitionIds = [...byId].filter(([, item]) => item.workflow_type === "PETICION").map(([id]) => id);
+    const recipientById = new Map<string, string>();
+    if (petitionIds.length > 0) {
+      const { data: recipients, error: recipientError } = await sb
+        .from("v_peticion_recipient_type")
+        .select("work_item_id, recipient_type")
+        .in("work_item_id", petitionIds);
+      if (recipientError) return errorResult("No se pudo comprobar el tipo de destinatario de las peticiones.");
+      for (const { work_item_id, recipient_type } of recipients ?? []) {
+        if (work_item_id && recipient_type) recipientById.set(work_item_id, recipient_type);
+      }
+    }
+
     // Colombian holidays inside the relevant horizon (business-day countdown).
     const dates = rows.map((r) => String((r as { deadline_date?: string }).deadline_date ?? "")).filter(Boolean).sort();
     const horizonEnd = dates[dates.length - 1] ?? today;
@@ -100,8 +113,14 @@ export default defineTool({
       const restantes = dd ? businessDaysBetween(today, dd, holidays) : null;
       // Urgency comes from the calendar date; the business-day figure stays a count.
       const urgencia = deadlineUrgency(dd, today, restantes);
+      const atribucion = deadlineAttribution({
+        bound_party_role: row.bound_party_role as string | null,
+        is_judge_side: row.is_judge_side as boolean | null,
+        recipient_type: recipientById.get(String(row.work_item_id)),
+      });
       return {
         ...row,
+        bound_party_role: atribucion === "ENTIDAD_PRIVADA" ? atribucion : row.bound_party_role,
         radicado: wi?.radicado ?? null,
         titulo,
         workflow_type: wi?.workflow_type ?? null,
@@ -113,10 +132,7 @@ export default defineTool({
           row.status as string | null,
           row.requires_manual_review as boolean | null,
         ),
-        atribucion: deadlineAttribution({
-          bound_party_role: row.bound_party_role as string | null,
-          is_judge_side: row.is_judge_side as boolean | null,
-        }),
+        atribucion,
         atribucion_fuente: (row.bound_party_source as string | null) ?? null,
       };
     });
