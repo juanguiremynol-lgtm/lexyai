@@ -5,7 +5,7 @@
   "auth": {
     "type": "oauth",
     "issuer": "https://qvuukbqcvlnvmcvcruji.supabase.co/auth/v1",
-    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-17",
+    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-19",
     "accepted_audiences": [
       "authenticated"
     ]
@@ -13,7 +13,7 @@
   "mcp": {
     "server": {
       "name": "andromeda-mcp",
-      "version": "0.8.17",
+      "version": "0.8.19",
       "title": "Andromeda Legal"
     },
     "tools": [
@@ -1713,7 +1713,7 @@
       {
         "name": "create_peticion",
         "title": "Crear petición (con presentación)",
-        "description": "Creates a PETICION for a public or private recipient. A documented presentation and its provisional response terms are registered in the same transaction. Search first for the exact matter including archived and trashed matters. For an Outlook presentation supply the exact Sent Items reference and document version from the authorized record as outlook; the server verifies the message before creating the matter. Preserve the historical date in Bogota. A sent copy does not establish receipt or an official reference. Use an existing matter for reiterations and replies. With presented=false, creates a pending presentation without calculating terms. Requires the user's explicit instruction and manage access. Re-read with get_work_item.",
+        "description": "Creates a PETICION for a public or private recipient. Use recipient_type=ENTIDAD_PRIVADA for a confirmed private recipient or AUTORIDAD_ADMINISTRATIVA for a confirmed administrative authority. Omit it only when the type is unconfirmed. A documented presentation and its provisional response terms are registered in the same transaction. Search first for the exact matter including archived and trashed matters. For an Outlook presentation supply the exact Sent Items reference and document version from the authorized record as outlook; the server verifies the message before creating the matter. Preserve the historical date in Bogota. A sent copy does not establish receipt or an official reference. Use an existing matter for reiterations and replies. With presented=false, creates a pending presentation without calculating terms. Requires the user's explicit instruction and manage access. Re-read with get_work_item.",
         "annotations": {
           "readOnlyHint": false,
           "destructiveHint": false,
@@ -1741,6 +1741,14 @@
               "type": "string",
               "maxLength": 300,
               "description": "Nombre exacto del destinatario público o privado."
+            },
+            "recipient_type": {
+              "type": "string",
+              "enum": [
+                "ENTIDAD_PRIVADA",
+                "AUTORIDAD_ADMINISTRATIVA"
+              ],
+              "description": "Tipo confirmado del destinatario. Para una entidad privada usa ENTIDAD_PRIVADA. Omite el campo si aún no está confirmado."
             },
             "referencia_autoridad": {
               "type": "string",
