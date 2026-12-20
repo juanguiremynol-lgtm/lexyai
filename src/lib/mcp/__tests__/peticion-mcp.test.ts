@@ -44,6 +44,8 @@ describe("MCP Outlook presentation contract", () => {
     title: "Petición de información · Administración",
     presented: true,
     fecha_presentacion: "2025-11-12",
+    presentado_hoy_confirmado: undefined,
+    referencia_autoridad: undefined,
     canal: "EMAIL_OFICIAL",
     fuente: "OUTLOOK",
     soporte: "Envío conservado en Enviados.",
