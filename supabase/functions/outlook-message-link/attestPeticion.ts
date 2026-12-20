@@ -2,6 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { ConnectionRevokedError, corsHeaders, ensureAccessToken } from "../_shared/outlookGraph.ts";
 import { EvidenceError, evidenceConflict, sameEvidence, validateEvidenceInput, verifyGraphEvidence } from "./verifyPeticion.ts";
 import type { EvidenceRow } from "./verifyPeticion.ts";
+import { resolveSupabasePublicKey } from "../_shared/supabasePublicKey.ts";
 
 const CONNECTION_SELECT = "id,user_id,ms_account_email,access_token_cipher,access_token_nonce,refresh_token_cipher,refresh_token_nonce,token_expires_at,scopes,refresh_failure_count";
 const ATTESTATION_SELECT = "id,user_id,connection_id,client_id,message_id,internet_message_id,sent_at,recipient_email,authority_name,document_ref,document_version,windows_evidence_id,windows_evidence_sha256,sha256";
@@ -38,7 +39,10 @@ export async function attestPeticion(
       null, null, "RECONNECT_ANDROMEDA");
     const input = validateEvidenceInput(body);
     const url = runtime.env("SUPABASE_URL")!;
-    const userClient = createClient(url, runtime.env("SUPABASE_ANON_KEY")!, {
+    const publicKey = resolveSupabasePublicKey(runtime.env);
+    if (!publicKey) throw new EvidenceError(503, "PROVIDER_UNAVAILABLE", "OUTLOOK_PUBLIC_TRANSPORT_UNAVAILABLE",
+      "La conexión de Andrómeda para el cotejo no está disponible.", null, null, "REVIEW_CORRELATION_ID", true);
+    const userClient = createClient(url, publicKey, {
       global: { headers: { Authorization: `Bearer ${bearer}` }, fetch: runtime.fetch },
       auth: { persistSession: false, autoRefreshToken: false },
     });

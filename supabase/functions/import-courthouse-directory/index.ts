@@ -1,4 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { courthouseConfigurationUnavailable, courthouseImportAllowed, courthouseUserClient, resolveCourthouseCaller } from "../_shared/courthouseAuthorization.ts";
+import { forbidden, unauthorized } from "../_shared/callerIdentity.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -109,41 +111,42 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+  if (req.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Método no permitido" }), {
+      status: 405, headers: { ...corsHeaders, "Content-Type": "application/json", Allow: "POST, OPTIONS" },
+    });
+  }
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, serviceKey);
 
-    // Auth check: must be platform admin
-    const authHeader = req.headers.get("authorization");
-    if (authHeader) {
-      const token = authHeader.replace("Bearer ", "");
-      const { data: { user } } = await supabase.auth.getUser(token);
-      if (user) {
-        const { data: isAdmin } = await supabase.rpc("is_platform_admin");
-        // For service-role calls we skip this check
-      }
+    const caller = await resolveCourthouseCaller(req, serviceKey, supabase.auth, true);
+    if (caller.kind === "anon") return unauthorized(corsHeaders);
+    if (caller.kind === "user") {
+      const session = courthouseUserClient(supabaseUrl, caller);
+      if (!session) return courthouseConfigurationUnavailable(corsHeaders);
+      if (!await courthouseImportAllowed(session)) return forbidden(corsHeaders);
     }
 
-    // Parse body for optional JSON URL or inline data
-    let records: Record<string, string>[] = [];
-    const body = await req.json().catch(() => null);
-    
-    if (body?.records) {
-      records = body.records;
-    } else if (body?.json_url) {
-      const resp = await fetch(body.json_url);
-      records = await resp.json();
-    } else {
-      // Default: fetch from known location
-      const projectUrl = Deno.env.get("SUPABASE_URL")!;
-      // Expect records passed directly
+    // The platform UI fetches the shipped seed and submits its records inline.
+    // The privileged worker does not fetch a caller-supplied URL.
+    let body;
+    try {
+      body = await req.json();
+    } catch {
+      return new Response(JSON.stringify({ error: "JSON inválido" }), {
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (!Array.isArray(body?.records)) {
       return new Response(
-        JSON.stringify({ error: "Provide 'records' array or 'json_url' in request body" }),
+        JSON.stringify({ error: "Se requiere un arreglo de registros" }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+    const records: Record<string, string>[] = body.records;
 
     let inserted = 0;
     let skipped = 0;

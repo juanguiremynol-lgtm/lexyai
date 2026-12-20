@@ -1,4 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { resolveCourthouseCaller } from "../_shared/courthouseAuthorization.ts";
+import { unauthorized } from "../_shared/callerIdentity.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -16,14 +18,21 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+  if (req.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Método no permitido" }), {
+      status: 405, headers: { ...corsHeaders, "Content-Type": "application/json", Allow: "POST, OPTIONS" },
+    });
+  }
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
+    const caller = await resolveCourthouseCaller(req, supabaseServiceKey, supabase.auth, false);
+    if (caller.kind !== "service") return unauthorized(corsHeaders);
 
-    const body: BackfillRequest = req.method === "POST" ? await req.json() : {};
+    const body: BackfillRequest = await req.json();
     const dryRun = body.dry_run ?? false;
     const limit = body.limit ?? 100;
     const orgFilter = body.organization_id;
@@ -86,7 +95,7 @@ Deno.serve(async (req: Request) => {
             status: "would_resolve",
           });
         } else {
-          // Call resolve endpoint (server-to-server, no auth needed)
+          // Use the same authenticated service identity for the resolver.
           const resolveResponse = await fetch(`${supabaseUrl}/functions/v1/resolve-courthouse-email`, {
             method: "POST",
             headers: {

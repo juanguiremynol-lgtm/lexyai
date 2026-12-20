@@ -25,6 +25,7 @@ import { classifyAdministrativeEmail } from "../_shared/peticionEmailLinking.ts"
 import { authorizeAdminMailAction } from "./authorize.ts";
 import { buildAdminLinkRow, recordAdminEmailEvent } from "../_shared/peticionEmailEvents.ts";
 import { attestPeticion } from "./attestPeticion.ts";
+import { resolveSupabasePublicKey } from "../_shared/supabasePublicKey.ts";
 
 const SELECT =
   "id,subject,bodyPreview,from,sender,toRecipients,receivedDateTime,sentDateTime,hasAttachments,webLink,conversationId,internetMessageId";
@@ -63,13 +64,15 @@ if (import.meta.main) Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "JSON inválido" }, 400); }
   if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "JSON inválido" }, 400);
   if (body.action === "verify_peticion") return attestPeticion(req, body);
-  const caller = await resolveCaller(req);
+  const publicKey = resolveSupabasePublicKey();
+  if (!publicKey) return json({ error: "La conexión de Andrómeda no está disponible" }, 503);
+  const caller = await resolveCaller(req, publicKey);
   if (caller.kind !== "user") return json({ error: "No autenticado" }, 401);
   const v = validateBody(body);
   if (!v.ok) return json({ error: v.error }, 400);
 
   const url = Deno.env.get("SUPABASE_URL")!;
-  const userClient = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, {
+  const userClient = createClient(url, publicKey, {
     global: { headers: { Authorization: req.headers.get("Authorization")! } },
   });
   const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);

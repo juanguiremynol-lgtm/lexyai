@@ -1,4 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { courthouseConfigurationUnavailable, courthouseUserClient, courthouseWriteAllowed, ownsCourthouseWorkItem, resolveCourthouseCaller } from "../_shared/courthouseAuthorization.ts";
+import { forbidden, unauthorized } from "../_shared/callerIdentity.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -135,11 +137,23 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+  if (req.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Método no permitido" }), {
+      status: 405, headers: { ...corsHeaders, "Content-Type": "application/json", Allow: "POST, OPTIONS" },
+    });
+  }
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, serviceKey);
+    const caller = await resolveCourthouseCaller(req, serviceKey, supabase.auth, true);
+    if (caller.kind === "anon") return unauthorized(corsHeaders);
+    const workItemClient = caller.kind === "user"
+      ? courthouseUserClient(supabaseUrl, caller)
+      : supabase;
+    if (!workItemClient) return courthouseConfigurationUnavailable(corsHeaders);
+    if (caller.kind === "user" && !await courthouseWriteAllowed(workItemClient)) return forbidden(corsHeaders);
 
     const body = await req.json();
     const { work_item_id } = body;
@@ -152,18 +166,25 @@ Deno.serve(async (req) => {
     }
 
     // Fetch work item
-    const { data: workItem, error: wiErr } = await supabase
+    const { data: workItem, error: wiErr } = await workItemClient
       .from("work_items")
       .select("id, authority_name, authority_city, authority_department, authority_email, radicado, raw_courthouse_input, organization_id, owner_id, scraped_fields")
       .eq("id", work_item_id)
+      .is("deleted_at", null)
       .single();
 
-    if (wiErr || !workItem) {
+    if (wiErr || !workItem || !ownsCourthouseWorkItem(caller, workItem.owner_id)) {
       return new Response(
         JSON.stringify({ error: "Work item not found" }),
         { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+
+    const updateWorkItem = async (fields: Record<string, unknown>) => {
+      const { data, error } = await workItemClient.from("work_items").update(fields)
+        .eq("id", workItem.id).is("deleted_at", null).select("id").maybeSingle();
+      if (error || !data) throw new Error("No se pudo actualizar el expediente autorizado.");
+    };
 
     // Extract inputs
     const rawInput = workItem.raw_courthouse_input as Record<string, string> || {};
@@ -187,7 +208,7 @@ Deno.serve(async (req) => {
 
     // Store radicado analysis on work_item
     if (radicadoInput) {
-      await supabase.from("work_items").update({
+      await updateWorkItem({
         radicado_valid: radParsed.valid,
         radicado_blocks: radParsed.valid && radBlocks ? {
           dane: radBlocks.dane,
@@ -199,18 +220,18 @@ Deno.serve(async (req) => {
           recurso: radBlocks.recurso,
         } : null,
         updated_at: new Date().toISOString(),
-      }).eq("id", work_item_id);
+      });
     }
 
     if (!inputName && !inputCity && !inputDept && !codeNorm && !radParsed.valid) {
-      await supabase.from("work_items").update({
+      await updateWorkItem({
         resolution_method: "not_found",
         resolution_confidence: 0,
         courthouse_needs_review: false,
         resolution_candidates: null,
         resolved_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
-      }).eq("id", work_item_id);
+      });
 
       return new Response(
         JSON.stringify({ ok: true, method: "not_found", reason: "No input to match" }),
@@ -464,7 +485,7 @@ Deno.serve(async (req) => {
         resolved_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
-      await supabase.from("work_items").update(updateData).eq("id", work_item_id);
+      await updateWorkItem(updateData);
 
       if (workItem.organization_id) {
         await supabase.from("audit_logs").insert({
@@ -818,7 +839,7 @@ Deno.serve(async (req) => {
       updateData.authority_email = top1.email;
     }
 
-    await supabase.from("work_items").update(updateData).eq("id", work_item_id);
+    await updateWorkItem(updateData);
 
     // Write to work_item_email_events (trigger will sync work_items state machine)
     const emailEventStatus = eventType === 'CONFLICT_DETECTED' ? 'CONFLICT' : 

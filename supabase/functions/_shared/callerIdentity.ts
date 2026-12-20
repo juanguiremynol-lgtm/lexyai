@@ -14,17 +14,18 @@ export type Caller =
   | { kind: "anon" };
 
 const url = () => Deno.env.get("SUPABASE_URL")!;
-const anonKey = () => Deno.env.get("SUPABASE_ANON_KEY")!;
 const serviceKey = () => Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
 /** Resolve the caller from the Authorization header. Never trusts the body. */
-export async function resolveCaller(req: Request): Promise<Caller> {
+export async function resolveCaller(req: Request, publicTransportKey?: string): Promise<Caller> {
   const header = req.headers.get("Authorization") ?? "";
   const token = header.replace(/^Bearer\s+/i, "").trim();
   if (!token) return { kind: "anon" };
 
   try {
-    const client = createClient(url(), anonKey());
+    const publicKey = publicTransportKey ?? Deno.env.get("SUPABASE_ANON_KEY");
+    if (!publicKey) return { kind: "anon" };
+    const client = createClient(url(), publicKey);
     const { data, error } = await client.auth.getClaims(token);
     const claims = data?.claims as Record<string, unknown> | undefined;
     if (error || !claims) return { kind: "anon" };

@@ -154,7 +154,8 @@ Deno.test("reuses a committed receipt after response loss with the same identity
     assertEquals(init?.method, "GET");
     return Promise.resolve(Response.json([{ ...row, id: receiptId }]));
   };
-  const runtime = { env: (name: string) => name === "SUPABASE_URL" ? "https://supabase.example" : "test-key", fetch: fetchMock };
+  const config: Record<string, string> = { SUPABASE_URL: "https://supabase.example", SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", SUPABASE_SERVICE_ROLE_KEY: "test-service" };
+  const runtime = { env: (name: string) => config[name], fetch: fetchMock };
   const request = new Request("https://supabase.example/functions/v1/outlook-message-link", { headers: { Authorization: "Bearer auth-token" } });
   const reply = await attestPeticion(request, payload, runtime);
   const result = await reply.json();
@@ -176,10 +177,25 @@ Deno.test("rejects a read-only MCP connection before any mailbox or attestation 
     paths.push(path);
     return Promise.resolve(Response.json(path === "/auth/v1/user" ? { id: userId } : "read"));
   };
-  const runtime = { env: (name: string) => name === "SUPABASE_URL" ? "https://supabase.example" : "test-key", fetch: fetchMock };
+  const config: Record<string, string> = { SUPABASE_URL: "https://supabase.example", SUPABASE_PUBLISHABLE_KEYS: '{"default":"sb_publishable_test"}' };
+  const runtime = { env: (name: string) => config[name], fetch: fetchMock };
   const request = new Request("https://supabase.example/functions/v1/outlook-message-link", { headers: { Authorization: "Bearer auth-token" } });
   const reply = await attestPeticion(request, payload, runtime);
   assertEquals(reply.status, 403);
   assertEquals((await reply.json()).rule, "MCP_MANAGE_REQUIRED");
   assertEquals(paths, ["/auth/v1/user", "/rest/v1/rpc/mcp_access_level"]);
+});
+
+Deno.test("Outlook attestation fails closed when the runtime only provides a service key", async () => {
+  const paths: string[] = [];
+  const fetchMock: typeof fetch = (input) => {
+    paths.push(String(input));
+    return Promise.resolve(Response.json({}));
+  };
+  const config: Record<string, string> = { SUPABASE_URL: "https://supabase.example", SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test_only" };
+  const request = new Request("https://supabase.example/functions/v1/outlook-message-link", { headers: { Authorization: "Bearer auth-token" } });
+  const reply = await attestPeticion(request, payload, { env: name => config[name], fetch: fetchMock });
+  assertEquals(reply.status, 503);
+  assertEquals((await reply.json()).rule, "OUTLOOK_PUBLIC_TRANSPORT_UNAVAILABLE");
+  assertEquals(paths, []);
 });
