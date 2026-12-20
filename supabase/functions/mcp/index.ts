@@ -217,11 +217,11 @@ function supabasePublishableKey() {
   if (legacy) return legacy;
   throw new Error("Clave p\xFAblica del backend no configurada en el runtime MCP");
 }
-function sbForUser(ctx) {
+function sbForUser(ctx, transport) {
   const token = ctx.getToken();
   if (!token) throw new Error("sbForUser requiere un token OAuth verificado");
   return createClient(supabaseProjectUrl(), supabasePublishableKey(), {
-    global: { headers: { Authorization: `Bearer ${token}` } },
+    global: { headers: { Authorization: `Bearer ${token}` }, fetch: transport },
     auth: { persistSession: false, autoRefreshToken: false }
   });
 }
@@ -4045,6 +4045,8 @@ var get_capabilities_default = defineTool36({
       available: peticionTool?.available === true,
       execution_available: peticionTool?.execution_available === true
     };
+    const outlook = await settleQuery(() => sb.rpc("mcp_create_peticion_v2_availability"));
+    const outlookTool = outlook.ok ? outlook.data : null;
     const followup = await settleQuery(() => sb.rpc("mcp_formal_followup_availability"));
     const formal = followup.ok ? followup.data : null;
     a.tools.record_formal_followup = {
@@ -4065,6 +4067,10 @@ var get_capabilities_default = defineTool36({
         has_manage_grant: hasGrant,
         manage_tools: available,
         tool_availability: a.tools,
+        petition_availability: {
+          outlook_create_rpc: hasGrant && outlookTool?.available === true,
+          outlook_create_rpc_execution: outlookTool?.execution_available === true
+        },
         correction_availability: {
           add_hearing_existing: hasGrant && a.tools.correct_hearing?.available === true,
           update_work_item_reclassification: hasGrant && a.tools.reclassify_work_item?.available === true
@@ -4398,6 +4404,235 @@ var create_work_item_default = defineTool38({
 init_define_import_meta_env();
 import { defineTool as defineTool39 } from "npm:@lovable.dev/mcp-js@0.20.1";
 import { z as z34 } from "npm:zod@^3.25.76";
+
+// src/lib/mcp/petition-operation.ts
+init_define_import_meta_env();
+var REQUEST_RULES = {
+  FECHA_PRESENTACION_REQUERIDA: ["fecha_presentacion", "fecha YYYY-MM-DD o confirmaci\xF3n expl\xEDcita de hoy", "Indica la fecha real de la presentaci\xF3n."],
+  PRESENTACION_NO_CONFIRMADA: ["presented", "true con fecha o false sin fecha", "Confirma que la petici\xF3n se present\xF3."],
+  FECHA_PRESENTACION_FUTURA: ["fecha_presentacion", "fecha en America/Bogota hasta hoy", "La fecha de presentaci\xF3n es futura en Colombia."],
+  FECHA_PRESENTACION_INVALIDA: ["fecha_presentacion", "fecha v\xE1lida entre 2000-01-01 y hoy en America/Bogota", "La fecha de presentaci\xF3n est\xE1 fuera del intervalo admitido."],
+  CANAL_INVALIDO: ["canal", "EMAIL_OFICIAL | PLATAFORMA | OTRO", "Indica el canal que acredita el soporte."],
+  ORIGEN_INVALIDO: ["fuente", "OUTLOOK | PLATAFORMA | USUARIO_DECLARADO", "Indica la fuente de la fecha."],
+  SOPORTE_REQUERIDO: ["soporte", "referencia breve y verificable del original", "Indica un soporte de la presentaci\xF3n."],
+  COMPONENTES_REQUERIDOS: ["componentes", "uno o m\xE1s componentes del cat\xE1logo", "Indica los componentes de la petici\xF3n."],
+  COMPONENTES_INVALIDOS: ["componentes", "DOCUMENTOS_INFORMACION | GENERAL_INTERVENCION | CONSULTA | ESPECIAL", "Revisa los componentes de la petici\xF3n."],
+  REFERENCIA_DEMASIADO_LARGA: ["referencia_autoridad", "texto de hasta 120 caracteres", "Conserva la referencia entregada por el destinatario."]
+};
+var EVIDENCE_RULES = /* @__PURE__ */ new Set([
+  "OUTLOOK_REQUIERE_CORREO_VINCULADO",
+  "CORREO_NO_VINCULADO_AL_ASUNTO",
+  "OUTLOOK_EVIDENCE_REQUIRED",
+  "OUTLOOK_EVIDENCE_NOT_FOUND",
+  "OUTLOOK_REQUIERE_EVIDENCIA_VERIFICADA",
+  "EVIDENCIA_OUTLOOK_NO_DISPONIBLE"
+]);
+var IDENTITY_RULES = /* @__PURE__ */ new Set([
+  "PETICION_EXISTENTE_NO_COTEJADA",
+  "PRESENTACION_YA_REGISTRADA_REQUIERE_REVISION",
+  "EVIDENCIA_OUTLOOK_FECHA_INCOMPATIBLE",
+  "EVIDENCIA_OUTLOOK_IDENTIDAD_INCOMPATIBLE",
+  "EVIDENCIA_OUTLOOK_MULTIPLES_ASUNTOS",
+  "PETICION_EXISTENTE_NO_ACTIVA"
+]);
+function retryAfterSeconds(value, now = Date.now()) {
+  if (!value) return void 0;
+  const parsed = /^\d+$/.test(value) ? Number(value) : Math.ceil((Date.parse(value) - now) / 1e3);
+  return Number.isSafeInteger(parsed) ? Math.max(0, parsed) : void 0;
+}
+function petitionDateRule(value, today) {
+  const time = /* @__PURE__ */ new Date(`${value}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(time.valueOf()) || time.toISOString().slice(0, 10) !== value || value < "2000-01-01") {
+    return "FECHA_PRESENTACION_INVALIDA";
+  }
+  return value > today ? "FECHA_PRESENTACION_FUTURA" : null;
+}
+function petitionOperation(operation) {
+  const correlationId = crypto.randomUUID();
+  let retryAfter;
+  let stage = "AUTHORIZATION";
+  let evidenceVerified = false;
+  function fail(at, diagnostic) {
+    const result = {
+      ok: false,
+      operation,
+      stage: at,
+      retryable: false,
+      safe_to_retry: false,
+      partial_effects: false,
+      ...diagnostic,
+      evidence_verified: evidenceVerified,
+      correlation_id: correlationId
+    };
+    console.warn("[mcp:petition]", JSON.stringify({
+      correlation_id: correlationId,
+      operation,
+      stage: at,
+      rule: result.rule,
+      error_code: result.error_code,
+      signal: result.signal,
+      upstream_correlation_id: result.upstream_correlation_id
+    }));
+    return textResult(result.message, result);
+  }
+  function invalid(rule, receivedType = "undefined") {
+    const [field, expected_type, message] = REQUEST_RULES[rule];
+    return fail("DOMAIN_VALIDATION", {
+      error_code: "INVALID_ARGUMENT",
+      rule,
+      field,
+      received_type: receivedType,
+      expected_type,
+      message,
+      required_action: "CORREGIR_ARGUMENTOS",
+      retryable: true,
+      safe_to_retry: true
+    });
+  }
+  function failure(at, error, status) {
+    const record = error && typeof error === "object" ? error : {};
+    const backend = classifyBackendFailure(error, status);
+    const sqlstate = backend.signal;
+    const code = typeof record.code === "string" ? record.code : null;
+    const rule = typeof record.message === "string" ? record.message.split(":", 1)[0] : "";
+    const mutationUncertain = at === "DATABASE";
+    const retry = {
+      retryable: true,
+      safe_to_retry: true,
+      partial_effects: mutationUncertain ? "UNKNOWN" : false,
+      ...retryAfter === void 0 ? {} : { retry_after_seconds: retryAfter }
+    };
+    if (status === 429) return fail(at, {
+      ...retry,
+      error_code: "RATE_LIMITED",
+      rule: "HTTP_429",
+      signal: "HTTP_429",
+      message: "El proveedor limit\xF3 temporalmente las solicitudes.",
+      required_action: "ESPERAR_RETRY_AFTER_Y_REINTENTAR_MISMA_CLAVE"
+    });
+    if (code === "MCP01" || code === "42501" || status === 403) return fail("AUTHORIZATION", {
+      error_code: "PERMISSION_DENIED",
+      rule: "MANAGEMENT_OR_OWNERSHIP_REQUIRED",
+      signal: sqlstate,
+      message: "La conexi\xF3n carece de permiso efectivo para esta operaci\xF3n.",
+      required_action: "COMPROBAR_PERMISO_Y_TITULARIDAD"
+    });
+    if (status === 401 || backend.kind === "AUTH_REQUIRED") return fail("AUTHORIZATION", {
+      error_code: "AUTH_REQUIRED",
+      rule: "SESSION_NOT_VERIFIED",
+      signal: sqlstate,
+      message: "La conexi\xF3n no pudo acreditar la sesi\xF3n de Andr\xF3meda.",
+      required_action: "RESTABLECER_SESION"
+    });
+    if (["PGRST202", "PGRST203", "42883"].includes(sqlstate)) return fail(at, {
+      error_code: "SCHEMA_UNAVAILABLE",
+      rule: "RPC_CONTRACT_UNAVAILABLE",
+      signal: sqlstate,
+      message: "La funci\xF3n de datos publicada no coincide con el contrato de esta operaci\xF3n.",
+      required_action: "COTEJAR_VERSION_FIRMA_Y_CACHE_POSTGREST"
+    });
+    if (at === "OUTLOOK_EVIDENCE" && status === 404 || EVIDENCE_RULES.has(rule)) return fail(at, {
+      error_code: "PENDING_EVIDENCE",
+      rule: EVIDENCE_RULES.has(rule) ? rule : "OUTLOOK_EVIDENCE_NOT_FOUND",
+      field: operation === "create_peticion" ? "outlook" : "email_link_id",
+      expected_type: "correo enviado y vinculado a la petici\xF3n exacta",
+      message: "No se encontr\xF3 un correo verificable para esta presentaci\xF3n.",
+      required_action: "COTEJAR_ORIGINAL_DE_ENVIADOS_Y_REINTENTAR",
+      retryable: true,
+      safe_to_retry: true,
+      signal: status === 404 ? "HTTP_404" : sqlstate
+    });
+    if (backend.kind === "BACKEND_UNAVAILABLE" || status === 0 || status === 404) return fail(at, {
+      ...retry,
+      error_code: "PROVIDER_UNAVAILABLE",
+      rule: "PROVIDER_REQUEST_UNCERTAIN",
+      signal: sqlstate,
+      message: "El proveedor no confirm\xF3 el resultado de la operaci\xF3n.",
+      required_action: "CONCILIAR_Y_REINTENTAR_MISMA_CLAVE"
+    });
+    if (code === "MCP04" || code === "P0002") return fail(at, {
+      error_code: "NOT_FOUND_OR_NO_ACCESS",
+      rule: "RECORD_NOT_VISIBLE",
+      signal: sqlstate,
+      message: "El registro no est\xE1 disponible para esta conexi\xF3n.",
+      required_action: "COTEJAR_CLIENTE_Y_ASUNTO"
+    });
+    if (IDENTITY_RULES.has(rule)) return fail(at, {
+      error_code: "IDENTITY_CONFLICT",
+      rule,
+      signal: sqlstate,
+      field: operation === "create_peticion" ? "outlook" : "work_item_id",
+      message: "La identidad o la presentaci\xF3n registrada difiere de esta solicitud.",
+      required_action: "RELEER_ASUNTO_Y_REVISAR_ANTES_DE_MODIFICAR"
+    });
+    if (code === "MCP09" || code === "23505" || code === "40001") return fail(at, {
+      error_code: code === "23505" || rule.startsWith("DUPLICATE") ? "DUPLICATE" : "CONFLICT",
+      rule: "RECONCILIATION_REQUIRED",
+      signal: sqlstate,
+      message: "Hay un registro o intento previo que requiere cotejo.",
+      required_action: "CONCILIAR_IDENTIDAD_Y_CLAVE_ANTES_DE_REPETIR"
+    });
+    if (Object.prototype.hasOwnProperty.call(REQUEST_RULES, rule)) return invalid(rule, "string");
+    if (code === "22007" || code === "22008") return invalid("FECHA_PRESENTACION_INVALIDA", "string");
+    if (code === "MCP22" || code === "22023") return fail(at, {
+      error_code: "INVALID_ARGUMENT",
+      rule: "DATABASE_DOMAIN_VALIDATION",
+      signal: sqlstate,
+      message: "La base de datos rechaz\xF3 la combinaci\xF3n de datos de la petici\xF3n.",
+      required_action: "COTEJAR_IDENTIDAD_FECHA_Y_SOPORTE",
+      safe_to_retry: true
+    });
+    return fail(at, {
+      error_code: "INTERNAL_ERROR",
+      rule: "UNCLASSIFIED_FAILURE",
+      signal: sqlstate,
+      partial_effects: mutationUncertain && !code ? "UNKNOWN" : false,
+      message: "No se confirm\xF3 el resultado de la operaci\xF3n.",
+      required_action: "CONCILIAR_Y_CONSULTAR_REGISTROS_CON_CORRELATION_ID"
+    });
+  }
+  async function authorize(ctx) {
+    stage = "AUTHORIZATION";
+    if (!ctx.isAuthenticated()) return { error: failure(stage, null, 401) };
+    const sb = sbForUser(ctx, async (input, init) => {
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : void 0));
+      headers.set("X-Correlation-Id", correlationId);
+      const result = await fetch(input, { ...init, headers });
+      retryAfter = retryAfterSeconds(result.headers.get("Retry-After"));
+      return result;
+    });
+    const response = await sb.rpc("mcp_access_level");
+    if (response.error) return { error: failure(stage, response.error, response.status) };
+    if (response.data !== "manage" && response.data !== "first_party") return {
+      error: fail(stage, {
+        error_code: "PERMISSION_DENIED",
+        rule: "MANAGEMENT_REQUIRED",
+        message: MANAGE_REQUIRED,
+        required_action: "COMPROBAR_PERMISO_DE_GESTION"
+      })
+    };
+    return { sb };
+  }
+  return {
+    correlationId,
+    fail,
+    invalid,
+    failure,
+    authorize,
+    at: (next) => {
+      stage = next;
+    },
+    evidenceVerified: () => {
+      evidenceVerified = true;
+    },
+    retryAfter: (header) => {
+      retryAfter = retryAfterSeconds(header);
+    },
+    unexpected: (error) => failure(stage, error)
+  };
+}
+
+// src/lib/mcp/tools/create-peticion.ts
 var PETICION_COMPONENTS = ["DOCUMENTOS_INFORMACION", "GENERAL_INTERVENCION", "CONSULTA", "ESPECIAL"];
 function resolvePresentationDate(args, today) {
   if (!args.presented) {
@@ -4413,49 +4648,194 @@ function resolvePresentationDate(args, today) {
 var create_peticion_default = defineTool39({
   name: "create_peticion",
   title: "Crear petici\xF3n (con presentaci\xF3n)",
-  description: "Creates a PETICION matter and, when it was already presented, registers the documented presentation and computes the authority's response terms (10/15/30 business days per component, administrative calendar) in ONE atomic, idempotent database transaction. Without a presentation it creates a draft with status FECHA_PRESENTACION_PENDIENTE and an informative task \u2014 never a fictitious term. Requires the user's explicit instruction and a manage grant. Use after the petition was REALLY sent through an official email/portal: keep the send date and support, search first for an existing matter (reference, client, authority, trash) and never duplicate; no receipt/acknowledgement is required to start the terms (next business day = day 1). Never for drafts, nor for reiterations or replies of an existing petition. Re-read with get_work_item afterwards.",
+  description: "Creates a PETICION for a public or private recipient. A documented presentation and its provisional response terms are registered in the same transaction. Search first for the exact matter including archived and trashed matters. For an Outlook presentation supply the exact Sent Items reference and document version from the authorized record as outlook; the server verifies the message before creating the matter. Preserve the historical date in Bogota. A sent copy does not establish receipt or an official reference. Use an existing matter for reiterations and replies. With presented=false, creates a pending presentation without calculating terms. Requires the user's explicit instruction and manage access. Re-read with get_work_item.",
   inputSchema: {
     title: z34.string().trim().max(300).optional(),
     client_id: z34.string().uuid().optional().describe("Cliente propio del usuario."),
     peticionario: z34.string().trim().max(1e3).optional().describe("Quien presenta la petici\xF3n."),
-    authority_name: z34.string().trim().max(300).optional().describe("Autoridad administrativa destinataria."),
+    authority_name: z34.string().trim().max(300).optional().describe("Nombre exacto del destinatario p\xFAblico o privado."),
     referencia_autoridad: z34.string().trim().max(120).optional().describe("Radicado o referencia administrativa tal como la dio la entidad (no es un radicado judicial; no se rellena con ceros)."),
     presented: z34.boolean().describe("true solo si la petici\xF3n YA fue presentada por un canal v\xE1lido."),
-    fecha_presentacion: z34.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Fecha de presentaci\xF3n YYYY-MM-DD (Bogot\xE1)."),
+    fecha_presentacion: z34.string().optional().describe("Fecha de presentaci\xF3n YYYY-MM-DD en Bogot\xE1. Admite fechas hist\xF3ricas."),
     presentado_hoy_confirmado: z34.boolean().optional().describe("Usar solo si el usuario confirm\xF3 expresamente que se present\xF3 hoy."),
     canal: z34.enum(["EMAIL_OFICIAL", "PLATAFORMA", "OTRO"]).optional(),
     fuente: z34.enum(["USUARIO_DECLARADO", "OUTLOOK", "PLATAFORMA"]).optional().describe("De d\xF3nde sale la fecha."),
-    soporte: z34.string().trim().max(900).optional().describe("Descripci\xF3n del soporte (correo enviado, recibo del portal\u2026)."),
+    soporte: z34.string().trim().optional().describe("Referencia verificable del soporte, hasta 900 caracteres. Usa la referencia estable del original si el enlace es extenso."),
     componentes: z34.array(z34.enum(PETICION_COMPONENTS)).max(4).optional().describe("Partes de la petici\xF3n: documentos/informaci\xF3n (10), general/intervenci\xF3n (15), consulta (30), especial (revisi\xF3n manual)."),
+    outlook: z34.object({
+      message_id: z34.string().min(1).max(1024).optional().describe("ID exacto del mensaje en Microsoft Graph."),
+      internet_message_id: z34.string().min(1).max(1024).optional().describe("Message-ID exacto del correo original, si se obtuvo del env\xEDo."),
+      recipient_email: z34.string().trim().email().max(320),
+      document_ref: z34.string().regex(/^LEX-DOC-\d{6}$/i).optional(),
+      document_version: z34.string().regex(/^V\d{3}$/i).optional(),
+      windows_evidence_id: z34.string().uuid().optional().describe("Recibo institucional del EML, cuando est\xE9 disponible."),
+      evidence_sha256: z34.string().regex(/^[a-f0-9]{64}$/i).optional().describe("Huella del EML institucional cotejado, si existe.")
+    }).optional().describe("Obligatorio para OUTLOOK: toma los datos del original en Enviados o del recibo institucional exacto. Usa message_id o internet_message_id. Si existe LEX-DOC, incluye su n\xFAmero y versi\xF3n juntos."),
     idempotency_key: z34.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
   },
   annotations: { ...MANAGE_ANNOTATIONS },
   handler: async (args, ctx) => {
-    const denied = await requireWriteScope(ctx);
-    if (denied) return errorResult(denied);
-    const resolved = resolvePresentationDate(args, bogotaToday());
-    if (resolved.error) return errorResult(resolved.error);
-    if (args.presented && (!args.canal || !args.fuente || !args.soporte || !args.componentes?.length)) {
-      return errorResult("Para una petici\xF3n presentada indica canal, fuente, soporte y al menos un componente.");
+    const op = petitionOperation("create_peticion");
+    try {
+      const auth2 = await op.authorize(ctx);
+      if (auth2.error) return auth2.error;
+      const today = bogotaToday();
+      const resolved = resolvePresentationDate(args, today);
+      if (resolved.error) return op.invalid(args.presented ? "FECHA_PRESENTACION_REQUERIDA" : "PRESENTACION_NO_CONFIRMADA");
+      const dateRule = resolved.date && petitionDateRule(resolved.date, today);
+      if (dateRule) return op.invalid(dateRule, "string");
+      if (args.soporte && args.soporte.length > 900) return op.fail("DOMAIN_VALIDATION", {
+        error_code: "INVALID_ARGUMENT",
+        field: "soporte",
+        rule: "SOPORTE_MAX_900",
+        received_type: "string",
+        expected_type: "texto de hasta 900 caracteres",
+        message: "El soporte supera 900 caracteres. Conserva el original y usa su referencia estable.",
+        required_action: "USAR_REFERENCIA_VERIFICABLE_DEL_ORIGINAL",
+        retryable: true,
+        safe_to_retry: true
+      });
+      if (args.presented) {
+        if (!args.canal) return op.invalid("CANAL_INVALIDO");
+        if (!args.fuente) return op.invalid("ORIGEN_INVALIDO");
+        if (!args.soporte) return op.invalid("SOPORTE_REQUERIDO");
+        if (!args.componentes?.length) return op.invalid("COMPONENTES_REQUERIDOS");
+      }
+      const isOutlook = args.presented && args.fuente === "OUTLOOK";
+      if (!isOutlook && args.outlook) return op.fail("DOMAIN_VALIDATION", {
+        error_code: "INVALID_ARGUMENT",
+        rule: "OUTLOOK_PRESENTATION_ONLY",
+        field: "outlook",
+        received_type: "object",
+        expected_type: "omitido si no hay presentaci\xF3n por Outlook",
+        message: "La referencia de Enviados corresponde a una presentaci\xF3n documentada por Outlook.",
+        required_action: "COTEJAR_FUENTE_Y_PRESENTACION",
+        retryable: true,
+        safe_to_retry: true
+      });
+      let outlookEvidenceId = null;
+      if (isOutlook) {
+        if (args.canal !== "EMAIL_OFICIAL") return op.invalid("CANAL_INVALIDO", "string");
+        if (!args.client_id || !args.authority_name) return op.fail("DOMAIN_VALIDATION", {
+          error_code: "INVALID_ARGUMENT",
+          rule: "OUTLOOK_IDENTITY_REQUIRED",
+          field: !args.client_id ? "client_id" : "authority_name",
+          received_type: "undefined",
+          expected_type: !args.client_id ? "UUID del cliente cotejado" : "nombre exacto del destinatario",
+          message: "Identifica el cliente can\xF3nico y el destinatario del env\xEDo.",
+          required_action: "COTEJAR_CLIENTE_Y_DESTINATARIO",
+          retryable: true,
+          safe_to_retry: true
+        });
+        if (!args.outlook || !(args.outlook.message_id || args.outlook.internet_message_id)) {
+          return op.fail("OUTLOOK_EVIDENCE", {
+            error_code: "PENDING_EVIDENCE",
+            rule: "OUTLOOK_EVIDENCE_REQUIRED",
+            field: "outlook",
+            received_type: args.outlook ? "object" : "undefined",
+            expected_type: "original exacto de Enviados y destinatario",
+            message: "La presentaci\xF3n por Outlook requiere verificar el mensaje original de Enviados.",
+            required_action: "RESOLVER_ORIGINAL_EN_OUTLOOK_O_RECIBO_WINDOWS",
+            retryable: true,
+            safe_to_retry: true
+          });
+        }
+        op.at("OUTLOOK_EVIDENCE");
+        const verification = await fetch(new URL("/functions/v1/outlook-message-link", supabaseProjectUrl()), {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${ctx.getToken()}`,
+            apikey: supabasePublishableKey(),
+            "Content-Type": "application/json",
+            "X-Correlation-Id": op.correlationId
+          },
+          body: JSON.stringify({
+            action: "verify_peticion",
+            ...args.outlook,
+            fecha_presentacion: resolved.date,
+            document_ref: args.outlook.document_ref?.toUpperCase(),
+            document_version: args.outlook.document_version === void 0 ? void 0 : Number(args.outlook.document_version.slice(1)),
+            expected_client_id: args.client_id,
+            authority_name: args.authority_name
+          })
+        });
+        op.retryAfter(verification.headers.get("Retry-After"));
+        if (!verification.ok) {
+          const reason = await verification.json().catch(() => null);
+          if (reason?.error_code === "SCHEMA_STALE") return op.failure("OUTLOOK_EVIDENCE", { code: "PGRST202" }, verification.status);
+          if (reason?.error_code === "PENDING_VERIFICATION") return op.fail("OUTLOOK_EVIDENCE", {
+            error_code: "PENDING_VERIFICATION",
+            rule: "OUTLOOK_EVIDENCE_WRITE_UNCERTAIN",
+            message: "La verificaci\xF3n del original pudo haberse guardado.",
+            required_action: "CONCILIAR_Y_REINTENTAR_MISMA_CLAVE",
+            partial_effects: "UNKNOWN",
+            retryable: true,
+            safe_to_retry: true
+          });
+          if ([400, 409, 413].includes(verification.status) || reason?.error_code === "ACCESS_DENIED") {
+            const code = reason?.error_code ?? "";
+            const error_code = ["IDENTITY_CONFLICT", "DUPLICATE", "INVALID_ARGUMENT", "PENDING_EVIDENCE", "ACCESS_DENIED"].includes(code) ? code : "INVALID_ARGUMENT";
+            const field = reason?.field ?? "";
+            const allowedFields = [
+              "message_id",
+              "internet_message_id",
+              "message_id|internet_message_id",
+              "recipient_email",
+              "expected_client_id",
+              "fecha_presentacion",
+              "authority_name",
+              "document_ref",
+              "document_version",
+              "document_ref|document_version",
+              "windows_evidence_id",
+              "evidence_sha256"
+            ];
+            const upstreamId = z34.string().uuid().safeParse(reason?.correlation_id);
+            return op.fail("OUTLOOK_EVIDENCE", {
+              error_code,
+              rule: /^[A-Z_]{5,64}$/.test(reason?.rule ?? "") ? reason.rule : "OUTLOOK_REFERENCE_REJECTED",
+              field: allowedFields.includes(field) ? field : "outlook",
+              expected_type: "original en Enviados que coincida con cliente, destinatario, fecha y documento",
+              message: "El verificador de Outlook rechaz\xF3 la referencia o el acceso al original.",
+              required_action: error_code === "ACCESS_DENIED" ? "COTEJAR_ACCESO_AL_BUZON_Y_CLIENTE" : "COTEJAR_ORIGINAL_EN_ENVIADOS",
+              retryable: reason?.retryable === true,
+              safe_to_retry: true,
+              upstream_correlation_id: upstreamId.success ? upstreamId.data : void 0
+            });
+          }
+          return op.failure("OUTLOOK_EVIDENCE", null, verification.status);
+        }
+        const proof = await verification.json().catch(() => null);
+        const proofId = z34.string().uuid().safeParse(proof?.outlook_evidence_id);
+        if (!proof?.ok || !proofId.success) return op.failure("OUTLOOK_EVIDENCE", null, 502);
+        outlookEvidenceId = proofId.data;
+        op.evidenceVerified();
+      }
+      const rpcArgs = {
+        p_title: args.title ?? null,
+        p_client_id: args.client_id ?? null,
+        p_peticionario: args.peticionario ?? null,
+        p_authority_name: args.authority_name ?? null,
+        p_authority_reference: args.referencia_autoridad ?? null,
+        p_presented: args.presented,
+        p_presented_on: resolved.date,
+        p_channel: args.canal ?? null,
+        p_source: args.fuente ?? null,
+        p_support: args.soporte ?? null,
+        p_components: args.componentes ?? null,
+        p_idempotency_key: args.idempotency_key
+      };
+      op.at("DATABASE");
+      const { data, error, status } = outlookEvidenceId ? await auth2.sb.rpc("mcp_create_peticion_v2", { ...rpcArgs, p_outlook_evidence_id: outlookEvidenceId }) : await auth2.sb.rpc("mcp_create_peticion", rpcArgs);
+      if (error) return op.failure("DATABASE", error, status);
+      const r = data;
+      if (r?.ok !== true || typeof r.work_item_id !== "string") return op.failure("DATABASE", null);
+      const outcome = r.replayed ? "RECONCILED" : r.outcome ?? "CREATED";
+      const msg = r.status === "FECHA_PRESENTACION_PENDIENTE" ? "Ficha pendiente de presentaci\xF3n. Los t\xE9rminos se calcular\xE1n al registrar la fecha acreditada." : `Presentaci\xF3n documentada (${String(r.presented_on)}). C\xF3mputo preventivo mientras se verifica la recepci\xF3n.`;
+      return textResult(msg, { ...r, outcome });
+    } catch (error) {
+      return op.unexpected(error);
     }
-    const { data, error } = await sbForUser(ctx).rpc("mcp_create_peticion", {
-      p_title: args.title ?? null,
-      p_client_id: args.client_id ?? null,
-      p_peticionario: args.peticionario ?? null,
-      p_authority_name: args.authority_name ?? null,
-      p_authority_reference: args.referencia_autoridad ?? null,
-      p_presented: args.presented,
-      p_presented_on: resolved.date,
-      p_channel: args.canal ?? null,
-      p_source: args.fuente ?? null,
-      p_support: args.soporte ?? null,
-      p_components: args.componentes ?? null,
-      p_idempotency_key: args.idempotency_key
-    });
-    if (error) return errorResult(rpcErrorText(error));
-    const r = data;
-    const msg = r.status === "FECHA_PRESENTACION_PENDIENTE" ? "Petici\xF3n creada como borrador: FECHA_PRESENTACION_PENDIENTE. No se calcul\xF3 ning\xFAn t\xE9rmino; qued\xF3 una tarea para registrar la fecha." : `Petici\xF3n creada y presentaci\xF3n registrada (${String(r.presented_on)}). T\xE9rminos calculados desde la presentaci\xF3n documentada; la recepci\xF3n por la entidad no queda acreditada.`;
-    return textResult(`${msg}${r.replayed ? " (respuesta repetida, sin duplicar)" : ""}`, r);
   }
 });
 
@@ -4470,36 +4850,66 @@ var register_peticion_presentation_default = defineTool40({
   inputSchema: {
     work_item_id: z35.string().uuid(),
     expected_client_id: z35.string().uuid(),
-    fecha_presentacion: z35.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    fecha_presentacion: z35.string().describe("Fecha real de presentaci\xF3n YYYY-MM-DD en Bogot\xE1."),
     fuente: z35.enum(["PLATAFORMA", "OUTLOOK", "USUARIO_DECLARADO"]),
-    soporte: z35.string().trim().min(1).max(820),
+    soporte: z35.string().trim().describe("Referencia al original cotejado, hasta 820 caracteres."),
     componentes: z35.array(z35.enum(PETICION_COMPONENTS)).min(1).max(4),
     evidence_id: z35.string().uuid(),
     evidence_sha256: z35.string().regex(/^[a-fA-F0-9]{64}$/),
-    email_link_id: z35.string().uuid().optional(),
+    email_link_id: z35.string().uuid().optional().describe("Obligatorio con OUTLOOK: v\xEDnculo confirmado del original a este asunto."),
     idempotency_key: z35.string().min(8).max(200).describe(IDEMPOTENCY_KEY_DESCRIPTION)
   },
   annotations: { ...MANAGE_ANNOTATIONS },
   handler: async (args, ctx) => {
-    const denied = await requireWriteScope(ctx);
-    if (denied) return errorResult(denied);
-    if (args.fuente === "OUTLOOK" !== Boolean(args.email_link_id)) {
-      return errorResult("Outlook requiere el identificador de correo confirmado de la misma petici\xF3n.");
+    const op = petitionOperation("register_peticion_presentation");
+    try {
+      const auth2 = await op.authorize(ctx);
+      if (auth2.error) return auth2.error;
+      const dateRule = petitionDateRule(args.fecha_presentacion, bogotaToday());
+      if (dateRule) return op.invalid(dateRule, "string");
+      if (!args.soporte || args.soporte.length > 820) return op.fail("DOMAIN_VALIDATION", {
+        error_code: "INVALID_ARGUMENT",
+        field: "soporte",
+        rule: "SOPORTE_1_A_820",
+        received_type: "string",
+        expected_type: "texto verificable de 1 a 820 caracteres",
+        message: "Indica una referencia breve al original cotejado.",
+        required_action: "USAR_REFERENCIA_VERIFICABLE_DEL_ORIGINAL",
+        retryable: true,
+        safe_to_retry: true
+      });
+      if (args.fuente === "OUTLOOK" !== Boolean(args.email_link_id)) return op.fail("DOMAIN_VALIDATION", {
+        error_code: args.fuente === "OUTLOOK" ? "PENDING_EVIDENCE" : "INVALID_ARGUMENT",
+        rule: "OUTLOOK_EMAIL_LINK_MATCHES_SOURCE",
+        field: "email_link_id",
+        received_type: args.email_link_id ? "string" : "undefined",
+        expected_type: "UUID del v\xEDnculo confirmado de Outlook, omitido para otras fuentes",
+        message: "El v\xEDnculo confirmado debe corresponder al original de Outlook y al asunto exacto.",
+        required_action: "COTEJAR_FUENTE_Y_VINCULO_CON_LIST_EMAIL_LINKS",
+        retryable: true,
+        safe_to_retry: true
+      });
+      op.at("DATABASE");
+      const { data, error, status } = await auth2.sb.rpc("mcp_register_peticion_presentation", {
+        p_work_item_id: args.work_item_id,
+        p_expected_client_id: args.expected_client_id,
+        p_presented_on: args.fecha_presentacion,
+        p_source: args.fuente,
+        p_support: args.soporte,
+        p_components: args.componentes,
+        p_evidence_id: args.evidence_id,
+        p_evidence_sha256: args.evidence_sha256,
+        p_email_link_id: args.email_link_id ?? null,
+        p_idempotency_key: args.idempotency_key
+      });
+      if (error) return op.failure("DATABASE", error, status);
+      const r = data;
+      if (r?.ok !== true || typeof r.work_item_id !== "string") return op.failure("DATABASE", null);
+      const outcome = r.replayed ? "RECONCILED" : r.presentation_registered ? "UPDATED" : "ALREADY_EXISTS";
+      return textResult("Presentaci\xF3n y t\xE9rminos cotejados en la petici\xF3n existente.", { ...r, outcome });
+    } catch (error) {
+      return op.unexpected(error);
     }
-    const { data, error } = await sbForUser(ctx).rpc("mcp_register_peticion_presentation", {
-      p_work_item_id: args.work_item_id,
-      p_expected_client_id: args.expected_client_id,
-      p_presented_on: args.fecha_presentacion,
-      p_source: args.fuente,
-      p_support: args.soporte,
-      p_components: args.componentes,
-      p_evidence_id: args.evidence_id,
-      p_evidence_sha256: args.evidence_sha256,
-      p_email_link_id: args.email_link_id ?? null,
-      p_idempotency_key: args.idempotency_key
-    });
-    if (error) return errorResult(rpcErrorText(error));
-    return textResult("Presentaci\xF3n y t\xE9rminos cotejados en la petici\xF3n existente.", data);
   }
 });
 
@@ -5052,7 +5462,7 @@ var projectRef = "qvuukbqcvlnvmcvcruji";
 var mcp_default = defineMcp({
   name: "andromeda-mcp",
   title: "Andromeda Legal",
-  version: "0.8.10",
+  version: "0.8.16",
   instructions: [
     "Herramientas de Andromeda para abogados litigantes en Colombia. Todo el acceso est\xE1 restringido por RLS al usuario autenticado.",
     "Empieza por `get_user_context` para saber con qui\xE9n hablas y el tama\xF1o de su cartera.",
@@ -5073,7 +5483,7 @@ var mcp_default = defineMcp({
     "Permisos: `get_capabilities` verifica la sesi\xF3n, el permiso y la disponibilidad efectiva de cada acci\xF3n. Gestionar exige que el usuario lo active \xE9l mismo desde su sesi\xF3n en Andromeda \u2192 Configuraci\xF3n \u2192 Conexiones, y puede revocarlo en cualquier momento; ning\xFAn argumento de herramienta (confirm, user_id, client_id) lo sustituye, y la base de datos verifica el permiso en cada escritura.",
     "Escritura (solo con instrucci\xF3n expl\xEDcita del usuario y permiso de gesti\xF3n): `add_note`, `add_hearing`, `update_work_item`, `manage_deadline`, `manage_task`, `create_work_item`, `create_peticion` (petici\xF3n + fecha de presentaci\xF3n + t\xE9rminos en una sola operaci\xF3n; sin fecha queda FECHA_PRESENTACION_PENDIENTE), `change_work_item_lifecycle` (archivar, papelera recuperable 10 d\xEDas, restaurar), `move_work_item_stage` y `resolve_stage_suggestion` (con `list_workflow_stages` y `list_stage_suggestions`), `resolve_alert` (alertas de `list_alerts`) y `set_notification_state` (notificaciones de `list_notifications`), `resolve_email_question` y `add_email_association`, `resolve_detected_process`, `create_client` y `update_client` (directorio de clientes: nunca fusiona por nombre; identificaci\xF3n repetida devuelve conflicto). Cada escritura exige `idempotency_key`; las de etapa y ciclo de vida exigen `expected_updated_at`. Nunca hay borrado definitivo, cambio de radicado o tipo de proceso, administraci\xF3n de cuentas ni env\xEDo de correos; asociar un correo o descartar una alerta nunca cambia etapas ni cumple t\xE9rminos.",
     "Continuaci\xF3n de creaci\xF3n: `assign_work_item_radicado` asigna exactamente 23 d\xEDgitos solo a un asunto propio ACTIVE sin radicado, con revisi\xF3n e idempotencia; nunca reemplaza identidad ni restaura. Guarda sin consultar proveedores; sincronizaci\xF3n programada pendiente. Cuando Windows coordina el expediente, usa su cola de alta autorizada y coteja la identidad persistida. `get_work_item` distingue alta, habilitaci\xF3n, fuentes configuradas y vigilancia con evidencia por fuente. `get_capabilities` verifica disponibilidad de ejecuci\xF3n y permiso de gesti\xF3n en tiempo de consulta. `list_notifications` filtra descartadas antes de paginar con next_cursor/has_more.",
-    "Petici\xF3n existente: con instrucci\xF3n del titular y soporte cotejado, usa `register_peticion_presentation` para fijar por primera vez la fecha real de presentaci\xF3n y calcular sus componentes. Conserva huella, recibo e idempotencia. La operaci\xF3n protege bases previas y no acredita recepci\xF3n por s\xED sola.",
+    "Petici\xF3n presentada por Outlook: suministra en create_peticion.outlook la referencia exacta a Enviados o al recibo vigente de Windows, con destinatario y documento/version. Conserva fecha hist\xF3rica, cliente y clave de idempotencia. Si la herramienta devuelve ok=false, sigue required_action y usa correlation_id al consultar soporte. Para una petici\xF3n existente usa register_peticion_presentation con soporte verificado y v\xEDnculo confirmado del mismo asunto; conserva las bases previas y verifica la recepci\xF3n por separado.",
     "Novedades: `list_updates` entrega actuaciones, estados y ciclo de vida por revisi\xF3n; deduplica por dedupe_key y consulta freshness. freshness.issues identifica asuntos con fallos o sin consulta reciente incluso sin eventos; contin\xFAa su p\xE1gina con `list_freshness_issues` y next_after. reconcile_since relee filas actuales hasta 400 d\xEDas, no historial completo ni purgas; commits tard\xEDos de m\xE1s de 15 minutos pueden perderse.",
     "Correcciones expl\xEDcitas: add_hearing con hearing_id conserva identidad, exige revisi\xF3n, motivo y clave; update_work_item admite authority_email:null y, separadamente, reclasificaci\xF3n workflow_type+stage con cat\xE1logo vivo, motivo y revisi\xF3n. get_capabilities.correction_availability determina si esas variantes est\xE1n liberadas; nunca presumas disponibilidad de una variante por el permiso de la herramienta base. La remisi\xF3n no acredita terminaci\xF3n. No inventes plazos ni cifras: si una herramienta no devuelve el dato, dilo expl\xEDcitamente.",
     "Seguimiento de salidas formales. Cuando Windows confronte el env\xEDo en Enviados o acredite la presentaci\xF3n por canal autorizado, consulta su cola y reutiliza la misma clave por actuaci\xF3n y autoridad. Usa record_formal_followup para conservar eventos con su evidencia y una tarea preventiva en el asunto activo exacto. Relee el recibo con get_work_item y tracking_key. Para un asunto nuevo, coteja cliente, autoridad, identidad y papelera antes de crear una ficha con create_peticion o create_work_item. Si falta la decisi\xF3n espec\xEDfica exigida por el procedimiento institucional, sigue la tarea preventiva de Windows. Un memorial, recurso, subsanaci\xF3n, reiteraci\xF3n o respuesta reutiliza el asunto pertinente. Conserva env\xEDo, recepci\xF3n, reparto y hecho inicial del t\xE9rmino de manera independiente. Usa la presentaci\xF3n como base de un t\xE9rmino solo despu\xE9s de cotejar la fuente, los componentes y la regla aplicable. Excluye borradores, aceptaci\xF3n t\xE9cnica y correspondencia operativa.",
@@ -5084,7 +5494,7 @@ var mcp_default = defineMcp({
     acceptedAudiences: "authenticated",
     // Public, non-secret revision marker served by the unauthenticated
     // protected-resource metadata, so a deploy can be confirmed from outside.
-    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-15"
+    resourceDocumentation: "https://andromeda.legal/connect-ai/mcp-rev-0-8-16"
   }),
   tools: [
     get_user_context_default,

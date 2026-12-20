@@ -876,6 +876,13 @@
       "when": 1797702350199,
       "tag": "0124_inventory_and_daily_projection",
       "breakpoints": true
+    },
+    {
+      "idx": 125,
+      "version": "7",
+      "when": 1797735000000,
+      "tag": "0125_peticion_outlook_verified_creation",
+      "breakpoints": true
     }
   ]
 }

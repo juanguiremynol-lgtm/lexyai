@@ -11,6 +11,8 @@
  *   { action: "link", work_item_id, message_id }
  *       -> reads THAT message from the caller's own mailbox by Graph id and
  *          stores a CONFIRMED MANUAL link with provenance + audit + event.
+ *   { action: "verify_peticion", expected_client_id, recipient_email, ... }
+ *       -> privately attests one exact Outlook original before the case exists.
  *
  * Writes require owner + ACTIVE + own mailbox, decided server-side
  * (authorize.ts) after a live auth-server session check. Bodies are never requested.
@@ -22,6 +24,7 @@ import type { GraphMessage } from "../_shared/emailMatcher.ts";
 import { classifyAdministrativeEmail } from "../_shared/peticionEmailLinking.ts";
 import { authorizeAdminMailAction } from "./authorize.ts";
 import { buildAdminLinkRow, recordAdminEmailEvent } from "../_shared/peticionEmailEvents.ts";
+import { attestPeticion } from "./attestPeticion.ts";
 
 const SELECT =
   "id,subject,bodyPreview,from,sender,toRecipients,receivedDateTime,sentDateTime,hasAttachments,webLink,conversationId,internetMessageId";
@@ -56,11 +59,12 @@ if (import.meta.main) Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Método no permitido" }, 405);
 
-  const caller = await resolveCaller(req);
-  if (caller.kind !== "user") return json({ error: "No autenticado" }, 401);
-
   let body: Record<string, unknown>;
   try { body = await req.json(); } catch { return json({ error: "JSON inválido" }, 400); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "JSON inválido" }, 400);
+  if (body.action === "verify_peticion") return attestPeticion(req, body);
+  const caller = await resolveCaller(req);
+  if (caller.kind !== "user") return json({ error: "No autenticado" }, 401);
   const v = validateBody(body);
   if (!v.ok) return json({ error: v.error }, 400);
 

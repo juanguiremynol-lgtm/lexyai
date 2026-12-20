@@ -57,11 +57,11 @@ export function supabasePublishableKey(): string {
   throw new Error("Clave pública del backend no configurada en el runtime MCP");
 }
 
-export function sbForUser(ctx: ToolContext): SupabaseClient {
+export function sbForUser(ctx: ToolContext, transport?: typeof fetch): SupabaseClient {
   const token = ctx.getToken();
   if (!token) throw new Error("sbForUser requiere un token OAuth verificado");
   return createClient(supabaseProjectUrl(), supabasePublishableKey(), {
-    global: { headers: { Authorization: `Bearer ${token}` } },
+    global: { headers: { Authorization: `Bearer ${token}` }, fetch: transport },
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }

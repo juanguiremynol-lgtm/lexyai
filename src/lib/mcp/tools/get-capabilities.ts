@@ -41,6 +41,8 @@ export default defineTool({
       available: peticionTool?.available === true,
       execution_available: peticionTool?.execution_available === true,
     };
+    const outlook = await settleQuery<unknown>(() => sb.rpc("mcp_create_peticion_v2_availability" as never));
+    const outlookTool = outlook.ok ? outlook.data as { available?: boolean; execution_available?: boolean } | null : null;
     const followup = await settleQuery<unknown>(() => sb.rpc("mcp_formal_followup_availability" as never));
     const formal = followup.ok ? followup.data as { available?: boolean; execution_available?: boolean } | null : null;
     a.tools.record_formal_followup = {
@@ -67,6 +69,10 @@ export default defineTool({
         has_manage_grant: hasGrant,
         manage_tools: available,
         tool_availability: a.tools,
+        petition_availability: {
+          outlook_create_rpc: hasGrant && outlookTool?.available === true,
+          outlook_create_rpc_execution: outlookTool?.execution_available === true,
+        },
         correction_availability: {
           add_hearing_existing: hasGrant && a.tools.correct_hearing?.available === true,
           update_work_item_reclassification: hasGrant && a.tools.reclassify_work_item?.available === true,

@@ -5,7 +5,7 @@
   "auth": {
     "type": "oauth",
     "issuer": "https://qvuukbqcvlnvmcvcruji.supabase.co/auth/v1",
-    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-15",
+    "resource_documentation": "https://andromeda.legal/connect-ai/mcp-rev-0-8-16",
     "accepted_audiences": [
       "authenticated"
     ]
@@ -13,7 +13,7 @@
   "mcp": {
     "server": {
       "name": "andromeda-mcp",
-      "version": "0.8.10",
+      "version": "0.8.16",
       "title": "Andromeda Legal"
     },
     "tools": [
@@ -1713,7 +1713,7 @@
       {
         "name": "create_peticion",
         "title": "Crear petición (con presentación)",
-        "description": "Creates a PETICION matter and, when it was already presented, registers the documented presentation and computes the authority's response terms (10/15/30 business days per component, administrative calendar) in ONE atomic, idempotent database transaction. Without a presentation it creates a draft with status FECHA_PRESENTACION_PENDIENTE and an informative task — never a fictitious term. Requires the user's explicit instruction and a manage grant. Use after the petition was REALLY sent through an official email/portal: keep the send date and support, search first for an existing matter (reference, client, authority, trash) and never duplicate; no receipt/acknowledgement is required to start the terms (next business day = day 1). Never for drafts, nor for reiterations or replies of an existing petition. Re-read with get_work_item afterwards.",
+        "description": "Creates a PETICION for a public or private recipient. A documented presentation and its provisional response terms are registered in the same transaction. Search first for the exact matter including archived and trashed matters. For an Outlook presentation supply the exact Sent Items reference and document version from the authorized record as outlook; the server verifies the message before creating the matter. Preserve the historical date in Bogota. A sent copy does not establish receipt or an official reference. Use an existing matter for reiterations and replies. With presented=false, creates a pending presentation without calculating terms. Requires the user's explicit instruction and manage access. Re-read with get_work_item.",
         "annotations": {
           "readOnlyHint": false,
           "destructiveHint": false,
@@ -1740,7 +1740,7 @@
             "authority_name": {
               "type": "string",
               "maxLength": 300,
-              "description": "Autoridad administrativa destinataria."
+              "description": "Nombre exacto del destinatario público o privado."
             },
             "referencia_autoridad": {
               "type": "string",
@@ -1753,8 +1753,7 @@
             },
             "fecha_presentacion": {
               "type": "string",
-              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-              "description": "Fecha de presentación YYYY-MM-DD (Bogotá)."
+              "description": "Fecha de presentación YYYY-MM-DD en Bogotá. Admite fechas históricas."
             },
             "presentado_hoy_confirmado": {
               "type": "boolean",
@@ -1779,8 +1778,7 @@
             },
             "soporte": {
               "type": "string",
-              "maxLength": 900,
-              "description": "Descripción del soporte (correo enviado, recibo del portal…)."
+              "description": "Referencia verificable del soporte, hasta 900 caracteres. Usa la referencia estable del original si el enlace es extenso."
             },
             "componentes": {
               "type": "array",
@@ -1795,6 +1793,51 @@
               },
               "maxItems": 4,
               "description": "Partes de la petición: documentos/información (10), general/intervención (15), consulta (30), especial (revisión manual)."
+            },
+            "outlook": {
+              "type": "object",
+              "properties": {
+                "message_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "description": "ID exacto del mensaje en Microsoft Graph."
+                },
+                "internet_message_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "description": "Message-ID exacto del correo original, si se obtuvo del envío."
+                },
+                "recipient_email": {
+                  "type": "string",
+                  "format": "email",
+                  "maxLength": 320
+                },
+                "document_ref": {
+                  "type": "string",
+                  "pattern": "^LEX-DOC-\\d{6}$"
+                },
+                "document_version": {
+                  "type": "string",
+                  "pattern": "^V\\d{3}$"
+                },
+                "windows_evidence_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "Recibo institucional del EML, cuando esté disponible."
+                },
+                "evidence_sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$",
+                  "description": "Huella del EML institucional cotejado, si existe."
+                }
+              },
+              "required": [
+                "recipient_email"
+              ],
+              "additionalProperties": false,
+              "description": "Obligatorio para OUTLOOK: toma los datos del original en Enviados o del recibo institucional exacto. Usa message_id o internet_message_id. Si existe LEX-DOC, incluye su número y versión juntos."
             },
             "idempotency_key": {
               "type": "string",
@@ -1835,7 +1878,7 @@
             },
             "fecha_presentacion": {
               "type": "string",
-              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              "description": "Fecha real de presentación YYYY-MM-DD en Bogotá."
             },
             "fuente": {
               "type": "string",
@@ -1847,8 +1890,7 @@
             },
             "soporte": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 820
+              "description": "Referencia al original cotejado, hasta 820 caracteres."
             },
             "componentes": {
               "type": "array",
@@ -1874,7 +1916,8 @@
             },
             "email_link_id": {
               "type": "string",
-              "format": "uuid"
+              "format": "uuid",
+              "description": "Obligatorio con OUTLOOK: vínculo confirmado del original a este asunto."
             },
             "idempotency_key": {
               "type": "string",
