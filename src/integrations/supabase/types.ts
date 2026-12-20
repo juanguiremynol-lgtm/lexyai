@@ -502,6 +502,13 @@ export type Database = {
             foreignKeyName: "actuaciones_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "actuaciones_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -1140,6 +1147,13 @@ export type Database = {
             foreignKeyName: "atenia_ai_actions_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_ai_actions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -1614,6 +1628,13 @@ export type Database = {
             foreignKeyName: "atenia_ai_remediation_queue_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_ai_remediation_queue_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -1830,6 +1851,13 @@ export type Database = {
             foreignKeyName: "atenia_ai_user_reports_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_ai_user_reports_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -1905,6 +1933,13 @@ export type Database = {
             isOneToOne: true
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "atenia_ai_work_item_state_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "atenia_ai_work_item_state_work_item_id_fkey"
@@ -2015,6 +2050,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "atenia_assistant_actions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "atenia_assistant_actions_work_item_id_fkey"
@@ -2139,6 +2181,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "atenia_assistant_sessions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "atenia_assistant_sessions_work_item_id_fkey"
@@ -2357,6 +2406,13 @@ export type Database = {
             foreignKeyName: "atenia_deep_dives_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "atenia_deep_dives_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -2455,6 +2511,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "atenia_e2e_test_registry_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "atenia_e2e_test_registry_work_item_id_fkey"
@@ -2577,6 +2640,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "atenia_e2e_test_results_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "atenia_e2e_test_results_work_item_id_fkey"
@@ -3893,6 +3963,13 @@ export type Database = {
             foreignKeyName: "bridge_inventory_ledger_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "bridge_inventory_ledger_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -4047,6 +4124,13 @@ export type Database = {
             foreignKeyName: "cgp_deadlines_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "cgp_deadlines_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -4152,6 +4236,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cgp_inactivity_tracker_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "cgp_inactivity_tracker_work_item_id_fkey"
@@ -4516,6 +4607,13 @@ export type Database = {
             foreignKeyName: "cgp_milestones_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "cgp_milestones_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -4668,6 +4766,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cgp_term_instances_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "cgp_term_instances_work_item_id_fkey"
@@ -5151,6 +5256,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "client_wa_drafts_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "client_wa_drafts_work_item_id_fkey"
@@ -6485,6 +6597,13 @@ export type Database = {
             foreignKeyName: "daily_source_attempts_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "daily_source_attempts_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -6585,6 +6704,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "daily_update_cycles_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "daily_update_cycles_work_item_id_fkey"
@@ -6867,6 +6993,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "deadline_discharge_suggestions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "deadline_discharge_suggestions_work_item_id_fkey"
@@ -7304,6 +7437,13 @@ export type Database = {
             foreignKeyName: "desacato_incidents_linked_work_item_id_fkey"
             columns: ["linked_work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "desacato_incidents_linked_work_item_id_fkey"
+            columns: ["linked_work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -7402,6 +7542,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "despacho_census_requests_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "despacho_census_requests_work_item_id_fkey"
@@ -7893,6 +8040,13 @@ export type Database = {
             foreignKeyName: "digest_document_tokens_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "digest_document_tokens_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -7980,6 +8134,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "digest_reconciliation_notices_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "digest_reconciliation_notices_work_item_id_fkey"
@@ -9054,6 +9215,13 @@ export type Database = {
             foreignKeyName: "email_outbox_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "email_outbox_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -9444,6 +9612,13 @@ export type Database = {
             foreignKeyName: "estado_sin_documento_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "estado_sin_documento_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -9519,6 +9694,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "estados_fijacion_coverage_signals_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "estados_fijacion_coverage_signals_work_item_id_fkey"
@@ -9682,6 +9864,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "estados_monitor_run_items_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "estados_monitor_run_items_work_item_id_fkey"
@@ -10155,6 +10344,13 @@ export type Database = {
             foreignKeyName: "external_sync_runs_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "external_sync_runs_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -10267,6 +10463,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "formal_followups_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "formal_followups_work_item_id_fkey"
@@ -10564,6 +10767,13 @@ export type Database = {
             foreignKeyName: "generated_documents_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "generated_documents_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -10759,6 +10969,13 @@ export type Database = {
             foreignKeyName: "ghost_verification_runs_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "ghost_verification_runs_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -10855,6 +11072,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "gov_procedure_notifications_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "gov_procedure_notifications_work_item_id_fkey"
@@ -10961,6 +11185,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "gov_procedure_recursos_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "gov_procedure_recursos_work_item_id_fkey"
@@ -11263,6 +11494,13 @@ export type Database = {
             isOneToOne: true
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "gov_procedure_work_item_state_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "gov_procedure_work_item_state_work_item_id_fkey"
@@ -11922,6 +12160,13 @@ export type Database = {
             foreignKeyName: "hearings_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "hearings_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -12491,6 +12736,13 @@ export type Database = {
             foreignKeyName: "judicial_reparto_imports_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "judicial_reparto_imports_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -12815,6 +13067,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manual_court_findings_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "manual_court_findings_work_item_id_fkey"
@@ -13342,6 +13601,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "memorial_history_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "memorial_history_work_item_id_fkey"
@@ -15206,6 +15472,13 @@ export type Database = {
             foreignKeyName: "peticion_anchor_versions_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "peticion_anchor_versions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -15312,6 +15585,13 @@ export type Database = {
             foreignKeyName: "peticion_events_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "peticion_events_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -15397,6 +15677,72 @@ export type Database = {
             columns: ["connection_id"]
             isOneToOne: false
             referencedRelation: "user_email_connections"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      peticion_recipient_classification: {
+        Row: {
+          recipient_type: string
+          work_item_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          recipient_type: string
+          work_item_id: string
+        }
+        Update: {
+          recipient_type?: string
+          work_item_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "peticion_recipient_classification_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "cpnu_freshness_overview"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "peticion_recipient_classification_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "judicial_inventory_v1"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "peticion_recipient_classification_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "monitoring_coverage_v"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "peticion_recipient_classification_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "v_live_work_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "peticion_recipient_classification_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "v_monitored_work_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "peticion_recipient_classification_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "peticion_recipient_classification_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
         ]
@@ -15599,6 +15945,13 @@ export type Database = {
             isOneToOne: true
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "peticion_work_item_state_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "peticion_work_item_state_work_item_id_fkey"
@@ -16873,6 +17226,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "process_events_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "process_events_work_item_id_fkey"
@@ -18211,6 +18571,13 @@ export type Database = {
             foreignKeyName: "provider_source_health_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "provider_source_health_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -19004,6 +19371,13 @@ export type Database = {
             foreignKeyName: "stage_projection_reviews_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "stage_projection_reviews_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -19388,6 +19762,13 @@ export type Database = {
             foreignKeyName: "support_bundles_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "support_bundles_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -19505,6 +19886,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sync_audit_log_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "sync_audit_log_work_item_id_fkey"
@@ -19732,6 +20120,13 @@ export type Database = {
             foreignKeyName: "sync_item_failure_tracker_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: true
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "sync_item_failure_tracker_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -19951,6 +20346,13 @@ export type Database = {
             foreignKeyName: "sync_retry_queue_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "sync_retry_queue_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -20078,6 +20480,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sync_traces_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "sync_traces_work_item_id_fkey"
@@ -20231,6 +20640,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sync_watches_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "sync_watches_work_item_id_fkey"
@@ -20998,6 +21414,13 @@ export type Database = {
             foreignKeyName: "upstream_lifecycle_divergences_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "upstream_lifecycle_divergences_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -21182,6 +21605,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_data_alerts_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "user_data_alerts_work_item_id_fkey"
@@ -21749,6 +22179,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "whatsapp_conversations_selected_work_item_id_fkey"
+            columns: ["selected_work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "whatsapp_conversations_selected_work_item_id_fkey"
@@ -22330,6 +22767,13 @@ export type Database = {
             foreignKeyName: "work_item_acts_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_acts_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -22414,6 +22858,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_clase_proceso_audit_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_clase_proceso_audit_work_item_id_fkey"
@@ -22512,6 +22963,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_coverage_gaps_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_coverage_gaps_work_item_id_fkey"
@@ -22691,6 +23149,13 @@ export type Database = {
             foreignKeyName: "work_item_deadlines_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_deadlines_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -22774,6 +23239,13 @@ export type Database = {
             foreignKeyName: "work_item_reserva_historial_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_reserva_historial_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -22852,6 +23324,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_email_events_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_email_events_work_item_id_fkey"
@@ -22942,6 +23421,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_email_link_effects_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_email_link_effects_work_item_id_fkey"
@@ -23109,6 +23595,13 @@ export type Database = {
             foreignKeyName: "work_item_email_links_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_email_links_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -23228,6 +23721,13 @@ export type Database = {
             foreignKeyName: "work_item_estados_signal_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: true
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_estados_signal_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: true
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -23314,6 +23814,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_external_links_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_external_links_work_item_id_fkey"
@@ -23450,6 +23957,13 @@ export type Database = {
             foreignKeyName: "work_item_filings_related_work_item_id_fkey"
             columns: ["related_work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_filings_related_work_item_id_fkey"
+            columns: ["related_work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -23487,6 +24001,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_filings_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_filings_work_item_id_fkey"
@@ -23655,6 +24176,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_hearings_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_hearings_work_item_id_fkey"
@@ -23860,6 +24388,13 @@ export type Database = {
             foreignKeyName: "work_item_parties_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_parties_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -23932,6 +24467,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_provider_enrollment_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_provider_enrollment_work_item_id_fkey"
@@ -24204,6 +24746,13 @@ export type Database = {
             foreignKeyName: "work_item_publicaciones_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_publicaciones_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -24317,6 +24866,13 @@ export type Database = {
             foreignKeyName: "work_item_recurso_streams_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_recurso_streams_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -24418,6 +24974,13 @@ export type Database = {
             foreignKeyName: "work_item_reminders_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_reminders_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -24505,6 +25068,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_scrape_jobs_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_scrape_jobs_work_item_id_fkey"
@@ -24623,6 +25193,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_soft_deletes_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_soft_deletes_work_item_id_fkey"
@@ -24771,6 +25348,13 @@ export type Database = {
             foreignKeyName: "work_item_sources_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_sources_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -24888,6 +25472,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_stage_audit_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_stage_audit_work_item_id_fkey"
@@ -25047,6 +25638,13 @@ export type Database = {
             foreignKeyName: "work_item_stage_suggestions_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_stage_suggestions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -25169,6 +25767,13 @@ export type Database = {
             foreignKeyName: "work_item_successions_origin_work_item_id_fkey"
             columns: ["origin_work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_successions_origin_work_item_id_fkey"
+            columns: ["origin_work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -25206,6 +25811,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_successions_successor_work_item_id_fkey"
+            columns: ["successor_work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_successions_successor_work_item_id_fkey"
@@ -25319,6 +25931,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_sync_timeline_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_sync_timeline_work_item_id_fkey"
@@ -25482,6 +26101,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_tasks_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_tasks_work_item_id_fkey"
@@ -25659,6 +26285,13 @@ export type Database = {
             foreignKeyName: "work_item_tracks_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_tracks_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -25749,6 +26382,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_workflow_suggestions_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_workflow_suggestions_work_item_id_fkey"
@@ -27347,6 +27987,13 @@ export type Database = {
             foreignKeyName: "work_item_acts_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_acts_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -27427,6 +28074,13 @@ export type Database = {
             foreignKeyName: "work_item_deadlines_work_item_id_fkey"
             columns: ["work_item_id"]
             isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
+          },
+          {
+            foreignKeyName: "work_item_deadlines_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
             referencedRelation: "work_items"
             referencedColumns: ["id"]
           },
@@ -27496,6 +28150,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_acts_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_acts_work_item_id_fkey"
@@ -28890,6 +29551,14 @@ export type Database = {
           },
         ]
       }
+      v_peticion_recipient_type: {
+        Row: {
+          recipient_type: string | null
+          work_item_id: string | null
+        }
+        ComputedFields: never
+        Relationships: []
+      }
       v_providencia_cross_ref: {
         Row: {
           act_date: string | null
@@ -28940,6 +29609,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_monitored_work_items"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_item_publicaciones_work_item_id_fkey"
+            columns: ["work_item_id"]
+            isOneToOne: false
+            referencedRelation: "v_peticion_recipient_type"
+            referencedColumns: ["work_item_id"]
           },
           {
             foreignKeyName: "work_item_publicaciones_work_item_id_fkey"
@@ -31542,6 +32218,10 @@ export type Database = {
           p_reviewed: boolean
         }
         Returns: Json
+      }
+      peticion_set_recipient_type: {
+        Args: { p_recipient_type: string; p_work_item_id: string }
+        Returns: string
       }
       peticion_status: {
         Args: { p_today?: string; p_work_item_id: string }

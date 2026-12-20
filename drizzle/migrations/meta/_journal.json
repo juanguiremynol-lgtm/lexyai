@@ -904,6 +904,13 @@
       "when": 1797736722920,
       "tag": "0128_peticion_outlook_verified_creation_enable",
       "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "7",
+      "when": 1797738030663,
+      "tag": "0129_peticion_recipient_label_install_20261219",
+      "breakpoints": true
     }
   ]
 }
