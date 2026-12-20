@@ -15317,6 +15317,90 @@ export type Database = {
           },
         ]
       }
+      peticion_outlook_evidence: {
+        Row: {
+          authority_name: string
+          client_id: string
+          connection_id: string | null
+          conversation_id: string | null
+          created_at: string
+          document_ref: string | null
+          document_version: number | null
+          has_attachments: boolean
+          id: string
+          internet_message_id: string
+          message_id: string
+          recipient_email: string
+          recipients: string[]
+          sender: string
+          sent_at: string
+          sha256: string
+          subject: string | null
+          user_id: string
+          web_link: string | null
+          windows_evidence_id: string | null
+          windows_evidence_sha256: string | null
+          work_item_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          authority_name: string
+          client_id: string
+          connection_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          document_ref?: string | null
+          document_version?: number | null
+          has_attachments?: boolean
+          id?: string
+          internet_message_id: string
+          message_id: string
+          recipient_email: string
+          recipients: string[]
+          sender: string
+          sent_at: string
+          sha256: string
+          subject?: string | null
+          user_id: string
+          web_link?: string | null
+          windows_evidence_id?: string | null
+          windows_evidence_sha256?: string | null
+          work_item_id?: string | null
+        }
+        Update: {
+          authority_name?: string
+          client_id?: string
+          connection_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          document_ref?: string | null
+          document_version?: number | null
+          has_attachments?: boolean
+          id?: string
+          internet_message_id?: string
+          message_id?: string
+          recipient_email?: string
+          recipients?: string[]
+          sender?: string
+          sent_at?: string
+          sha256?: string
+          subject?: string | null
+          user_id?: string
+          web_link?: string | null
+          windows_evidence_id?: string | null
+          windows_evidence_sha256?: string | null
+          work_item_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "peticion_outlook_evidence_connection_id_fkey"
+            columns: ["connection_id"]
+            isOneToOne: false
+            referencedRelation: "user_email_connections"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       peticion_subtypes: {
         Row: {
           active: boolean
@@ -31110,6 +31194,28 @@ export type Database = {
           p_support: string
           p_title: string
         }
+        Returns: Json
+      }
+      mcp_create_peticion_v2: {
+        Args: {
+          p_authority_name: string
+          p_authority_reference: string
+          p_channel: string
+          p_client_id: string
+          p_components: string[]
+          p_idempotency_key: string
+          p_outlook_evidence_id: string
+          p_peticionario: string
+          p_presented: boolean
+          p_presented_on: string
+          p_source: string
+          p_support: string
+          p_title: string
+        }
+        Returns: Json
+      }
+      mcp_create_peticion_v2_availability: {
+        Args: Record<PropertyKey, never>
         Returns: Json
       }
       mcp_create_work_item: {
