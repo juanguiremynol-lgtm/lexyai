@@ -1752,7 +1752,8 @@ Deno.serve(withSyncTimeline(async (req, afterUnion) => {
         .eq('work_item_id',work_item_id).eq('organization_id',workItem.organization_id)
         .eq('provider_key',source).eq('scope','ACTS').maybeSingle();
       if(error||!entry?.enabled)return null;
-      const feed=await actChanges(supabase,{...workItem,radicado:workItem.radicado},source,deltaDay);
+      const feed=await actChanges(supabase,{...workItem,radicado:workItem.radicado},source,deltaDay,
+        source==='samai' && workItem.workflow_type==='CPACA' && !strictDelta && initialSamaiAdmission?.admitted===true);
       if (strictDelta&&!retryMatches(strictDelta,feed)) throw Error('DELTA_RETRY_CURSOR_MOVED');
       return feed;
     };

@@ -1,3 +1,4 @@
+import { recheckStoredSamai, type SamaiRecheck } from "./samaiStoredBaseline.ts";
 import { decideDelta, readDelta } from "./deltaClient.ts";
 import { incompleteSource } from "./sourceFailure.ts";
 
@@ -44,6 +45,7 @@ export async function deltaStatus(
   source: string,
   day: string,
   details: boolean | "probe" = false,
+  allowSamaiRecheck = false,
 ) {
     if (!w?.id || !w.organization_id || !/^[0-9]{23}$/.test(w.radicado) ||
       (source !== "cpnu" && source !== "samai") || day !== calendar.format(Date.now())) return null;
@@ -78,9 +80,17 @@ export async function deltaStatus(
       throw Error('DELTA_CONFIRMATION_PENDING');
     // Read the application signature after the network round trip so a local
     // edit during that request invalidates reuse instead of passing unnoticed.
-    if ((!pending && v.signature !== await deltaSignature(db, w, source)) || calendar.format(Date.now()) !== day)
-      throw Error('DELTA_LOCAL_BASELINE_CHANGED');
-    return {page,prior:v,observed:proof.observed,run:proof.run,pending};
+    let rechecked:SamaiRecheck|null=null;
+    if (!pending) {
+      const current=await deltaSignature(db,w,source);
+      if(v.signature!==current){
+        if(!current || details!==true || source!=="samai" || !allowSamaiRecheck)throw Error('DELTA_LOCAL_BASELINE_CHANGED');
+        rechecked=await recheckStoredSamai(db,w,v.signature,current,page);
+        if(!rechecked || await deltaSignature(db,w,source)!==current)throw Error('DELTA_LOCAL_BASELINE_CHANGED');
+      }
+    }
+    if(calendar.format(Date.now())!==day)throw Error('DELTA_LOCAL_BASELINE_CHANGED');
+    return {page,prior:v,observed:proof.observed,run:proof.run,pending,rechecked};
 }
 
 export async function deltaGate(db:any,w:Matter,source:string,day:string):Promise<UnchangedReceipt|null>{
