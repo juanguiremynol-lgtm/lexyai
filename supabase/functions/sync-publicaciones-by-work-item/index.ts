@@ -1662,7 +1662,7 @@ function extractPublicacionesFromResponse(
 
 // ============= MAIN HANDLER =============
 
-const PP_SYNC_REVISION = 'pp-pending-inventory-20261220-v4';
+const PP_SYNC_REVISION = 'pp-attachment-roles-20261230-v1';
 
 Deno.serve(withSyncTimeline(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -3124,7 +3124,7 @@ Deno.serve(withSyncTimeline(async (req) => {
     let newestInsertedFingerprint: string | null = null;
     const attemptedPubFingerprints: string[] = []; // Track fingerprints for post-insert verification
 
-    for (const pub of fetchResult.publicaciones) {
+    for (const [index, pub] of fetchResult.publicaciones.entries()) {
       // Extract date from title if fecha_publicacion is null
       const fechaFromTitle = extractDateFromTitle(pub.titulo || '');
       const fechaPublicacion = pub.fecha_publicacion || fechaFromTitle || null;
@@ -3396,7 +3396,9 @@ Deno.serve(withSyncTimeline(async (req) => {
           } else persistedPub = data;
         }
         const attachmentUrls = persistedPub
-          ? withRetainedOfficialPublicationUrls(publicationDownloadUrls(pub), persistedPub)
+          ? withRetainedOfficialPublicationUrls(publicationDownloadUrls(pub, {
+            units: fetchResult.publicaciones, index, radicado: normalizedRadicado,
+          }), persistedPub)
           : [];
         for (const remoteUrl of attachmentUrls) {
           try {
