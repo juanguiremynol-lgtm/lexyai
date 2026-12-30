@@ -3,7 +3,8 @@
 > **Providers establish what the court did; email proves what we did and warns us early.**
 
 This sits alongside the standing invariant **"nothing auto-applies"**: no automated
-source ever mutates procedural state without an explicit human decision.
+source ever mutates procedural state without an explicit human decision. The single
+owner-authorized exception (2026-12-30) is A5 below.
 
 ## A1 — Primary vs secondary source
 
@@ -17,7 +18,7 @@ navigational. Email may **never, by itself**:
 
 - change `work_items.stage`, `cgp_phase`, `workflow_type` or any procedural state field;
 - create or apply a deadline (`work_item_deadlines`);
-- produce a stage suggestion (`work_item_stage_suggestions.source_type = 'EMAIL'`).
+- displace a pending stage suggestion that came from an official source.
 
 Enforced in `public.apply_email_evidence_effects()`. Deadlines created by the
 old path (`status = 'SUGGESTED_BY_EMAIL'`) and pending `EMAIL` stage suggestions
@@ -58,6 +59,23 @@ were dismissed with reason `FUENTE_SECUNDARIA_ITER19`.
 When provider data and email disagree about the same fact, **the provider wins
 silently for state**; the email discrepancy surfaces as an informational note
 (`NOTICIA_INFORMATIVA`), never as a competing suggestion.
+
+The contradiction is also kept as a `REVIEW` row in `stage_evidence_decisions`.
+
+## A5 — Corroborated stage evidence (2026-12-30, supersedes "email never suggests")
+
+Every confirmed inbound email mapped to a stage of a judicial workflow ends in one
+row of `stage_evidence_decisions`, with or without a coverage gap: `PROPOSED`,
+`REVIEW`, `APPLIED`, `REACHED`, `RESOLVED` or `SUPERSEDED`.
+`evaluate_email_stage_evidence(link)` is the only decision point; official acts and
+verified providencias re-run it for open decisions when they arrive (no cron).
+
+`APPLIED` needs an official cpnu/samai act, or a providencia with stored PDF bound to
+the full radicado, stating the same fact within -45/+5 days. File names, publication
+titles, email-sourced acts and other emails never corroborate. A stage chosen by a
+person, disabled suggestions, a prior dismissal, a radicado collision, a contradiction
+or a missing catalogue stage always prevents it. Terms, notices and closures are untouched.
+`v_email_stage_omissions` lists earlier emails without a decision; nothing replays them.
 
 ## B — Stage suggestion guards (same iteration)
 
