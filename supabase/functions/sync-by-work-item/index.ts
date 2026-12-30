@@ -1424,7 +1424,7 @@ async function executeViaOrchestrator(
 
 Deno.serve(withSyncTimeline(async (req, afterUnion) => {
   if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-Actuaciones-Version': '20261219-source-receipts-v2' } });
+    return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-Actuaciones-Version': '20261230-samai-baseline-v1' } });
   }
 
   // Health check short-circuit
@@ -1432,7 +1432,7 @@ Deno.serve(withSyncTimeline(async (req, afterUnion) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: '20261219-source-receipts-v2' }), {
+    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: '20261230-samai-baseline-v1' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
