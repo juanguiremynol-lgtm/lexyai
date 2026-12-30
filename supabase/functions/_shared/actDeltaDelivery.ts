@@ -1,4 +1,5 @@
 import {observedTodayInBogota} from './samaiStoredBatches.ts';
+import {confirmRecheck} from './samaiStoredBaseline.ts';
 import {deltaStatus,deltaSignature} from './deltaGate.ts';
 import {normalizeCpnuActuaciones} from './providerAdapters/cpnuAdapter.ts';
 import {normalizeSamaiActuaciones} from './providerAdapters/samaiAdapter.ts';
@@ -7,8 +8,8 @@ import {extractActOrigin,originFromRow, sameStoredEvidence} from './actOriginIde
 import {ACT_IDENTITY_SELECT_COLUMNS} from './actBatchState.ts';
 type Matter={id:string,organization_id:string,radicado:string};
 const clean=(s:unknown)=>String(s??'').trim().replace(/^0+(?=\d)/,'');
-export async function actChanges(db:any,w:Matter,source:'cpnu'|'samai',day:string){
-  const d=await deltaStatus(db,w,source,day,true);
+export async function actChanges(db:any,w:Matter,source:'cpnu'|'samai',day:string,allowRecheck=false){
+  const d=await deltaStatus(db,w,source,day,true,allowRecheck);
   if(!d)return null;
   const records=d.page.records??[];
   const rows=records.map(r=>{
@@ -123,6 +124,7 @@ export async function acknowledgeChanges(db:any,w:Matter,d:ActChanges,refs:{id:s
   }
   const signature=await deltaSignature(db,w,d.source);
   if(!signature||signature==='0/cpnu/empty')return false;
+  if(d.rechecked && !await confirmRecheck(db,w,d.rechecked,signature,ids))return false;
   const {data:saved,error:failure}=await db.from('cron_state').update({value:{...d.prior,revision:d.page.next,
     signature,observed:d.observed,run:d.run},updated_at:new Date().toISOString()})
     .eq('key','delta_verified_v1:'+w.id+':'+d.source).eq('value->>organization_id',w.organization_id)

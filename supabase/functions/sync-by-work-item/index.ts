@@ -1424,7 +1424,7 @@ async function executeViaOrchestrator(
 
 Deno.serve(withSyncTimeline(async (req, afterUnion) => {
   if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-Actuaciones-Version': '20261219-source-receipts-v2' } });
+    return new Response(null, { headers: { ...corsHeaders, 'X-Andromeda-Actuaciones-Version': '20261230-samai-baseline-v1' } });
   }
 
   // Health check short-circuit
@@ -1432,7 +1432,7 @@ Deno.serve(withSyncTimeline(async (req, afterUnion) => {
     const cloned = req.clone();
     const maybeBody = await cloned.json().catch(() => null);
     if (maybeBody?.health_check) {
-    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: '20261219-source-receipts-v2' }), {
+    return new Response(JSON.stringify({ status: 'OK', function: 'sync-by-work-item', revision: '20261230-samai-baseline-v1' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
@@ -1752,7 +1752,8 @@ Deno.serve(withSyncTimeline(async (req, afterUnion) => {
         .eq('work_item_id',work_item_id).eq('organization_id',workItem.organization_id)
         .eq('provider_key',source).eq('scope','ACTS').maybeSingle();
       if(error||!entry?.enabled)return null;
-      const feed=await actChanges(supabase,{...workItem,radicado:workItem.radicado},source,deltaDay);
+      const feed=await actChanges(supabase,{...workItem,radicado:workItem.radicado},source,deltaDay,
+        source==='samai' && workItem.workflow_type==='CPACA' && !strictDelta && initialSamaiAdmission?.admitted===true);
       if (strictDelta&&!retryMatches(strictDelta,feed)) throw Error('DELTA_RETRY_CURSOR_MOVED');
       return feed;
     };
